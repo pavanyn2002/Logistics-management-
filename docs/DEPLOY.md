@@ -84,6 +84,10 @@ Why the edge limits are loose: Indian mobile networks put thousands of phones be
 address, so a tight per-address limit would lock out real drivers. The API limits are the precise
 ones because the API knows who is calling. Throttled requests get HTTP 429 with a `Retry-After` header.
 
+After going live, open Admin → Audit log and check that the address column shows real visitor
+addresses, not a `172.x` Docker address. If it shows Docker addresses, per-address limits are being
+shared by everyone; check that Docker's default iptables networking is enabled on the VM.
+
 If Redis is down the API keeps running and falls back to in-memory counters (health shows `degraded`).
 
 **If the VM is behind a load balancer or CDN**, set `TRUST_PROXY_HOPS=2` in `deploy/.env` and make

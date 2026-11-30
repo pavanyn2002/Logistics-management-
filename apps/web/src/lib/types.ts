@@ -1,0 +1,533 @@
+/** Shapes returned by the API. Mirrors apps/api/prisma/schema.prisma and the controller responses. */
+
+export type Role = 'ADMIN' | 'OPS' | 'FINANCE' | 'COMPLIANCE' | 'SUPPLY' | 'DRIVER' | 'SUPPLIER';
+export const STAFF_ROLES: Role[] = ['ADMIN', 'OPS', 'FINANCE', 'COMPLIANCE', 'SUPPLY'];
+
+export interface User {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  role: Role;
+  partyId: string | null;
+}
+
+export interface StaffUser extends User {
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Session {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: User;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+
+export type PartyKind = 'PERSON' | 'ORG';
+export type PartyRole = 'CUSTOMER' | 'AGENCY' | 'OWNER' | 'DRIVER';
+export type RecordStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED';
+export type GstMode = 'RCM' | 'FORWARD';
+export type TdsCategory = 'INDIVIDUAL_HUF' | 'OTHER';
+
+export interface Party {
+  id: string;
+  kind: PartyKind;
+  roles: PartyRole[];
+  name: string;
+  phone: string | null;
+  email: string | null;
+  addressLine: string | null;
+  city: string | null;
+  stateCode: string | null;
+  pan: string | null;
+  gstin: string | null;
+  gstMode: GstMode;
+  tdsCategory: TdsCategory;
+  tdsExempt: boolean;
+  tdsDeclarationValidUntil: string | null;
+  udyamNumber: string | null;
+  bankAccountLast4: string | null;
+  bankIfsc: string | null;
+  upiId: string | null;
+  bankVerified: boolean;
+  aadhaarLast4: string | null;
+  preferredLanguage: string;
+  status: RecordStatus;
+  parentId: string | null;
+  createdAt: string;
+}
+
+export interface Consent {
+  id: string;
+  partyId: string;
+  purpose: string;
+  textVersion: string;
+  language: string;
+  givenAt: string;
+  withdrawnAt: string | null;
+}
+
+export type DocType =
+  | 'RC' | 'FITNESS' | 'PERMIT' | 'INSURANCE' | 'PUC' | 'ROAD_TAX' | 'DRIVING_LICENCE'
+  | 'PAN' | 'AADHAAR' | 'GST_CERTIFICATE' | 'AGREEMENT' | 'TDS_DECLARATION' | 'OTHER';
+export type DocStatus = 'UNVERIFIED' | 'VERIFIED' | 'REJECTED';
+
+export interface Doc {
+  id: string;
+  partyId: string | null;
+  vehicleId: string | null;
+  type: DocType;
+  number: string | null;
+  issuedOn: string | null;
+  expiresOn: string | null;
+  status: DocStatus;
+  meta: Record<string, unknown> | null;
+  fileId: string | null;
+  verifiedAt: string | null;
+  rejectedReason: string | null;
+  createdAt: string;
+}
+
+export interface ExpiringDoc extends Doc {
+  party: { id: string; name: string; phone: string | null } | null;
+  vehicle: { id: string; regNo: string } | null;
+}
+
+export interface PartyDetail extends Party {
+  documents: Doc[];
+  consents: Consent[];
+}
+
+export interface VehicleType {
+  code: string;
+  name: string;
+  payloadKg: number;
+}
+
+export interface Vehicle {
+  id: string;
+  regNo: string;
+  ownerId: string;
+  vehicleType: string;
+  gvwKg: number;
+  payloadKg: number;
+  fuel: string | null;
+  hasGps: boolean;
+  gpsAis140: boolean;
+  fastagActive: boolean;
+  currentCity: string | null;
+  status: RecordStatus;
+  createdAt: string;
+}
+
+export interface VehicleListItem extends Vehicle {
+  owner: { id: string; name: string };
+}
+
+export interface VehicleDetail extends Vehicle {
+  owner: { id: string; name: string; phone: string | null };
+  documents: Doc[];
+}
+
+export type RateBasis = 'PER_TRIP' | 'PER_TONNE' | 'PER_KM';
+
+export interface LaneRate {
+  id: string;
+  customerId: string;
+  customer?: { id: string; name: string };
+  originCity: string;
+  destCity: string;
+  vehicleType: string;
+  basis: RateBasis;
+  ratePaise: number;
+  validFrom: string;
+  validTo: string | null;
+}
+
+export type Quote = { found: false } | { found: true; rate: LaneRate; pricePaise: number | null };
+
+export type OrderStatus = 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'DELIVERED' | 'CANCELLED';
+
+export interface Order {
+  id: string;
+  orderNo: string;
+  customerId: string;
+  pickupName: string;
+  pickupAddress: string;
+  pickupCity: string;
+  pickupState: string;
+  dropName: string;
+  dropAddress: string;
+  dropCity: string;
+  dropState: string;
+  consigneePhone: string | null;
+  material: string;
+  weightKg: number;
+  packages: number | null;
+  /** Hidden from drivers and suppliers. */
+  declaredValueRupees?: number;
+  isHazmat: boolean;
+  isOdc: boolean;
+  vehicleType: string;
+  reportingAt: string;
+  expectedDeliveryAt: string | null;
+  distanceKm: number | null;
+  /** Hidden from drivers and suppliers. */
+  pricePaise?: number;
+  status: OrderStatus;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface OrderListItem extends Order {
+  customer: { id: string; name: string };
+}
+
+export type OfferStatus = 'SENT' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN' | 'CONFIRMED';
+
+export interface Offer {
+  id: string;
+  orderId: string;
+  supplierId: string;
+  pricePaise: number;
+  status: OfferStatus;
+  vehicleId: string | null;
+  driverId: string | null;
+  note: string | null;
+  respondedAt: string | null;
+  createdAt: string;
+  supplier?: { id: string; name: string };
+  vehicle?: { id: string; regNo: string } | null;
+}
+
+export interface OfferListItem extends Offer {
+  order: {
+    id: string; orderNo: string; pickupCity: string; dropCity: string; material: string;
+    weightKg: number; vehicleType: string; reportingAt: string;
+  };
+}
+
+export interface OrderDetail extends Order {
+  customer: { id: string; name: string; gstin: string | null; gstMode: GstMode };
+  offers: Offer[];
+  trips: { id: string; tripNo: string; status: TripStatus }[];
+}
+
+export type RuleSeverity = 'BLOCK' | 'WARN';
+
+export interface CheckResult {
+  ruleCode: string;
+  passed: boolean;
+  severity: RuleSeverity;
+  message: string;
+}
+
+export interface EligibleVehicle {
+  vehicle: Vehicle & { owner: { id: string; name: string; phone: string | null; roles: PartyRole[]; status: RecordStatus } };
+  drivers: { id: string; name: string; phone: string | null; parentId: string | null }[];
+  issues: CheckResult[];
+  dispatchable: boolean;
+}
+
+export interface SupplierFleet {
+  vehicles: Vehicle[];
+  drivers: { id: string; name: string; phone: string | null; status: RecordStatus }[];
+}
+
+export type TripStatus =
+  | 'ASSIGNED' | 'AT_PICKUP' | 'LOADED' | 'IN_TRANSIT' | 'AT_DROP' | 'UNLOADED'
+  | 'POD_SUBMITTED' | 'POD_VERIFIED' | 'SETTLED' | 'CLOSED' | 'CANCELLED';
+
+export const TRIP_STATUSES: TripStatus[] = [
+  'ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED', 'CANCELLED',
+];
+export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'];
+
+export interface ComplianceOverride {
+  byId?: string;
+  byName?: string;
+  reason?: string;
+  at?: string;
+  failedRules?: string[];
+}
+
+export interface TripBase {
+  id: string;
+  tripNo: string;
+  orderId: string;
+  vehicleId: string;
+  driverId: string;
+  supplierId: string;
+  /** Staff only. */
+  customerPricePaise?: number;
+  /** Staff and the supplier who owns the vehicle. */
+  hirePricePaise?: number;
+  status: TripStatus;
+  plannedStartAt: string;
+  plannedEndAt: string;
+  lrNumber: string | null;
+  lrIssuedAt: string | null;
+  /** Staff only. */
+  trackingToken?: string;
+  trackingExpiresAt: string | null;
+  ewayRequired: boolean;
+  ewayBillNo: string | null;
+  ewayValidUntil: string | null;
+  complianceOverride: ComplianceOverride | null;
+  lastLat: number | null;
+  lastLng: number | null;
+  lastLocationAt: string | null;
+  createdAt: string;
+}
+
+export interface TripListItem extends TripBase {
+  order: { orderNo: string; pickupCity: string; dropCity: string; material: string; weightKg: number; customer: { name: string } };
+  vehicle: { regNo: string };
+  driver: { name: string; phone: string | null };
+  supplier: { name: string };
+}
+
+export interface TripEvent {
+  id: string;
+  type: string;
+  fromStatus: TripStatus | null;
+  toStatus: TripStatus | null;
+  lat: number | null;
+  lng: number | null;
+  note: string | null;
+  actorId: string | null;
+  createdAt: string;
+}
+
+export interface Pod {
+  tripId: string;
+  receiverName: string;
+  otpVerified: boolean;
+  remarks: string | null;
+  shortageNote: string | null;
+  fileIds: string[];
+  submittedAt: string;
+  verifiedAt: string | null;
+  rejectedNote: string | null;
+}
+
+export type PaymentMode = 'CASH' | 'BANK' | 'UPI' | 'FUEL' | 'FASTAG';
+export type ChargeSide = 'SUPPLIER' | 'CUSTOMER';
+export type ChargeEffect = 'ADD' | 'DEDUCT';
+
+export interface Advance {
+  id: string;
+  amountPaise: number;
+  mode: PaymentMode;
+  reference: string | null;
+  paidAt: string;
+}
+
+export interface TripCharge {
+  id: string;
+  side: ChargeSide;
+  effect: ChargeEffect;
+  kind: string;
+  amountPaise: number;
+  note: string | null;
+  createdAt: string;
+}
+
+export type SettlementStatus = 'DRAFT' | 'APPROVED' | 'PAID';
+
+export interface Settlement {
+  id: string;
+  tripId: string;
+  supplierId: string;
+  hirePaise: number;
+  additionsPaise: number;
+  deductionsPaise: number;
+  advancesPaise: number;
+  tdsRateBps: number;
+  tdsPaise: number;
+  netPayablePaise: number;
+  status: SettlementStatus;
+  createdById: string;
+  approvedAt: string | null;
+  paidAt: string | null;
+  paymentReference: string | null;
+  createdAt: string;
+}
+
+export interface SettlementListItem extends Settlement {
+  trip: { tripNo: string; lrNumber: string | null };
+  supplier: { name: string };
+}
+
+export type InvoiceStatus = 'ISSUED' | 'PAID' | 'CANCELLED';
+
+export interface Invoice {
+  id: string;
+  invoiceNo: string;
+  tripId: string;
+  customerId: string;
+  freightPaise: number;
+  chargesPaise: number;
+  taxablePaise: number;
+  gstMode: GstMode;
+  gstRateBps: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalPaise: number;
+  status: InvoiceStatus;
+  issuedAt: string;
+  paidAt: string | null;
+}
+
+export interface InvoiceListItem extends Invoice {
+  trip: { tripNo: string; lrNumber: string | null };
+  customer: { name: string; gstin: string | null };
+}
+
+export interface TripDetail extends TripBase {
+  order: Order & { customer: { id: string; name: string; gstin: string | null } };
+  vehicle: { id: string; regNo: string; vehicleType: string };
+  driver: { id: string; name: string; phone: string | null };
+  supplier: { id: string; name: string; phone: string | null };
+  events: TripEvent[];
+  pod: Pod | null;
+  advances: Advance[];
+  charges: TripCharge[];
+  settlement: Settlement | null;
+  invoice: Invoice | null;
+  allowedTransitions: TripStatus[];
+}
+
+export interface Pnl {
+  tripNo: string;
+  revenuePaise: number;
+  costPaise: number;
+  marginPaise: number;
+  marginPct: number;
+}
+
+export interface LrData {
+  lrNumber: string;
+  lrIssuedAt: string | null;
+  tripNo: string;
+  carrier: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string };
+  consignor: { name: string; address: string; city: string; stateCode: string };
+  consignee: { name: string; address: string; city: string; stateCode: string };
+  billedTo: { name: string; gstin: string | null; gstMode: GstMode };
+  goods: { material: string; weightKg: number; packages: number | null; declaredValueRupees?: number; isHazmat: boolean; isOdc: boolean };
+  vehicle: { regNo: string; vehicleType: string };
+  driver: { name: string; phone: string | null };
+  ewayBillNo: string | null;
+  ewayValidUntil: string | null;
+  gstNote: string;
+  liabilityNote: string;
+}
+
+export interface PublicTrack {
+  tripNo: string;
+  status: TripStatus;
+  vehicleRegNo: string;
+  from: string;
+  to: string;
+  expectedBy: string;
+  lastLocation: { lat: number; lng: number; at: string } | null;
+  milestones: { toStatus: TripStatus | null; createdAt: string }[];
+}
+
+export interface Dashboard {
+  tripsByStatus: Partial<Record<TripStatus, number>>;
+  openOrders: number;
+  openAlerts: number;
+  expiringDocs: number;
+  pendingVerification: number;
+  month: { trips: number; revenuePaise: number; hirePaise: number; marginPaise: number; complianceOverrides: number };
+  receivablePaise: number;
+  payablePaise: number;
+}
+
+export type AlertStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+
+export interface Alert {
+  id: string;
+  type: string;
+  severity: string;
+  subjectType: string;
+  subjectId: string;
+  message: string;
+  status: AlertStatus;
+  ackAt: string | null;
+  createdAt: string;
+}
+
+export interface ComplianceRule {
+  code: string;
+  description: string;
+  check: string;
+  params: Record<string, unknown>;
+  severity: RuleSeverity;
+  active: boolean;
+  updatedAt: string;
+}
+
+export interface OverrideRow {
+  id: string;
+  tripNo: string;
+  status: TripStatus;
+  complianceOverride: ComplianceOverride | null;
+  createdAt: string;
+  vehicle: { regNo: string };
+}
+
+export interface LedgerEntry {
+  id: string;
+  txnId: string;
+  account: string;
+  partyId: string | null;
+  tripId: string | null;
+  debitPaise: number;
+  creditPaise: number;
+  memo: string;
+  createdAt: string;
+}
+
+export interface TrialBalance {
+  accounts: { account: string; debitPaise: number; creditPaise: number; balancePaise: number }[];
+  totalDebitPaise: number;
+  totalCreditPaise: number;
+  balanced: boolean;
+}
+
+export interface AuditLog {
+  id: string;
+  actorId: string | null;
+  actorRole: string | null;
+  method: string;
+  path: string;
+  statusCode: number;
+  ip: string | null;
+  createdAt: string;
+}
+
+export interface AppSettings {
+  company: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string };
+  gst: { forwardRateBps: number };
+  tds: { individualBps: number; otherBps: number; noPanBps: number };
+  eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
+  cash: { dailyCapPaise: number };
+  alerts: { documentExpiryDays: number[]; staleTrackingMinutes: number };
+}
+
+export interface StoredFileInfo {
+  id: string;
+  originalName: string;
+  mime: string;
+  size: number;
+  createdAt: string;
+}

@@ -62,6 +62,7 @@ services:
       RATE_LIMIT_OTP_PER_IP: ${RATE_LIMIT_OTP_PER_IP:-30}
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
       NOTIFY_WEBHOOK_TOKEN: ${NOTIFY_WEBHOOK_TOKEN:-}
+      NO_COLOR: "1"
       TZ: Asia/Kolkata
     volumes:
       - storage:/data/storage
