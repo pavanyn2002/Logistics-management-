@@ -55,6 +55,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?run ./gen-env.sh first}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?run ./gen-env.sh first}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}

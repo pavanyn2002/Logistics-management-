@@ -1,0 +1,296 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { useUser } from '../auth';
+import { api } from '../lib/api';
+import { RE, STATE_OPTIONS, compact, fmtDateTime, intError, label, localInputToIso, phoneError, textError, toLocalInput } from '../lib/format';
+import { formatPaise, parseRupees, rupeesError } from '../lib/money';
+import { can } from '../lib/perm';
+import type { Order, OrderListItem, Page, Quote, VehicleType } from '../lib/types';
+import {
+  Badge, Button, Card, CheckField, ErrorBanner, Notice, PageHeader, Pagination, PartyPicker, QueryView, SearchInput, SelectField, Table, TextAreaField, TextField,
+  errs, useAction, useDebounced, useForm, useListParams, type PickedParty,
+} from '../ui';
+
+const ORDER_STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'DELIVERED', 'CANCELLED'];
+
+export function useVehicleTypes() {
+  return useQuery({ queryKey: ['vehicle-types'], queryFn: () => api.get<VehicleType[]>('/vehicle-types'), staleTime: 10 * 60_000 });
+}
+
+export function OrdersList() {
+  const user = useUser();
+  const p = useListParams();
+  const status = p.get('status');
+  const q = p.get('q');
+  const query = useQuery({
+    queryKey: ['orders', status, q, p.page],
+    queryFn: () => api.get<Page<OrderListItem>>('/orders', { status, q, page: p.page, pageSize: p.pageSize }),
+    placeholderData: (prev) => prev,
+  });
+  return (
+    <>
+      <PageHeader
+        title="Orders"
+        actions={
+          can(user.role, 'order.create') && (
+            <Link to="/orders/new" className="btn btn-primary">
+              New order
+            </Link>
+          )
+        }
+      />
+      <div className="filters">
+        <SearchInput label="Search orders" placeholder="Order no. or city" value={q} onChange={(v) => p.set('q', v)} />
+        <select className="input" aria-label="Status" value={status} onChange={(e) => p.set('status', e.target.value)}>
+          <option value="">All statuses</option>
+          {ORDER_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {label(s)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <QueryView query={query} empty={status || q ? 'No orders match these filters.' : 'No orders yet. Create the first one with “New order”.'}>
+        {(data) => (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Customer</th>
+                  <th>Route</th>
+                  <th>Load</th>
+                  <th>Vehicle type</th>
+                  <th>Reporting</th>
+                  <th className="num">Price</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((o) => (
+                  <tr key={o.id}>
+                    <td>
+                      <Link to={`/orders/${o.id}`} className="mono">
+                        {o.orderNo}
+                      </Link>
+                    </td>
+                    <td>{o.customer.name}</td>
+                    <td>
+                      {o.pickupCity} → {o.dropCity}
+                    </td>
+                    <td>
+                      {o.material}, {o.weightKg.toLocaleString('en-IN')} kg
+                    </td>
+                    <td>{o.vehicleType}</td>
+                    <td>{fmtDateTime(o.reportingAt)}</td>
+                    <td className="num">{formatPaise(o.pricePaise)}</td>
+                    <td>
+                      <Badge code={o.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <Pagination page={p.page} pageSize={p.pageSize} total={data.total} onPage={p.setPage} />
+          </>
+        )}
+      </QueryView>
+    </>
+  );
+}
+
+interface OrderForm {
+  customer: PickedParty | null;
+  pickupName: string;
+  pickupAddress: string;
+  pickupCity: string;
+  pickupState: string;
+  dropName: string;
+  dropAddress: string;
+  dropCity: string;
+  dropState: string;
+  consigneePhone: string;
+  material: string;
+  weightKg: string;
+  packages: string;
+  declaredValue: string;
+  isHazmat: boolean;
+  isOdc: boolean;
+  vehicleType: string;
+  reportingAt: string;
+  expectedDeliveryAt: string;
+  distanceKm: string;
+  price: string;
+  notes: string;
+}
+
+function initialOrder(): OrderForm {
+  const tomorrow = new Date(Date.now() + 24 * 3_600_000);
+  tomorrow.setMinutes(0, 0, 0);
+  return {
+    customer: null, pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
+    consigneePhone: '', material: '', weightKg: '', packages: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
+    reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', notes: '',
+  };
+}
+
+export function OrderNew() {
+  const navigate = useNavigate();
+  const types = useVehicleTypes();
+  const typeByCode = new Map((types.data ?? []).map((t) => [t.code, t]));
+
+  const form = useForm<OrderForm>(initialOrder(), (v) => {
+    const type = typeByCode.get(v.vehicleType);
+    const weight = Number(v.weightKg);
+    const reporting = localInputToIso(v.reportingAt);
+    const expected = localInputToIso(v.expectedDeliveryAt);
+    return errs<OrderForm>({
+      customer: !v.customer && 'Choose a customer',
+      pickupName: textError(v.pickupName, 2, 160),
+      pickupAddress: textError(v.pickupAddress, 2, 300),
+      pickupCity: textError(v.pickupCity, 2, 80),
+      pickupState: !RE.state.test(v.pickupState) && 'Choose the pickup state',
+      dropName: textError(v.dropName, 2, 160),
+      dropAddress: textError(v.dropAddress, 2, 300),
+      dropCity: textError(v.dropCity, 2, 80),
+      dropState: !RE.state.test(v.dropState) && 'Choose the drop state',
+      consigneePhone: phoneError(v.consigneePhone, false),
+      material: textError(v.material, 2, 160),
+      weightKg: intError(v.weightKg, 1, 80000) ?? (type && weight > type.payloadKg ? `A ${type.name} carries at most ${type.payloadKg.toLocaleString('en-IN')} kg` : undefined),
+      packages: intError(v.packages, 1, 100000, false),
+      declaredValue: intError(v.declaredValue, 0, 2_000_000_000, false),
+      vehicleType: !v.vehicleType && 'Choose a vehicle type',
+      reportingAt: !reporting && 'Enter the reporting date and time',
+      expectedDeliveryAt: v.expectedDeliveryAt && (!expected ? 'Enter a valid date and time' : reporting && expected <= reporting ? 'Must be after the reporting time' : undefined),
+      distanceKm: intError(v.distanceKm, 1, 6000, false),
+      price: rupeesError(v.price, { required: false }) ?? undefined,
+      notes: textError(v.notes, 0, 500, false),
+    });
+  });
+  const v = form.values;
+
+  // Live price from the customer's rate card once the lane is known.
+  const lane = useDebounced(
+    { customerId: v.customer?.id ?? '', originCity: v.pickupCity.trim(), destCity: v.dropCity.trim(), vehicleType: v.vehicleType, weightKg: /^\d+$/.test(v.weightKg) ? Number(v.weightKg) : 0, distanceKm: /^\d+$/.test(v.distanceKm) ? Number(v.distanceKm) : 0 },
+    400,
+  );
+  const laneReady = !!lane.customerId && lane.originCity.length >= 2 && lane.destCity.length >= 2 && !!lane.vehicleType && lane.weightKg >= 1;
+  const quote = useQuery({
+    queryKey: ['quote', lane],
+    queryFn: () => api.get<Quote>('/lane-rates/quote', { customerId: lane.customerId, originCity: lane.originCity, destCity: lane.destCity, vehicleType: lane.vehicleType, weightKg: lane.weightKg, distanceKm: lane.distanceKm || undefined }),
+    enabled: laneReady,
+    staleTime: 30_000,
+  });
+
+  const create = useAction(
+    (f: OrderForm) =>
+      api.post<Order>(
+        '/orders',
+        compact({
+          customerId: f.customer?.id,
+          pickupName: f.pickupName.trim(), pickupAddress: f.pickupAddress.trim(), pickupCity: f.pickupCity.trim(), pickupState: f.pickupState,
+          dropName: f.dropName.trim(), dropAddress: f.dropAddress.trim(), dropCity: f.dropCity.trim(), dropState: f.dropState,
+          consigneePhone: f.consigneePhone.trim(),
+          material: f.material.trim(),
+          weightKg: Number(f.weightKg),
+          packages: f.packages ? Number(f.packages) : undefined,
+          declaredValueRupees: f.declaredValue ? Number(f.declaredValue) : undefined,
+          isHazmat: f.isHazmat, isOdc: f.isOdc,
+          vehicleType: f.vehicleType,
+          reportingAt: localInputToIso(f.reportingAt),
+          expectedDeliveryAt: localInputToIso(f.expectedDeliveryAt),
+          distanceKm: f.distanceKm ? Number(f.distanceKm) : undefined,
+          pricePaise: f.price.trim() ? (parseRupees(f.price) ?? undefined) : undefined,
+          notes: f.notes.trim(),
+        }),
+      ),
+    { success: (o) => `Order ${o.orderNo} created`, onSuccess: (o) => navigate(`/orders/${o.id}`) },
+  );
+
+  const typeOptions = (types.data ?? []).map((t) => ({ value: t.code, label: `${t.name} · up to ${t.payloadKg.toLocaleString('en-IN')} kg` }));
+
+  return (
+    <>
+      <PageHeader title="New order" sub={<Link to="/orders">← Orders</Link>} />
+      <form onSubmit={form.submit(create.run)} noValidate className="stack">
+        <Card title="Customer">
+          <PartyPicker label="Customer" roles={['CUSTOMER']} activeOnly required value={v.customer} onChange={(c) => form.set('customer', c)} error={form.errors.customer} hint="Only active customers can be booked." />
+        </Card>
+        <div className="grid-2">
+          <Card title="Pickup">
+            <div className="form-grid">
+              <TextField label="Pickup name" required value={v.pickupName} onChange={(e) => form.set('pickupName', e.target.value)} error={form.errors.pickupName} maxLength={160} placeholder="Plant or warehouse" />
+              <TextField label="Pickup city" required value={v.pickupCity} onChange={(e) => form.set('pickupCity', e.target.value)} error={form.errors.pickupCity} maxLength={80} />
+              <div className="span-2">
+                <TextField label="Pickup address" required value={v.pickupAddress} onChange={(e) => form.set('pickupAddress', e.target.value)} error={form.errors.pickupAddress} maxLength={300} />
+              </div>
+              <SelectField label="Pickup state" required options={STATE_OPTIONS} placeholder="Choose…" value={v.pickupState} onChange={(e) => form.set('pickupState', e.target.value)} error={form.errors.pickupState} />
+              <TextField label="Reporting time" required type="datetime-local" value={v.reportingAt} onChange={(e) => form.set('reportingAt', e.target.value)} error={form.errors.reportingAt} />
+            </div>
+          </Card>
+          <Card title="Drop">
+            <div className="form-grid">
+              <TextField label="Drop name" required value={v.dropName} onChange={(e) => form.set('dropName', e.target.value)} error={form.errors.dropName} maxLength={160} placeholder="Consignee" />
+              <TextField label="Drop city" required value={v.dropCity} onChange={(e) => form.set('dropCity', e.target.value)} error={form.errors.dropCity} maxLength={80} />
+              <div className="span-2">
+                <TextField label="Drop address" required value={v.dropAddress} onChange={(e) => form.set('dropAddress', e.target.value)} error={form.errors.dropAddress} maxLength={300} />
+              </div>
+              <SelectField label="Drop state" required options={STATE_OPTIONS} placeholder="Choose…" value={v.dropState} onChange={(e) => form.set('dropState', e.target.value)} error={form.errors.dropState} />
+              <TextField label="Consignee mobile" type="tel" inputMode="numeric" value={v.consigneePhone} onChange={(e) => form.set('consigneePhone', e.target.value)} error={form.errors.consigneePhone} maxLength={15} hint="Receives the delivery code for proof of delivery." />
+              <TextField label="Expected delivery" type="datetime-local" value={v.expectedDeliveryAt} onChange={(e) => form.set('expectedDeliveryAt', e.target.value)} error={form.errors.expectedDeliveryAt} />
+              <TextField label="Distance (km)" inputMode="numeric" value={v.distanceKm} onChange={(e) => form.set('distanceKm', e.target.value)} error={form.errors.distanceKm} hint="Used for per-km rates and e-way bill validity." />
+            </div>
+          </Card>
+        </div>
+        <Card title="Load">
+          <div className="form-grid form-grid-3">
+            <TextField label="Material" required value={v.material} onChange={(e) => form.set('material', e.target.value)} error={form.errors.material} maxLength={160} />
+            <TextField label="Weight (kg)" required inputMode="numeric" value={v.weightKg} onChange={(e) => form.set('weightKg', e.target.value)} error={form.errors.weightKg} />
+            <TextField label="Packages" inputMode="numeric" value={v.packages} onChange={(e) => form.set('packages', e.target.value)} error={form.errors.packages} />
+            <SelectField label="Vehicle type" required options={typeOptions} placeholder={types.isPending ? 'Loading…' : 'Choose…'} value={v.vehicleType} onChange={(e) => form.set('vehicleType', e.target.value)} error={form.errors.vehicleType} />
+            <TextField label="Declared value (₹)" inputMode="numeric" value={v.declaredValue} onChange={(e) => form.set('declaredValue', e.target.value)} error={form.errors.declaredValue} hint="Whole rupees. Decides whether an e-way bill is required." />
+            <div className="checks">
+              <CheckField label="Hazardous goods" checked={v.isHazmat} onChange={(e) => form.set('isHazmat', e.target.checked)} />
+              <CheckField label="Over-dimensional cargo (ODC)" checked={v.isOdc} onChange={(e) => form.set('isOdc', e.target.checked)} />
+            </div>
+          </div>
+          <ErrorBanner error={types.error} onRetry={() => void types.refetch()} />
+        </Card>
+        <Card title="Price">
+          <div className="form-grid">
+            <TextField label="Price (₹)" inputMode="decimal" value={v.price} onChange={(e) => form.set('price', e.target.value)} error={form.errors.price} placeholder="Leave blank to use the lane rate" />
+            <div className="quote" data-testid="quote">
+              {!laneReady && <span className="muted">Fill customer, cities, vehicle type and weight to see the lane rate.</span>}
+              {laneReady && quote.isPending && <span className="muted">Checking the rate card…</span>}
+              {laneReady && quote.isError && <ErrorBanner error={quote.error} />}
+              {laneReady && quote.data && !quote.data.found && <Notice tone="warn">No lane rate for this customer, lane and vehicle type. Enter a price.</Notice>}
+              {laneReady && quote.data?.found && quote.data.pricePaise == null && (
+                <Notice tone="warn">
+                  This lane is priced per km ({formatPaise(quote.data.rate.ratePaise)} / km). Enter the distance to get a price.
+                </Notice>
+              )}
+              {laneReady && quote.data?.found && quote.data.pricePaise != null && (
+                <Notice tone="success">
+                  Lane rate: <strong>{formatPaise(quote.data.pricePaise)}</strong> ({label(quote.data.rate.basis).toLowerCase()} at {formatPaise(quote.data.rate.ratePaise)}). Used if the price is left blank.
+                </Notice>
+              )}
+            </div>
+            <div className="span-2">
+              <TextAreaField label="Notes" rows={2} value={v.notes} onChange={(e) => form.set('notes', e.target.value)} error={form.errors.notes} maxLength={500} />
+            </div>
+          </div>
+        </Card>
+        <ErrorBanner error={create.error} />
+        <div className="form-actions">
+          <Link to="/orders" className="btn">
+            Cancel
+          </Link>
+          <Button type="submit" className="btn btn-primary" pending={create.pending}>
+            Create order
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+}
+

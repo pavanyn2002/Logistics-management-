@@ -29,6 +29,8 @@ cat > .env <<ENV
 
 DOMAIN=${DOMAIN}
 CORS_ORIGINS=${DOMAIN:+https://${DOMAIN}}
+# Used to build tracking links in messages to customers and consignees.
+PUBLIC_BASE_URL=${DOMAIN:+https://${DOMAIN}}
 HTTP_PORT=80
 HTTPS_PORT=443
 

@@ -10,6 +10,7 @@ import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../do
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { SettingsService } from './settings';
+import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
 
@@ -55,6 +56,7 @@ export class SourcingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly trips: TripsService,
   ) {}
 
   plannedEnd(order: Order, override?: string): Date {
@@ -183,7 +185,10 @@ export class SourcingService {
       });
       return { trip, compliance: { passes, overridden: !!override, results } };
     };
-    return tx ? run(tx) : this.prisma.$transaction(run, { timeout: 15_000 });
+    if (tx) return run(tx); // the caller notifies once its own transaction has committed
+    const result = await this.prisma.$transaction(run, { timeout: 15_000 });
+    await this.trips.notifyMilestone(result.trip.id, 'ASSIGNED');
+    return result;
   }
 
   // ---- offers to agencies and owners ----
@@ -245,7 +250,7 @@ export class SourcingService {
   }
 
   async confirm(offerId: string, dto: ConfirmOfferDto, user: AuthUser) {
-    return this.prisma.$transaction(async (tx) => {
+    const confirmed = await this.prisma.$transaction(async (tx) => {
       const offer = await tx.offer.findUnique({ where: { id: offerId } });
       if (!offer) throw notFound('Offer');
       if (offer.status !== 'ACCEPTED' || !offer.vehicleId || !offer.driverId) throw new DomainError('OFFER_NOT_ACCEPTED', 'The supplier has not accepted this offer', 409);
@@ -258,6 +263,8 @@ export class SourcingService {
       await tx.offer.updateMany({ where: { orderId: offer.orderId, id: { not: offerId }, status: { in: ['SENT', 'ACCEPTED'] } }, data: { status: 'WITHDRAWN' } });
       return result;
     }, { timeout: 15_000 });
+    await this.trips.notifyMilestone(confirmed.trip.id, 'ASSIGNED');
+    return confirmed;
   }
 
   async withdraw(offerId: string) {

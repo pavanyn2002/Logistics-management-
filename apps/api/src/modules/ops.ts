@@ -11,6 +11,7 @@ import { SkipRateLimit } from '../common/rate-limit';
 import { RedisService } from '../common/redis.service';
 import { CHECKS } from '../domain/compliance';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES } from '../domain/trip-state';
+import { Notifier } from './notify';
 import { SettingsService } from './settings';
 
 // ---------- compliance rules ----------
@@ -74,6 +75,7 @@ export class AlertsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly notifier: Notifier,
   ) {}
 
   private async raise(a: { type: string; severity: string; subjectType: string; subjectId: string; message: string; dedupeKey: string }) {
@@ -90,7 +92,7 @@ export class AlertsService {
     const maxDays = Math.max(...s.alerts.documentExpiryDays, 0);
     const docs = await this.prisma.document.findMany({
       where: { expiresOn: { lte: new Date(now.getTime() + maxDays * 86_400_000) }, status: { not: 'REJECTED' } },
-      include: { party: { select: { name: true, status: true } }, vehicle: { select: { regNo: true, status: true } } },
+      include: { party: { select: { name: true, status: true, phone: true } }, vehicle: { select: { regNo: true, status: true, owner: { select: { phone: true } } } } },
       take: 5000,
     });
     const thresholds = [...s.alerts.documentExpiryDays].sort((a, b) => a - b);
@@ -101,11 +103,17 @@ export class AlertsService {
       const bucket = daysLeft <= 0 ? 0 : thresholds.find((t) => daysLeft <= t);
       if (bucket === undefined) continue;
       const who = d.vehicle ? `vehicle ${d.vehicle.regNo}` : (d.party?.name ?? 'party');
-      raised += await this.raise({
+      const message = daysLeft <= 0 ? `${d.type} of ${who} has expired` : `${d.type} of ${who} expires in ${daysLeft} day(s)`;
+      const isNew = await this.raise({
         type: 'DOCUMENT_EXPIRY', severity: daysLeft <= 7 ? 'HIGH' : 'MEDIUM', subjectType: d.vehicleId ? 'VEHICLE' : 'PARTY', subjectId: d.vehicleId ?? d.partyId ?? '',
-        message: daysLeft <= 0 ? `${d.type} of ${who} has expired` : `${d.type} of ${who} expires in ${daysLeft} day(s)`,
-        dedupeKey: `doc:${d.id}:${bucket}`,
+        message, dedupeKey: `doc:${d.id}:${bucket}`,
       });
+      raised += isNew;
+      // Tell the person who can renew it, once per reminder step.
+      const phone = d.vehicle?.owner.phone ?? d.party?.phone;
+      if (isNew && phone && s.notifications.expiryReminders) {
+        await this.notifier.send(phone, `Reminder: ${message}. Please renew it and share the new copy, or trips cannot be assigned.`);
+      }
     }
 
     const ewayTrips = await this.prisma.trip.findMany({

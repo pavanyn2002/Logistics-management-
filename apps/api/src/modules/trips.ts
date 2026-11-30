@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Prisma, Role, Trip, TripStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEnum, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
@@ -7,9 +7,11 @@ import { PageQuery, paging } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
-import { ewayValidUntil, financialYear, seriesNumber } from '../domain/eway';
-import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, nextStatuses } from '../domain/trip-state';
+import { AppConfig, CONFIG } from '../config';
+import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
+import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, nextStatuses } from '../domain/trip-state';
 import { OtpService } from './auth';
+import { Notifier } from './notify';
 import { SettingsService } from './settings';
 
 type Tx = Prisma.TransactionClient;
@@ -45,6 +47,11 @@ class PointDto {
 class LocationsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => PointDto) points: PointDto[];
 }
+class SosDto {
+  @IsOptional() @IsLatitude() lat?: number;
+  @IsOptional() @IsLongitude() lng?: number;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
 class NoteDto {
   @IsString() @MinLength(2) @MaxLength(500) note: string;
 }
@@ -60,7 +67,42 @@ export class TripsService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly otp: OtpService,
+    private readonly notifier: Notifier,
+    @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
+
+  private static when(d: Date): string {
+    return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  }
+
+  /**
+   * Tells the people outside the company what just happened. Runs after the change is saved;
+   * a failed message never undoes or blocks the trip.
+   */
+  async notifyMilestone(tripId: string, milestone: 'ASSIGNED' | 'IN_TRANSIT' | 'POD_VERIFIED'): Promise<void> {
+    try {
+      if (!(await this.settings.get()).notifications.milestones) return;
+      const trip = await this.prisma.trip.findUnique({
+        where: { id: tripId },
+        include: { order: { include: { customer: { select: { phone: true } } } }, vehicle: { select: { regNo: true } }, driver: { select: { phone: true } } },
+      });
+      if (!trip) return;
+      const o = trip.order;
+      const link = this.config.publicBaseUrl ? ` Track: ${this.config.publicBaseUrl}/track/${trip.trackingToken}` : '';
+      if (milestone === 'ASSIGNED' && trip.driver.phone) {
+        await this.notifier.send(trip.driver.phone, `Trip ${trip.tripNo}: ${o.pickupCity} to ${o.dropCity}, vehicle ${trip.vehicle.regNo}. Report at ${o.pickupName} by ${TripsService.when(trip.plannedStartAt)}.`);
+      }
+      if (milestone === 'IN_TRANSIT') {
+        const text = `Consignment ${trip.lrNumber ?? trip.tripNo} from ${o.pickupCity} is on its way in vehicle ${trip.vehicle.regNo}. Expected by ${TripsService.when(trip.plannedEndAt)}.${link}`;
+        for (const to of new Set([o.consigneePhone, o.customer.phone].filter((p): p is string => !!p))) await this.notifier.send(to, text);
+      }
+      if (milestone === 'POD_VERIFIED' && o.customer.phone) {
+        await this.notifier.send(o.customer.phone, `Delivered: order ${o.orderNo} (${o.pickupCity} to ${o.dropCity}), consignment ${trip.lrNumber ?? trip.tripNo}. Proof of delivery is available in your account.`);
+      }
+    } catch {
+      /* the notifier logs its own failures */
+    }
+  }
 
   /** Drivers see their own trips, suppliers their fleet's trips, staff everything. */
   scope(user: AuthUser): Prisma.TripWhereInput {
@@ -144,7 +186,8 @@ export class TripsService {
       delete order.declaredValueRupees;
       base.order = order;
     }
-    return { ...base, advances, charges, settlement, invoice, allowedTransitions: actor ? nextStatuses(trip.status, actor) : [] };
+    const detention = detentionSummary(trip.events, (await this.settings.get()).detention, new Date());
+    return { ...base, advances, charges, settlement, invoice, detention, allowedTransitions: actor ? nextStatuses(trip.status, actor) : [] };
   }
 
   async transition(id: string, dto: TransitionDto, user: AuthUser) {
@@ -159,7 +202,17 @@ export class TripsService {
       if (!trip.ewayBillNo) throw new DomainError('EWAY_REQUIRED', 'An e-way bill is required before this load can leave. Enter the e-way bill number first.');
       if (trip.ewayValidUntil && trip.ewayValidUntil < new Date()) throw new DomainError('EWAY_EXPIRED', 'The e-way bill has expired');
     }
-    return this.prisma.$transaction(async (tx) => {
+    // If the driver says they have arrived, compare where they are with where the site is.
+    let geofence: { distanceFromSiteKm: number; outside: boolean } | null = null;
+    if ((dto.to === 'AT_PICKUP' || dto.to === 'AT_DROP') && dto.lat !== undefined && dto.lng !== undefined) {
+      const [order, settings] = await Promise.all([this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } }), this.settings.get()]);
+      const [siteLat, siteLng] = dto.to === 'AT_PICKUP' ? [order.pickupLat, order.pickupLng] : [order.dropLat, order.dropLng];
+      if (siteLat != null && siteLng != null) {
+        const km = haversineKm(dto.lat, dto.lng, siteLat, siteLng);
+        geofence = { distanceFromSiteKm: Math.round(km * 10) / 10, outside: km * 1000 > settings.tracking.geofenceRadiusM };
+      }
+    }
+    const result = await this.prisma.$transaction(async (tx) => {
       const data: Prisma.TripUncheckedUpdateManyInput = { status: dto.to };
       if (dto.to === 'LOADED') {
         const fy = financialYear(new Date());
@@ -170,8 +223,36 @@ export class TripsService {
       await this.move(tx, trip, dto.to, user.id, { lat: dto.lat, lng: dto.lng, note: dto.note }, data);
       if (dto.to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
       if (dto.to === 'CANCELLED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN' } });
+      if (geofence?.outside) {
+        // Recorded and flagged for a person to look at, not blocked: phone GPS is often wrong near large sites.
+        await tx.tripEvent.create({ data: { tripId: id, type: 'GEOFENCE', lat: dto.lat, lng: dto.lng, data: geofence, actorId: user.id, note: `Marked ${dto.to} ${geofence.distanceFromSiteKm} km from the site` } });
+        await tx.alert.createMany({
+          data: [{ type: 'GEOFENCE_MISMATCH', severity: 'MEDIUM', subjectType: 'TRIP', subjectId: id, message: `${trip.tripNo} was marked ${dto.to} ${geofence.distanceFromSiteKm} km away from the site`, dedupeKey: `geofence:${id}:${dto.to}` }],
+          skipDuplicates: true,
+        });
+      }
       return tx.trip.findUnique({ where: { id } });
     });
+    if (dto.to === 'IN_TRANSIT') await this.notifyMilestone(id, 'IN_TRANSIT');
+    return result;
+  }
+
+  /** Driver emergency. Always recorded and shown to the control tower, whatever else is going on. */
+  async sos(id: string, dto: SosDto, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (!ACTIVE_TRIP_STATUSES.includes(trip.status)) throw new DomainError('TRIP_NOT_ACTIVE', 'SOS is available during an active trip', 409);
+    const full = await this.prisma.trip.findUniqueOrThrow({ where: { id }, include: { vehicle: { select: { regNo: true } }, driver: { select: { name: true, phone: true } } } });
+    const where = dto.lat !== undefined && dto.lng !== undefined ? ` Location: https://www.google.com/maps?q=${dto.lat},${dto.lng}` : full.lastLat != null ? ` Last known: https://www.google.com/maps?q=${full.lastLat},${full.lastLng}` : '';
+    const message = `SOS from ${full.driver.name} (${full.driver.phone ?? 'no phone'}), vehicle ${full.vehicle.regNo}, trip ${trip.tripNo}.${dto.note ? ' ' + dto.note : ''}${where}`;
+    await this.prisma.tripEvent.create({ data: { tripId: id, type: 'SOS', lat: dto.lat, lng: dto.lng, note: dto.note ?? null, actorId: user.id } });
+    // One open alert per two minutes per trip, so a panicked driver tapping repeatedly does not flood the queue.
+    await this.prisma.alert.createMany({
+      data: [{ type: 'SOS', severity: 'CRITICAL', subjectType: 'TRIP', subjectId: id, message, dedupeKey: `sos:${id}:${Math.floor(Date.now() / 120_000)}` }],
+      skipDuplicates: true,
+    });
+    const phone = (await this.settings.get()).company.controlRoomPhone;
+    const sent = phone ? await this.notifier.send(phone, message) : false;
+    return { ok: true, controlRoomNotified: sent };
   }
 
   /** Single place where a trip changes status. Fails if someone else moved it first. */
@@ -243,7 +324,7 @@ export class TripsService {
     const trip = await this.load(id, user);
     if (trip.status !== 'POD_SUBMITTED') throw new DomainError('NO_POD', 'There is no POD waiting for review', 409);
     if (!dto.approve && !dto.note) throw new DomainError('REASON_REQUIRED', 'Give a reason when rejecting a POD', 400);
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       if (dto.approve) {
         await tx.pod.update({ where: { tripId: id }, data: { verifiedById: user.id, verifiedAt: new Date() } });
         await this.move(tx, trip, 'POD_VERIFIED', user.id, { note: dto.note }, { trackingExpiresAt: new Date(Date.now() + 24 * 3_600_000) });
@@ -254,6 +335,8 @@ export class TripsService {
       }
       return tx.trip.findUnique({ where: { id }, include: { pod: true } });
     });
+    if (dto.approve) await this.notifyMilestone(id, 'POD_VERIFIED');
+    return result;
   }
 
   // ---- tracking ----
@@ -354,6 +437,13 @@ export class TripsController {
   @AnyUser()
   addNote(@Param('id', ParseUUIDPipe) id: string, @Body() dto: NoteDto, @CurrentUser() user: AuthUser) {
     return this.trips.addNote(id, dto, user);
+  }
+
+  @Post('trips/:id/sos')
+  @Roles(Role.ADMIN, Role.OPS, Role.DRIVER, Role.SUPPLIER)
+  @RateLimit({ name: 'sos', limit: 20, windowSec: 600, by: 'user' })
+  sos(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SosDto, @CurrentUser() user: AuthUser) {
+    return this.trips.sos(id, dto, user);
   }
 
   @Post('trips/:id/pod/otp')

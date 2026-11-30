@@ -53,7 +53,9 @@ a private network. Do not put real data on it: logins and one-time codes would t
 
 ## 3. Sending login and delivery codes (required for drivers)
 
-Drivers, agencies and consignees receive 6-digit codes by SMS or WhatsApp. The platform does not
+Drivers, agencies and consignees receive 6-digit codes by SMS or WhatsApp. The same channel carries
+trip assignment, dispatch and delivery messages, document-expiry reminders and SOS alerts to your
+control room (set its number in Admin → Settings → company). The platform does not
 bundle a provider; it calls a webhook you control:
 
 ```

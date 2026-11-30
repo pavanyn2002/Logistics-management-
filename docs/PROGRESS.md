@@ -26,7 +26,7 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | ORD-2 | Order intake | Partial | Web form only. |
 | ORD-3 | Vehicle type and overload warning | Done | `compliance.e2e` OVER_CAPACITY and OVERLOAD rule |
 | SRC-1 | Eligible supply for an order | Partial | Type, availability, documents and permit states. No distance-to-pickup ranking. |
-| SRC-2 | Direct assignment | Partial | Staff assign directly; the driver is not asked to accept. |
+| SRC-2 | Direct assignment | Partial | Staff assign directly and the driver is messaged (`notifications.e2e`); the driver is not asked to accept. |
 | SRC-3 | Agency indent | Done | `supply.e2e` "sources a vehicle through an agency" |
 | SRC-5 | Compliance gate with logged override | Done | `compliance.e2e` (9 tests), `domain.spec` compliance rules |
 | SRC-6 | Hire price separate from customer price | Done | `journey.e2e` P&L assertions |
@@ -34,7 +34,7 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | TRP-2 | Consignment note (LR) | Partial | Gap-free number and printable page. No QR code; server-side PDF not built. |
 | TRP-3 | E-way bill capture and alerts | Done (capture) | `journey.e2e`, `compliance.e2e` expiry; API update of Part B is P1. |
 | TRP-4 | Loading checklist with photos | Partial | Photos can be uploaded to a trip; no enforced checklist. |
-| TRP-5 | Geofenced arrival and detention | Not started | Status changes carry GPS position, but there are no geofences. |
+| TRP-5 | Geofenced arrival and detention | Partial | Arrival marked far from the site is flagged; waiting time and billable hours are computed (`notifications.e2e`, `domain.spec` detention). Arrival is still tapped by the driver, not detected automatically, and the charge is added by hand. |
 | TRP-6 | ePOD | Done | `journey.e2e` OTP and photo paths, rejection and resubmission |
 | TRP-10 | Tracking link | Done | `journey.e2e` (works, leaks nothing, expires), `ratelimit.e2e` |
 | RTE-1 | Truck-legal route, tolls | Not started | Needs a maps provider. Distance is entered or estimated straight-line × 1.3. |
@@ -49,13 +49,13 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | FIN-12 | Supplier/driver ledger in app | Done | `journey.e2e`, `supply.e2e` visibility assertions |
 | CMP-1 | Rules as data | Done | `compliance.e2e` "relax a rule to a warning" |
 | CMP-2 | Pre-dispatch gate | Done | as SRC-5 |
-| CMP-3 | Expiry reminders | Partial | Alerts for staff at 30/15/7/1 days. No messages to owners and drivers. |
+| CMP-3 | Expiry reminders | Done | Staff alerts and a message to the owner or driver at 30/15/7/1 days (`notifications.e2e`, `compliance.e2e`). Delivery depends on the SMS webhook. |
 | CMP-7 | Privacy: consent, access, erasure | Partial | Consent records, export and erasure work (`supply.e2e`). Consent text per language and in-app notices not built. |
-| SAF-1 | SOS button | Not started | |
+| SAF-1 | SOS button | Done | `notifications.e2e` "SOS raises a critical alert". Not wired to a vehicle panic button. |
 | CTL-1 | Live map of active trips | Not started | Trip list with last position; no map (needs a maps provider). |
 | CTL-2 | Exception queue | Partial | Alerts list with acknowledge/resolve; no owner or escalation. |
-| CTL-3 | Notifications | Partial | One-time codes through a webhook. No push or WhatsApp milestone messages. |
-| CTL-4 | Customer milestone notifications | Not started | Tracking link only. |
+| CTL-3 | Notifications | Partial | Text messages through the webhook (codes, milestones, reminders, SOS). No push notifications; language is English only. |
+| CTL-4 | Customer milestone notifications | Partial | Dispatched (with tracking link) and delivered messages (`notifications.e2e`). No "vehicle placed" or "delayed" message. |
 | ANL-1 | Operational dashboard | Partial | Counts and month totals; no on-time or detention metrics. |
 | ADM-1 | Role-based access, maker–checker | Done | `auth.e2e`, `finance.e2e`, `supply.e2e` |
 | ADM-2 | Audit log | Done | `supply.e2e` "protects bank and identity details" |
@@ -73,10 +73,10 @@ In this order; each is one task for the ship-task skill.
 1. **SMS/WhatsApp adapter** for `NOTIFY_WEBHOOK_URL` with a real provider — without it drivers cannot log in in production.
 2. **Government verification** (ONB-2, ONB-3): Vahan and Sarathi lookups through ULIP or a KYC provider, behind an interface with the manual flow as fallback.
 3. **Maps provider** (RTE-1, CTL-1): truck route, distance, tolls; live map in the console.
-4. **Geofences and automatic detention** (TRP-5, CUS-3).
+4. **Automatic arrival detection and detention charges from contract terms** (TRP-5, CUS-3).
 5. **Driver acceptance of direct offers** (SRC-2) and many-to-many driver–vehicle links (ONB-5).
 6. **Payout provider** (FIN-5) with reconciliation; invoice and LR as PDF (FIN-6, TRP-2).
-7. **Milestone notifications** to customers and expiry reminders to owners (CTL-3, CTL-4, CMP-3).
+7. **Messages in the recipient's language**, push notifications, and "delayed" alerts to customers (CTL-3, CTL-4).
 8. **Native or installable driver app** with background location (RTE-3) — the web app only tracks while open.
 9. P1 list from the PRD.
 
@@ -85,6 +85,7 @@ In this order; each is one task for the ship-task skill.
 - **No external integrations are connected.** Vahan/Sarathi, e-way bill portal, FASTag, maps, payouts, SMS and GPS devices all need accounts and credentials that only the business can obtain (see `docs/PLAN.md` §3).
 - **Legal numbers are unconfirmed.** Defaults for GST (5% forward charge), TDS (1% / 2% / 20%), e-way bill (₹50,000, 200 km/day) and the cash cap (₹35,000) come from `docs/COMPLIANCE.md` and must be confirmed by a CA before real invoices are issued. All are editable in Admin → Settings.
 - **Permit check covers origin and destination states only**, not states crossed in between (needs a route).
+- **Detention free hours default to 12 at each end** — a placeholder; set them from your contracts in Admin → Settings.
 - **TDS has no annual threshold logic**; it is applied to every settlement.
 - **Driver tracking stops when the phone screen is off** (browser limitation).
 - **No second approver for bank-detail or rate-card changes** (the TRD asks for maker–checker on these); only settlements have it today.

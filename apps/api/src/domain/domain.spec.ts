@@ -1,7 +1,7 @@
 import { CHECKS, ComplianceContext, DEFAULT_RULES, DocLite, evaluateRules, gatePasses } from './compliance';
 import { ewayRequired, ewayValidUntil, ewayValidityDays, financialYear, haversineKm, seriesNumber } from './eway';
 import { applyBps, computeGst, computeSettlement, computeTds, lanePricePaise } from './money';
-import { TRIP_TRANSITIONS, actorFor, canTransition, nextStatuses } from './trip-state';
+import { TRIP_TRANSITIONS, actorFor, canTransition, detentionSummary, nextStatuses } from './trip-state';
 
 const day = 86_400_000;
 const now = new Date('2026-12-01T06:00:00Z');
@@ -285,5 +285,31 @@ describe('e-way bill and series', () => {
     expect(seriesNumber('LR', '2026-27', 42)).toBe('LR/2026-27/000042');
     expect(Math.round(haversineKm(19.076, 72.8777, 28.6139, 77.209))).toBeGreaterThan(1100);
     expect(Math.round(haversineKm(19.076, 72.8777, 28.6139, 77.209))).toBeLessThan(1200);
+  });
+});
+
+describe('detention', () => {
+  const t0 = new Date('2026-12-01T00:00:00Z').getTime();
+  const at = (toStatus: 'AT_PICKUP' | 'IN_TRANSIT' | 'AT_DROP' | 'UNLOADED' | 'LOADED', hours: number) => ({ toStatus, createdAt: new Date(t0 + hours * 3_600_000) });
+  const free = { freeHoursPickup: 12, freeHoursDrop: 12 };
+
+  it('is zero before the vehicle arrives anywhere', () => {
+    expect(detentionSummary([], free, new Date(t0))).toEqual({ pickupWaitHours: null, dropWaitHours: null, billablePickupHours: 0, billableDropHours: 0 });
+  });
+
+  it('measures arrival to departure at pickup and arrival to unloading at drop', () => {
+    const d = detentionSummary([at('AT_PICKUP', 0), at('LOADED', 10), at('IN_TRANSIT', 15.5), at('AT_DROP', 60), at('UNLOADED', 70)], free, new Date(t0 + 100 * 3_600_000));
+    expect(d).toEqual({ pickupWaitHours: 15.5, dropWaitHours: 10, billablePickupHours: 3.5, billableDropHours: 0 });
+  });
+
+  it('keeps counting while the vehicle is still waiting', () => {
+    const d = detentionSummary([at('AT_PICKUP', 0)], free, new Date(t0 + 20 * 3_600_000));
+    expect(d.pickupWaitHours).toBe(20);
+    expect(d.billablePickupHours).toBe(8);
+  });
+
+  it('charges nothing exactly at the free limit', () => {
+    const d = detentionSummary([at('AT_DROP', 0), at('UNLOADED', 12)], free, new Date(t0 + 50 * 3_600_000));
+    expect(d.billableDropHours).toBe(0);
   });
 });

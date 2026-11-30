@@ -12,6 +12,8 @@ export interface AppConfig {
   maxUploadBytes: number;
   otpDevEcho: boolean;
   trustProxyHops: number;
+  /** Public address of the web app, used to build tracking links in messages. */
+  publicBaseUrl: string;
   rateLimit: { globalPerMin: number; enabled: boolean };
 }
 
@@ -51,6 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxUploadBytes: Number(env.MAX_UPLOAD_BYTES ?? 8 * 1024 * 1024),
     otpDevEcho,
     trustProxyHops: Number(env.TRUST_PROXY_HOPS ?? 1),
+    publicBaseUrl: (env.PUBLIC_BASE_URL ?? '').replace(/\/+$/, ''),
     rateLimit: {
       globalPerMin: Number(env.RATE_LIMIT_GLOBAL_PER_MIN ?? 600),
       enabled: env.RATE_LIMIT_ENABLED !== 'false',
