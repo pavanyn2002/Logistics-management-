@@ -1,0 +1,195 @@
+# Delivery Plan — Logistics Management Platform
+
+| | |
+|---|---|
+| Version | 0.1 (draft for review) |
+| Date | 30 Nov 2026 |
+| Related | [PRD](PRD.md) · [TRD](TRD.md) · [Compliance](COMPLIANCE.md) |
+
+## 1. Approach
+
+Build the smallest thing that can run a real trip end to end, use it on a few real
+lanes, and widen from there. Three tracks run in parallel from week one, because the
+slowest items are not code:
+
+- **Product and engineering** — the software.
+- **Registrations and vendors** — government access, licences and provider contracts,
+  some of which take four to eight weeks.
+- **Operations rollout** — lanes, suppliers, training, and measuring the manual
+  baseline we will compare against.
+
+Durations below are estimates for the team in section 5. They are planning numbers,
+not commitments, and should be re-cut at the end of phase 0.
+
+## 2. Phases
+
+| Phase | Weeks | Outcome |
+|---|---|---|
+| 0. Discovery and setup | 1–4 | Decisions made, applications filed, design and skeleton ready |
+| 1. MVP — run a trip | 5–16 | Intercity FTL trips run fully on the platform on 3–5 pilot lanes |
+| 2. Money and compliance automation | 17–28 | Finance closes on the platform; e-way bill, FASTag and fuel automated; agencies self-serve |
+| 3. Optimise and extend | 29–42 | Route optimisation, part-load, analytics; passenger pilot if approved |
+| 4. Scale | 43+ | More states, more vendors, hardening, new lines |
+
+### Phase 0 — Discovery and setup (weeks 1–4)
+
+| Track | Work |
+|---|---|
+| Product | Confirm PRD assumptions A1–A6 and questions Q1–Q5. Shadow dispatch and accounts for a week. Record baseline metrics (PRD §8). Pick pilot lanes, customers and 20–30 suppliers. Clickable prototypes of the driver app and dispatch console, tested with five drivers and two dispatchers. |
+| Engineering | Confirm stack (TRD T5). Repository, CI, environments, infrastructure as code. Data model first cut. Provider comparisons (TRD T1–T4). |
+| Registrations | Start every item in section 3 marked "phase 0". Engage a transport lawyer and a chartered accountant to review [COMPLIANCE.md](COMPLIANCE.md) and clear the ⚠ verify items. |
+| Exit criteria | Assumptions signed off; providers chosen; applications filed; backlog for phase 1 estimated. |
+
+### Phase 1 — MVP (weeks 5–16)
+
+Scope: all PRD **P0** requirements.
+
+| Weeks | Milestone | Contents |
+|---|---|---|
+| 5–7 | M1: People and vehicles | Identity and roles; party model; driver, vehicle and agency onboarding with Vahan and Sarathi checks; document store with expiry; console and driver-app shells |
+| 8–10 | M2: Order to dispatch | Customers and lane rates; order entry; eligible-vehicle search; direct offer and agency indent; compliance gate with rules table; LR generation; route plan |
+| 11–13 | M3: Trip on the road | Trip state machine; driver-app trip flow offline; geofences; tracking from app and one GPS vendor; alerts; control tower; tracking link; ePOD; notifications by push, WhatsApp and SMS |
+| 14–15 | M4: Money basics | Advances; settlement with deductions and TDS; payouts with maker–checker; customer invoice with GST treatment; trip profit and loss; driver ledger in app |
+| 16 | Pilot hardening | Security review, load test, restore drill, training, go-live on pilot lanes |
+
+Exit criteria: 50 real trips completed end to end on the platform; at least 80% with
+ePOD; settlements and invoices for those trips produced by the system and accepted by
+accounts; no trip dispatched without passing the compliance gate or a logged override.
+
+### Phase 2 — Money and compliance automation (weeks 17–28)
+
+Scope: PRD **P1** requirements.
+
+- E-way bill API: validate, Part B update, extension, transshipment
+- FASTag toll feed and reconciliation; fuel card integration and mileage checks
+- SIM-based tracking and a second and third GPS vendor
+- Supplier portal: self-onboarding, bulk upload, indent response, statements
+- Customer portal and API: booking, tracking, POD and invoice download
+- Reverse bidding; supplier scorecards; spot-quote approvals
+- Receivables, credit limits, TDS and GST reports, accounting export
+- Breakdown and transshipment flow; incident management; physical POD tracking
+- Driving-hours monitor; scheduled re-verification; statutory registers
+- Privacy tooling complete: request handling, retention purges, breach runbook —
+  finished **before the DPDP core obligations begin around 13 May 2027**
+- Social-security and e-Shram reporting data
+- More languages; IVR
+
+Exit criteria: all pilot-lane volume on the platform; month-end close done from
+platform data; privacy and security checklist signed by counsel; override rate under
+2%.
+
+### Phase 3 — Optimise and extend (weeks 29–42)
+
+- Multi-stop route optimisation, return-load matching, auto-ranked vehicle suggestions
+- Part-load consolidation and hub movements
+- Learned ETAs; driver scoring and incentives; full analytics dashboards
+- Challan lookup; planned halts
+- **Passenger pilot** (intercity cabs for corporate customers) in one state — only if
+  the go/no-go in section 4 is yes and the licence is granted
+
+### Phase 4 — Scale (week 43 onward)
+
+State-by-state expansion with rule packs, direct AIS-140 device integration, ONDC
+channel, data warehouse, availability and recovery upgrades (TRD §10), financing and
+insurance partnerships.
+
+## 3. Registrations and vendor track
+
+| Item | Needed for | Start | Typical lead time | Owner |
+|---|---|---|---|---|
+| Confirm operating entity, GST registrations, forward or reverse charge choice | Invoicing | Phase 0 | 1–3 weeks | Finance |
+| Common-carrier registration (Carriage by Road Act) | Issuing LRs | Phase 0 | 2–6 weeks | Compliance |
+| E-way bill transporter ID | Part B updates | Phase 0 | Days | Finance |
+| ULIP registration and use-case approval | Vahan, Sarathi, FASTag data | Phase 0 | 4–8 weeks | Engineering lead |
+| KYC API aggregator contract | Verification at launch | Phase 0 | 1–2 weeks | Engineering lead |
+| GSP or API provider for e-way bill | Phase 2 automation | Phase 1 | 2–4 weeks | Finance |
+| Payment aggregator and payouts account | Advances and settlements | Phase 0 | 2–4 weeks | Finance |
+| Maps provider contract | Routing | Phase 0 | 1–2 weeks | Engineering lead |
+| GPS vendor partnership | Tracking | Phase 0 | 2–3 weeks | Operations |
+| WhatsApp Business account and templates; SMS DLT registration | Notifications | Phase 0 | 2–4 weeks | Product |
+| Fuel card and FASTag partners | Phase 2 | Phase 1 | 4–6 weeks | Operations |
+| Transit and carrier's liability insurance | Risk cover | Phase 0 | 2–3 weeks | Finance |
+| Privacy notice, consent text, grievance officer, vendor data agreements | Launch | Phase 0–1 | 3–4 weeks | Compliance with counsel |
+| Supplier and driver agreements (templates) | Onboarding | Phase 0 | 2–3 weeks | Compliance with counsel |
+| State aggregator licence, driver insurance, control room | Passenger pilot | End of phase 2 | 2–6 months, varies by state | Compliance |
+
+Lead times are rough estimates, not quoted figures; confirm each when filing.
+
+## 4. Decision points
+
+| When | Decision | Inputs |
+|---|---|---|
+| End of phase 0 | Operating model (PRD Q1), pilot lanes, providers, stack | Discovery findings |
+| End of M3 (week 13) | Is the driver app usable in the field, or do we lean harder on WhatsApp and field agents? | Pilot driver feedback, completion rates |
+| End of phase 1 | Go wider or fix first | Exit criteria, metrics against baseline |
+| End of phase 2 | Passenger line go/no-go and first state | State rules, licence cost and time, demand, unit economics |
+| End of phase 3 | Build versus buy for optimisation and telematics at scale | Provider costs, volumes |
+
+## 5. Team
+
+| Role | Phase 0–1 | Phase 2+ |
+|---|---|---|
+| Product manager (with logistics operations knowledge) | 1 | 1 |
+| Designer | 1 (part-time after prototypes) | 1 |
+| Engineering lead / architect | 1 | 1 |
+| Backend engineers | 2 | 3–4 |
+| Web engineer | 1 | 2 |
+| Mobile engineer | 1 | 2 |
+| QA engineer | 1 | 1–2 |
+| DevOps | Part-time | 1 |
+| Data analyst | — | 1 |
+| Compliance officer | Part-time | 1 |
+| Operations champion (senior dispatcher on the pilot) | 1 | 1 per region |
+| Field onboarding agents | 2 | By lane |
+| External: transport lawyer, chartered accountant, security tester | As needed | As needed |
+
+## 6. Rollout and adoption
+
+1. **Pilot lanes** — 3–5 lanes with steady volume and cooperative customers; one
+   branch; hand-picked suppliers.
+2. **Parallel run** — two weeks with the old process as back-up, then platform only.
+3. **Driver adoption** — field agents onboard at truck stands; first-trip hand-holding
+   by phone; faster balance payment for app-submitted PODs; WhatsApp path for those
+   who will not install the app.
+4. **Agency adoption** — onboard their fleets in bulk for them; show payment status
+   transparently; scorecards drive who gets indents first.
+5. **Staff training** — dispatch, control tower, accounts; a short guide per role;
+   daily stand-up during pilot to collect problems.
+6. **Expand** — add lanes and branches each fortnight once exit criteria hold.
+
+## 7. Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Government API approvals slip | Medium | High | Aggregator at launch; manual verification queue as fallback |
+| Low driver app use | High | High | WhatsApp, IVR, field agents, payment incentive; decision point at week 13 |
+| Tracking gaps | Medium | Medium | Three sources; coverage-linked incentive |
+| Regulatory change mid-build (GST, e-way bill API, labour codes, state rules) | High | Medium | Rules and rates as data; named compliance owner; quarterly review |
+| Scope creep into part-load and passenger before FTL works | Medium | High | Phase gates; out-of-scope list in the PRD |
+| Payout or advance fraud | Medium | High | Maker–checker, caps, bank verification, reconciliation |
+| Privacy deadline (May 2027) missed | Low | High | Privacy work scheduled inside phase 2 with counsel sign-off |
+| Key-person dependency in a small team | Medium | Medium | Documentation, code review, shared on-call |
+
+## 8. Cost drivers
+
+No figures yet — these depend on provider quotes gathered in phase 0. The lines to
+budget for:
+
+- Team (largest cost)
+- Cloud hosting
+- Per-call charges: KYC and government lookups, maps and routing, e-way bill API,
+  SMS, WhatsApp, IVR
+- Payout transaction fees
+- GPS devices or rental if we supply them to direct drivers
+- Legal, tax and security testing
+- Insurance; licence fees and deposits for the passenger line
+- Statutory contributions for platform workers, if applicable to our model
+
+## 9. Next steps (this week and next)
+
+1. Review these four documents; confirm or correct assumptions A1–A6 in the PRD.
+2. Name the pilot lanes, customers and the operations champion.
+3. Appoint the lawyer and the chartered accountant; hand them COMPLIANCE.md.
+4. File the ULIP, common-carrier and payment-provider applications.
+5. Confirm the engineering lead and the stack; set up the repository skeleton.
+6. Start the one-week shadowing of dispatch and accounts to capture baselines.
