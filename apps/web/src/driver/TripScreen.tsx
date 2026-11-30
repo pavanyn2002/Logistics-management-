@@ -3,7 +3,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fileError, shrinkImage } from '../files';
 import { ApiError, api, errorMessage } from '../lib/api';
-import { RE, fmtDateTime, label, localInputToIso } from '../lib/format';
+import { RE, fmtDateTime, label, localInputToIso, mapsUrl } from '../lib/format';
 import { useLang, type Key } from '../lib/i18n';
 import { bpsToPercent, formatPaise } from '../lib/money';
 import { ACTIVE_TRIP_STATUSES, type TripDetail, type TripStatus } from '../lib/types';
@@ -19,8 +19,10 @@ const GO_KEY: Partial<Record<TripStatus, Key>> = {
   UNLOADED: 'go_UNLOADED',
 };
 
-function Place({ title, name, address, city, phone }: { title: string; name: string; address: string; city: string; phone?: string | null }) {
+function Place({ title, name, address, city, phone, lat, lng }: { title: string; name: string; address: string; city: string; phone?: string | null; lat?: number | null; lng?: number | null }) {
   const { t } = useLang();
+  // Exact coordinates when the office recorded them, otherwise a search for the address.
+  const maps = lat != null && lng != null ? mapsUrl(lat, lng) : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name}, ${address}, ${city}`)}`;
   return (
     <div className="dplace">
       <div className="dplace-title">{title}</div>
@@ -28,6 +30,9 @@ function Place({ title, name, address, city, phone }: { title: string; name: str
       <div className="muted">
         {address}, {city}
       </div>
+      <a href={maps} target="_blank" rel="noopener noreferrer" className="dmaps">
+        {t('openMaps')}
+      </a>
       {phone && (
         <a href={`tel:${phone}`} className="btn btn-big dcall">
           {t('call')} {phone}
@@ -410,8 +415,8 @@ export function TripScreen() {
         <div className="droute">
           {o.pickupCity} <span aria-hidden="true">→</span> {o.dropCity}
         </div>
-        <Place title={t('pickup')} name={o.pickupName} address={o.pickupAddress} city={o.pickupCity} />
-        <Place title={`${t('drop')} · ${t('consignee')}`} name={o.dropName} address={o.dropAddress} city={o.dropCity} phone={o.consigneePhone} />
+        <Place title={t('pickup')} name={o.pickupName} address={o.pickupAddress} city={o.pickupCity} lat={o.pickupLat} lng={o.pickupLng} />
+        <Place title={`${t('drop')} · ${t('consignee')}`} name={o.dropName} address={o.dropAddress} city={o.dropCity} phone={o.consigneePhone} lat={o.dropLat} lng={o.dropLng} />
         <dl className="kv">
           <div>
             <dt>{t('material')}</dt>

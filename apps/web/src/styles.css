@@ -91,6 +91,7 @@ img {
   font-size: 0.95em;
   overflow-wrap: normal;
   word-break: keep-all;
+  white-space: nowrap;
 }
 .num {
   text-align: right;
@@ -970,6 +971,9 @@ a.tile:hover {
   padding-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
+.money-block > p {
+  margin-bottom: 8px;
+}
 .money-block h3 .badge {
   margin-left: 6px;
 }
@@ -1622,6 +1626,12 @@ a.tile:hover {
 .dcall {
   margin-top: 8px;
 }
+.dmaps {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font-weight: 600;
+}
 .dnext {
   position: sticky;
   bottom: 62px;
@@ -1679,12 +1689,16 @@ a.tile:hover {
   font-size: 17px;
 }
 /* On the phone, messages appear at the top so they never cover the big action button. */
-.dapp .toasts {
+.is-dapp .toasts {
   top: 64px;
   bottom: auto;
   align-items: stretch;
 }
-.dapp .toast {
+/* One message at a time on a phone: the newest replaces the previous one. */
+.is-dapp .toast:not(:last-child) {
+  display: none;
+}
+.is-dapp .toast {
   max-width: none;
   font-size: 16px;
 }

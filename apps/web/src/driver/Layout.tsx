@@ -93,6 +93,11 @@ export function DriverLayout() {
   const own = active.data?.items.find((trip) => trip.driverId === user.partyId);
   const sharing = useLocationSharing(active.isSuccess ? (own?.id ?? null) : undefined);
   const supplier = user.role === 'SUPPLIER';
+  // Lets the stylesheet place app-wide pieces (toasts) for a phone while this layout is shown.
+  useEffect(() => {
+    document.documentElement.classList.add('is-dapp');
+    return () => document.documentElement.classList.remove('is-dapp');
+  }, []);
   const tab = ({ isActive }: { isActive: boolean }) => (isActive ? 'tabbar-link tabbar-active' : 'tabbar-link');
 
   return (

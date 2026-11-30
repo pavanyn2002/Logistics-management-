@@ -109,6 +109,10 @@ interface OrderForm {
   dropAddress: string;
   dropCity: string;
   dropState: string;
+  pickupLat: string;
+  pickupLng: string;
+  dropLat: string;
+  dropLng: string;
   consigneePhone: string;
   material: string;
   weightKg: string;
@@ -129,9 +133,18 @@ function initialOrder(): OrderForm {
   tomorrow.setMinutes(0, 0, 0);
   return {
     customer: null, pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
+    pickupLat: '', pickupLng: '', dropLat: '', dropLng: '',
     consigneePhone: '', material: '', weightKg: '', packages: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
     reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', notes: '',
   };
+}
+
+/** Optional map coordinates: a decimal number within range, and never one of the pair without the other. */
+function coordError(value: string, other: string, max: number): string | undefined {
+  const v = value.trim();
+  if (!v) return other.trim() ? 'Enter both latitude and longitude, or neither' : undefined;
+  if (!/^-?\d{1,3}(\.\d+)?$/.test(v) || Math.abs(Number(v)) > max) return `Enter a number between -${max} and ${max}, e.g. ${max === 90 ? '18.7606' : '73.8636'}`;
+  return undefined;
 }
 
 export function OrderNew() {
@@ -154,6 +167,10 @@ export function OrderNew() {
       dropAddress: textError(v.dropAddress, 2, 300),
       dropCity: textError(v.dropCity, 2, 80),
       dropState: !RE.state.test(v.dropState) && 'Choose the drop state',
+      pickupLat: coordError(v.pickupLat, v.pickupLng, 90),
+      pickupLng: coordError(v.pickupLng, v.pickupLat, 180),
+      dropLat: coordError(v.dropLat, v.dropLng, 90),
+      dropLng: coordError(v.dropLng, v.dropLat, 180),
       consigneePhone: phoneError(v.consigneePhone, false),
       material: textError(v.material, 2, 160),
       weightKg: intError(v.weightKg, 1, 80000) ?? (type && weight > type.payloadKg ? `A ${type.name} carries at most ${type.payloadKg.toLocaleString('en-IN')} kg` : undefined),
@@ -190,6 +207,10 @@ export function OrderNew() {
           customerId: f.customer?.id,
           pickupName: f.pickupName.trim(), pickupAddress: f.pickupAddress.trim(), pickupCity: f.pickupCity.trim(), pickupState: f.pickupState,
           dropName: f.dropName.trim(), dropAddress: f.dropAddress.trim(), dropCity: f.dropCity.trim(), dropState: f.dropState,
+          pickupLat: f.pickupLat.trim() ? Number(f.pickupLat) : undefined,
+          pickupLng: f.pickupLng.trim() ? Number(f.pickupLng) : undefined,
+          dropLat: f.dropLat.trim() ? Number(f.dropLat) : undefined,
+          dropLng: f.dropLng.trim() ? Number(f.dropLng) : undefined,
           consigneePhone: f.consigneePhone.trim(),
           material: f.material.trim(),
           weightKg: Number(f.weightKg),
@@ -226,6 +247,8 @@ export function OrderNew() {
               </div>
               <SelectField label="Pickup state" required options={STATE_OPTIONS} placeholder="Choose…" value={v.pickupState} onChange={(e) => form.set('pickupState', e.target.value)} error={form.errors.pickupState} />
               <TextField label="Reporting time" required type="datetime-local" value={v.reportingAt} onChange={(e) => form.set('reportingAt', e.target.value)} error={form.errors.reportingAt} />
+              <TextField label="Pickup latitude" inputMode="decimal" value={v.pickupLat} onChange={(e) => form.set('pickupLat', e.target.value)} error={form.errors.pickupLat} hint="Optional. With coordinates, an arrival marked far from the site is flagged." />
+              <TextField label="Pickup longitude" inputMode="decimal" value={v.pickupLng} onChange={(e) => form.set('pickupLng', e.target.value)} error={form.errors.pickupLng} />
             </div>
           </Card>
           <Card title="Drop">
@@ -238,7 +261,9 @@ export function OrderNew() {
               <SelectField label="Drop state" required options={STATE_OPTIONS} placeholder="Choose…" value={v.dropState} onChange={(e) => form.set('dropState', e.target.value)} error={form.errors.dropState} />
               <TextField label="Consignee mobile" type="tel" inputMode="numeric" value={v.consigneePhone} onChange={(e) => form.set('consigneePhone', e.target.value)} error={form.errors.consigneePhone} maxLength={15} hint="Receives the delivery code for proof of delivery." />
               <TextField label="Expected delivery" type="datetime-local" value={v.expectedDeliveryAt} onChange={(e) => form.set('expectedDeliveryAt', e.target.value)} error={form.errors.expectedDeliveryAt} />
-              <TextField label="Distance (km)" inputMode="numeric" value={v.distanceKm} onChange={(e) => form.set('distanceKm', e.target.value)} error={form.errors.distanceKm} hint="Used for per-km rates and e-way bill validity." />
+              <TextField label="Distance (km)" inputMode="numeric" value={v.distanceKm} onChange={(e) => form.set('distanceKm', e.target.value)} error={form.errors.distanceKm} hint="Used for per-km rates and e-way bill validity. Estimated from the coordinates if left blank." />
+              <TextField label="Drop latitude" inputMode="decimal" value={v.dropLat} onChange={(e) => form.set('dropLat', e.target.value)} error={form.errors.dropLat} />
+              <TextField label="Drop longitude" inputMode="decimal" value={v.dropLng} onChange={(e) => form.set('dropLng', e.target.value)} error={form.errors.dropLng} />
             </div>
           </Card>
         </div>

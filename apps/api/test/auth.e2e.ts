@@ -45,6 +45,18 @@ describe('authentication and access control', () => {
     await ctx.api().post('/auth/login', { email: 'admin@test.local', password: 'Admin-Password-123' }).set('X-Forwarded-For', ip(21)).expect(200);
   });
 
+  it('does not count successful logins towards the lockout', async () => {
+    const office = ip(30);
+    for (let i = 0; i < 8; i++) {
+      await ctx.api().post('/auth/login', { email: 'admin@test.local', password: 'Admin-Password-123' }).set('X-Forwarded-For', office).expect(200);
+    }
+    // Failures after a success still count from zero and still lock.
+    for (let i = 0; i < 5; i++) {
+      await ctx.api().post('/auth/login', { email: 'admin@test.local', password: 'bad-password-x' }).set('X-Forwarded-For', office).expect(401);
+    }
+    await ctx.api().post('/auth/login', { email: 'admin@test.local', password: 'Admin-Password-123' }).set('X-Forwarded-For', office).expect(429);
+  });
+
   it('caps total attempts on one account across many addresses', async () => {
     const email = 'victim@test.local';
     for (let i = 0; i < 30; i++) {

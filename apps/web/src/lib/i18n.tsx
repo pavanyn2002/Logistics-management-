@@ -145,6 +145,7 @@ const en = {
   role_DRIVER: 'Driver',
   role_SUPPLIER: 'Fleet owner / agency',
   tripNotFound: 'This trip is not available.',
+  openMaps: 'Open in maps',
 };
 
 export type Key = keyof typeof en;
@@ -290,6 +291,7 @@ const hi: Record<Key, string> = {
   role_DRIVER: 'ड्राइवर',
   role_SUPPLIER: 'गाड़ी मालिक / एजेंसी',
   tripNotFound: 'यह ट्रिप उपलब्ध नहीं है।',
+  openMaps: 'नक्शे में खोलें',
 };
 
 const DICT: Record<Lang, Record<Key, string>> = { en, hi };

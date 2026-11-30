@@ -274,7 +274,7 @@ export class TripsService {
     else throw new DomainError('VALIDITY_REQUIRED', 'Order has no distance; enter the e-way bill validity date');
     if (validUntil <= generatedAt) throw new DomainError('BAD_DATES', 'Validity must be after generation time', 400);
     return this.prisma.$transaction(async (tx) => {
-      await tx.tripEvent.create({ data: { tripId: id, type: 'EWAY_BILL', note: `E-way bill ${dto.number}, valid until ${validUntil.toISOString()}`, actorId: user.id } });
+      await tx.tripEvent.create({ data: { tripId: id, type: 'EWAY_BILL', note: `E-way bill ${dto.number}, valid until ${TripsService.when(validUntil)}`, actorId: user.id } });
       return tx.trip.update({ where: { id }, data: { ewayBillNo: dto.number, ewayValidUntil: validUntil } });
     });
   }

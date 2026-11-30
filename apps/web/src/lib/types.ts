@@ -162,6 +162,10 @@ export interface Order {
   pickupAddress: string;
   pickupCity: string;
   pickupState: string;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  dropLat?: number | null;
+  dropLng?: number | null;
   dropName: string;
   dropAddress: string;
   dropCity: string;

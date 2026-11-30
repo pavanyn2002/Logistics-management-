@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Injectable, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Ip, Post, UnauthorizedException } from '@nestjs/common';
 import { OtpPurpose, Role, User } from '@prisma/client';
 import { IsEmail, IsString, Length, MaxLength, MinLength } from 'class-validator';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,7 @@ import { hashPassword, randomOtp, randomToken, safeEqual, sha256, verifyPassword
 import { normalisePhone } from '../common/dto';
 import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { RateLimit } from '../common/rate-limit';
+import { RateLimit, RateLimiter } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { Notifier } from './notify';
 
@@ -59,6 +59,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly otp: OtpService,
+    private readonly limiter: RateLimiter,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -75,11 +76,14 @@ export class AuthService {
     return { accessToken: signAccessToken(authUser, this.config), refreshToken, expiresIn: this.config.accessTtlSec, user: publicUser(user) };
   }
 
-  async login(email: string, password: string) {
-    const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+  async login(email: string, password: string, ip: string) {
+    const key = email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email: key } });
     // Always run a hash comparison so response time does not reveal whether the account exists.
     const ok = await verifyPassword(password, user?.passwordHash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==');
     if (!user || !ok || !user.active) throw this.invalid();
+    // Only failures count towards the lockout: someone who logs in correctly several times is not an attacker.
+    await this.limiter.reset(`login-email-ip:${key}|${ip}`);
     return this.issueTokens(user);
   }
 
@@ -172,14 +176,16 @@ export class AuthController {
     { name: 'login-email-ip', limit: 5, windowSec: 900, by: 'body', field: 'email', perIp: true },
     { name: 'login-email', limit: 30, windowSec: 900, by: 'body', field: 'email' },
   )
-  login(@Body() dto: LoginDto) {
-    return this.auth.login(dto.email, dto.password);
+  login(@Body() dto: LoginDto, @Ip() ip: string) {
+    return this.auth.login(dto.email, dto.password, ip);
   }
 
   @Public()
   @Post('refresh')
   @HttpCode(200)
-  @RateLimit({ name: 'refresh-ip', limit: 60, windowSec: 900 })
+  // Every page load or new tab costs one refresh, and a whole office can share one address, so this is loose.
+  // The token itself is 384 random bits; guessing is not the threat this guards against.
+  @RateLimit({ name: 'refresh-ip', limit: 1500, windowSec: 900 })
   refresh(@Body() dto: RefreshDto) {
     return this.auth.refresh(dto.refreshToken);
   }

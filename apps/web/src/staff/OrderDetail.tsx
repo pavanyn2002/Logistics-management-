@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useUser } from '../auth';
 import { ApiError, api } from '../lib/api';
-import { fmtDateTime, label, localInputToIso, stateName, textError } from '../lib/format';
+import { fmtDateTime, label, localInputToIso, mapsUrl, stateName, textError } from '../lib/format';
 import { formatPaise, formatRupees, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
 import type { CheckResult, EligibleVehicle, Offer, OrderDetail as OrderDetailData, TripBase } from '../lib/types';
@@ -351,12 +351,22 @@ export function OrderDetail() {
                   <div className="muted small">
                     {o.pickupAddress}, {o.pickupCity}, {stateName(o.pickupState)}
                   </div>
+                  {o.pickupLat != null && o.pickupLng != null && (
+                    <a className="small" href={mapsUrl(o.pickupLat, o.pickupLng)} target="_blank" rel="noopener noreferrer">
+                      Open in maps
+                    </a>
+                  )}
                 </Info>
                 <Info label="Drop">
                   {o.dropName}
                   <div className="muted small">
                     {o.dropAddress}, {o.dropCity}, {stateName(o.dropState)}
                   </div>
+                  {o.dropLat != null && o.dropLng != null && (
+                    <a className="small" href={mapsUrl(o.dropLat, o.dropLng)} target="_blank" rel="noopener noreferrer">
+                      Open in maps
+                    </a>
+                  )}
                 </Info>
                 <Info label="Consignee mobile">{o.consigneePhone ? <a href={`tel:${o.consigneePhone}`}>{o.consigneePhone}</a> : '—'}</Info>
                 <Info label="Load">

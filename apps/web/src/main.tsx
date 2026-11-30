@@ -11,7 +11,8 @@ import { ToastProvider } from './ui';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 5_000,
+      // Always re-check with the server when a screen opens; what is cached is shown meanwhile.
+      staleTime: 0,
       // Retrying a 4xx never helps; a dropped connection or a 5xx gets two more tries.
       retry: (failures, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && failures < 2,
     },

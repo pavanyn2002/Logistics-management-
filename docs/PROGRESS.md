@@ -53,7 +53,7 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | CMP-7 | Privacy: consent, access, erasure | Partial | Consent records, export and erasure work (`supply.e2e`). Consent text per language and in-app notices not built. |
 | SAF-1 | SOS button | Done | `notifications.e2e` "SOS raises a critical alert". Not wired to a vehicle panic button. |
 | CTL-1 | Live map of active trips | Not started | Trip list with last position; no map (needs a maps provider). |
-| CTL-2 | Exception queue | Partial | Alerts list with acknowledge/resolve; no owner or escalation. |
+| CTL-2 | Exception queue | Partial | Alerts list with acknowledge/resolve and a banner for critical alerts on every staff page; no owner or escalation. |
 | CTL-3 | Notifications | Partial | Text messages through the webhook (codes, milestones, reminders, SOS). No push notifications; language is English only. |
 | CTL-4 | Customer milestone notifications | Partial | Dispatched (with tracking link) and delivered messages (`notifications.e2e`). No "vehicle placed" or "delayed" message. |
 | ANL-1 | Operational dashboard | Partial | Counts and month totals; no on-time or detention metrics. |
@@ -61,8 +61,8 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | ADM-2 | Audit log | Done | `supply.e2e` "protects bank and identity details" |
 | ADM-3 | Masters | Partial | Vehicle types and rules seeded; no UI to add vehicle types, locations or branches. |
 | — | Rate limiting (edge and API) | Done | `ratelimit.e2e`, `auth.e2e` lockouts, nginx config |
-| — | Self-hosted deployment | See gate history | `deploy/`, `docs/DEPLOY.md` |
-| — | Web app | See gate history | `apps/web` |
+| — | Self-hosted deployment | Partial | Both images built and the whole stack run in a sandbox: migrations, login, uploads on the read-only container, nginx over HTTP and HTTPS (self-signed), edge limits, backup and restore, and the browser journey through nginx. **Not yet run on a real VM**, and `enable-tls.sh` (Let's Encrypt) is untested because it needs a real domain. |
+| — | Web app: staff console, driver/supplier view, tracking page | Done | `apps/web/e2e/smoke.mjs` drives order-to-cash through the browser on every gate run; 36 unit tests. See Known gaps for what the screens do not cover. |
 
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
@@ -88,6 +88,10 @@ In this order; each is one task for the ship-task skill.
 - **Detention free hours default to 12 at each end** — a placeholder; set them from your contracts in Admin → Settings.
 - **TDS has no annual threshold logic**; it is applied to every settlement.
 - **Driver tracking stops when the phone screen is off** (browser limitation).
+- **Web app gaps:** no map (only an "open in maps" link); vehicle editing is limited to FASTag and GPS; a party's optional fields cannot be cleared once set; the critical-alert banner reads only the newest 100 open alerts.
+- **Opening a POD photo or PDF in a new tab has not been tested under the production security policy** (the rest of the journey has).
+- **The eligible-vehicle list shows at most 200 vehicles per type**, least recently used first.
+- **The API container image is about 670 MB**, mostly the database toolkit; fine for one VM, worth trimming later.
 - **No second approver for bank-detail or rate-card changes** (the TRD asks for maker–checker on these); only settlements have it today.
 - **No two-factor login for staff.** Passwords, lockouts and rotating sessions only.
 - **A deactivated user's current session lasts up to 15 minutes** (until the access token expires); it cannot be renewed.
@@ -106,6 +110,10 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 2 | Build, e2e run | Drivers on the same mobile network would throttle each other on delivery codes and uploads | Limits were counted per IP address; mobile carriers share one address among many phones | `ratelimit.e2e` "counts logged-in users by identity" |
 | 3 | Self-review | Saving one company setting reset the other fields in that group to defaults | Settings were stored by replacing the whole group | `finance.e2e` "saving one setting keeps the others in its group" |
 | 4 | Self-review | Anyone who knew a staff email could lock that person out with five wrong passwords | Lockout counted per email only | `auth.e2e` "locks out an address … without locking out the real owner elsewhere" |
+| 5 | Web build | Staff were shown "too many requests" after opening many pages | Session renewal was capped at 60 per 15 minutes per address; every page load renews once and an office shares one address | Limit raised to 1,500; covered by the smoke test's page loads |
+| 6 | Web build | A person logging in correctly several times was locked out | Successful logins counted towards the lockout | `auth.e2e` "does not count successful logins towards the lockout" |
+| 7 | Stack test | The install-to-home-screen manifest was served with the wrong content type | nginx had no type for `.webmanifest` | Checked by hand through nginx; no automated test |
+| 8 | Gate | Dependency audit flagged two high-severity advisories in libraries used by the database migration tool | The tool pins old versions | Patched versions pinned in the root `package.json` `overrides`; the audit step of the gate |
 
 ## Gate history
 
@@ -113,3 +121,4 @@ One line per run of `npm run verify` at the end of a task.
 
 | Date | Commit | Result | Notes |
 |---|---|---|---|
+| 30 Nov 2026 | after `28528c3` | PASSED, 14 of 14 steps | API: 51 unit + 62 end-to-end tests. Web: 36 unit tests + browser journey (15 steps). Audit clean. Also run by hand: full container stack with the browser journey through nginx. |

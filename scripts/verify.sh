@@ -76,7 +76,7 @@ smoke() {
       STORAGE_DIR="$LOG_DIR/storage" OTP_DEV_ECHO=true ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='ChangeMe!12345' \
       RATE_LIMIT_GLOBAL_PER_MIN=100000 RATE_LIMIT_OTP_PER_IP=100000 node dist/main.js >"$api_log" 2>&1 ) &
   local api_pid=$!
-  ( cd apps/web && API_PROXY_TARGET=http://127.0.0.1:3100 npx vite preview --port 4174 --strictPort >"$web_log" 2>&1 ) &
+  ( cd apps/web && API_PROXY_TARGET=http://127.0.0.1:3100 npx vite preview --bypass-lock --host 127.0.0.1 --port 4174 --strictPort >"$web_log" 2>&1 ) &
   local web_pid=$!
   for _ in $(seq 1 60); do
     curl -sf http://127.0.0.1:4174/api/v1/health >/dev/null 2>&1 && break

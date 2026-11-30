@@ -92,6 +92,8 @@ export class SourcingService {
       this.prisma.vehicle.findMany({
         where: { vehicleType: order.vehicleType, status: 'ACTIVE', trips: { none: { status: { in: BUSY } } } },
         include: { documents: true, owner: { select: { id: true, name: true, phone: true, roles: true, status: true } } },
+        // Stable order, least recently used first, so the same vehicles are not always offered work.
+        orderBy: [{ updatedAt: 'asc' }, { regNo: 'asc' }],
         take: 200,
       }),
       this.prisma.complianceRule.findMany(),

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview",
+    "preview": "vite preview --bypass-lock",
     "test": "vitest run",
     "e2e": "node e2e/smoke.mjs"
   },

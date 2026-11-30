@@ -102,9 +102,9 @@ async function step(name, fn) {
   }
 }
 
-async function shot(page, name) {
+async function shot(page, name, fullPage = true) {
   if (!SHOTS) return;
-  await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), fullPage });
 }
 
 function assert(cond, message) {
@@ -182,7 +182,7 @@ async function main() {
       await staff.getByRole('button', { name: 'Create party' }).click();
       await staff.waitForURL(/\/parties\/[0-9a-f-]{36}$/);
       await staff.getByRole('heading', { name: data.customerName }).waitFor();
-      await staff.getByRole('button', { name: 'Activate' }).click();
+      await staff.getByRole('button', { name: 'Activate', exact: true }).click();
       await status(staff, 'party-status', 'ACTIVE');
     });
 
@@ -198,7 +198,7 @@ async function main() {
       await staff.getByRole('button', { name: 'Create party' }).click();
       await staff.waitForURL(/\/parties\/[0-9a-f-]{36}$/);
       await addAndVerifyDoc(staff, { type: 'DRIVING_LICENCE', number: `MH12${last9}`, expiresOn: inDays(400), classes: ['HMV', 'TRANS'] });
-      await staff.getByRole('button', { name: 'Activate' }).click();
+      await staff.getByRole('button', { name: 'Activate', exact: true }).click();
       await status(staff, 'party-status', 'ACTIVE');
     });
 
@@ -219,7 +219,7 @@ async function main() {
       await addAndVerifyDoc(staff, { type: 'PUC', number: `PUC-${tag}`, expiresOn: inDays(90) });
       await addAndVerifyDoc(staff, { type: 'ROAD_TAX', number: `TAX-${tag}`, expiresOn: inDays(200) });
       await addAndVerifyDoc(staff, { type: 'PERMIT', number: `NP-${tag}`, expiresOn: inDays(200) });
-      await staff.getByRole('button', { name: 'Activate' }).click();
+      await staff.getByRole('button', { name: 'Activate', exact: true }).click();
       await status(staff, 'vehicle-status', 'ACTIVE');
     });
 
@@ -338,7 +338,8 @@ async function main() {
         await button.click();
         await status(driver, 'driver-trip-status', to);
         if (to === 'LOADED') await expectText(driver.getByTestId('driver-lr'), 'LR/', 'LR number after loading');
-        if (to === 'IN_TRANSIT') await shot(driver, '04-driver-trip');
+        // What the driver actually sees on the phone (the header, big button and tab bar are fixed to the screen).
+        if (to === 'IN_TRANSIT') await shot(driver, '04-driver-trip', false);
       }
     });
 
@@ -397,8 +398,8 @@ async function main() {
     // Leave the database tidy for the next run: a suspended vehicle is never offered for new orders.
     await step('suspend the test vehicle and owner', async () => {
       const suspend = async (testId) => {
-        await staff.getByRole('button', { name: 'Suspend' }).click();
-        await staff.getByRole('dialog').getByRole('button', { name: 'Suspend' }).click();
+        await staff.getByRole('button', { name: 'Suspend', exact: true }).click();
+        await staff.getByRole('dialog').getByRole('button', { name: 'Suspend', exact: true }).click();
         await status(staff, testId, 'SUSPENDED');
       };
       await staff.getByRole('link', { name: data.regNo, exact: true }).first().click();
