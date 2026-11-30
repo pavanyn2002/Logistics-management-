@@ -26,6 +26,10 @@ function blockedRules(err: unknown): CheckResult[] | null {
   return Array.isArray(err.details) ? err.details.filter(isCheckResult) : [];
 }
 
+/** Mirrors the API: an override needs a written reason of 10 to 500 characters. */
+const overrideError = (reason: string): string | undefined =>
+  reason.trim().length < 10 ? 'Give a reason of at least 10 characters' : reason.length > 500 ? 'Keep the reason under 500 characters' : undefined;
+
 export function IssueList({ issues }: { issues: CheckResult[] }) {
   return (
     <ul className="issues">
@@ -71,7 +75,7 @@ function VehicleCard({ item, orderId, pricePaise }: { item: EligibleVehicle; ord
       driverId: !v.driverId && 'Choose a driver',
       hire: rupeesError(v.hire),
       plannedEndAt: v.plannedEndAt && !localInputToIso(v.plannedEndAt) && 'Enter a valid date and time',
-      overrideReason: blocked && canOverride ? textError(v.overrideReason, 10, 500) : undefined,
+      overrideReason: blocked && canOverride ? overrideError(v.overrideReason) : undefined,
     }),
   );
   const v = form.values;
@@ -203,7 +207,7 @@ function ConfirmOffer({ offer }: { offer: Offer }) {
   const [blocked, setBlocked] = useState<CheckResult[] | null>(null);
   const [reason, setReason] = useState('');
   const [tried, setTried] = useState(false);
-  const reasonError = blocked && canOverride ? textError(reason, 10, 500) : undefined;
+  const reasonError = blocked && canOverride ? overrideError(reason) : undefined;
   const confirm = useAction(
     async () => {
       try {
@@ -309,7 +313,12 @@ function Offers({ order }: { order: OrderDetailData }) {
 export function OrderDetail() {
   const { id = '' } = useParams();
   const user = useUser();
-  const query = useQuery({ queryKey: ['order', id], queryFn: () => api.get<OrderDetailData>(`/orders/${id}`) });
+  // An open order is polled so a supplier's answer to an offer shows up without a reload.
+  const query = useQuery({
+    queryKey: ['order', id],
+    queryFn: () => api.get<OrderDetailData>(`/orders/${id}`),
+    refetchInterval: (q) => (q.state.data?.status === 'OPEN' ? 20_000 : false),
+  });
   return (
     <QueryView query={query}>
       {(o) => (

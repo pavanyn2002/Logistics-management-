@@ -402,7 +402,16 @@ export interface TripDetail extends TripBase {
   charges: TripCharge[];
   settlement: Settlement | null;
   invoice: Invoice | null;
+  /** Waiting time at each end, and the part of it beyond the free hours in Settings. */
+  detention?: Detention;
   allowedTransitions: TripStatus[];
+}
+
+export interface Detention {
+  pickupWaitHours: number | null;
+  dropWaitHours: number | null;
+  billablePickupHours: number;
+  billableDropHours: number;
 }
 
 export interface Pnl {
@@ -417,7 +426,7 @@ export interface LrData {
   lrNumber: string;
   lrIssuedAt: string | null;
   tripNo: string;
-  carrier: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string };
+  carrier: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string; controlRoomPhone?: string };
   consignor: { name: string; address: string; city: string; stateCode: string };
   consignee: { name: string; address: string; city: string; stateCode: string };
   billedTo: { name: string; gstin: string | null; gstMode: GstMode };
@@ -515,14 +524,9 @@ export interface AuditLog {
   createdAt: string;
 }
 
-export interface AppSettings {
-  company: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string };
-  gst: { forwardRateBps: number };
-  tds: { individualBps: number; otherBps: number; noPanBps: number };
-  eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
-  cash: { dailyCapPaise: number };
-  alerts: { documentExpiryDays: number[]; staleTrackingMinutes: number };
-}
+export type SettingValue = string | number | boolean | number[];
+/** Groups of business parameters. New groups and fields appear without a web release, so the screen renders them by type. */
+export type AppSettings = Record<string, Record<string, SettingValue>>;
 
 export interface StoredFileInfo {
   id: string;

@@ -1,0 +1,438 @@
+#!/usr/bin/env node
+/**
+ * End-to-end smoke test: drives the real happy path through the UI in Chromium.
+ *
+ *   BASE_URL=http://127.0.0.1:4173 node e2e/smoke.mjs
+ *
+ * Needs the web app at BASE_URL with the API reachable at BASE_URL/api (vite preview proxies it), an admin
+ * (ADMIN_EMAIL / ADMIN_PASSWORD) and OTP_DEV_ECHO=true on the API so one-time codes are shown on screen.
+ * Every run creates its own customer, owner-driver, vehicle and order with unique names, so it can be
+ * repeated against the same database. Exits 0 on success and 1 on any failure, including any browser
+ * console error or any 5xx response.
+ *
+ * SMOKE_SCREENSHOTS=1 writes screenshots to e2e/screenshots/. HEADED=1 shows the browser.
+ */
+import { execSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const BASE = (process.env.BASE_URL ?? 'http://127.0.0.1:4173').replace(/\/+$/, '');
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@example.com';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'ChangeMe!12345';
+const SHOTS = process.env.SMOKE_SCREENSHOTS === '1';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SHOT_DIR = path.join(HERE, 'screenshots');
+const TIMEOUT = Number(process.env.SMOKE_TIMEOUT_MS ?? 20_000);
+
+/** Playwright is installed globally on the build machine; ESM does not look there, so fall back to CommonJS resolution. */
+async function loadPlaywright() {
+  try {
+    return await import('playwright');
+  } catch {
+    /* not installed locally */
+  }
+  const require = createRequire(import.meta.url);
+  try {
+    return require('playwright');
+  } catch {
+    /* not on NODE_PATH */
+  }
+  try {
+    const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
+    return require(path.join(globalRoot, 'playwright'));
+  } catch {
+    throw new Error('Playwright is not installed. Install it (npm i -g playwright) or set NODE_PATH to the global node_modules.');
+  }
+}
+
+// ---- unique test data for this run ----
+const stamp = Date.now();
+const tag = stamp.toString(36).toUpperCase();
+const last9 = String(stamp).slice(-9);
+const secs = Math.floor(stamp / 1000);
+const letters = (n) => String.fromCharCode(65 + (Math.floor(n / 676) % 26), 65 + (Math.floor(n / 26) % 26), 65 + (n % 26));
+const data = {
+  customerName: `Smoke Customer ${tag}`,
+  ownerName: `Smoke Owner ${tag}`,
+  ownerPhone: `9${last9}`,
+  consigneePhone: `8${last9}`,
+  regNo: `MH${String(Math.floor(secs / 175_760_000) % 100).padStart(2, '0')}${letters(Math.floor(secs / 10_000) % 17_576)}${String(secs % 10_000).padStart(4, '0')}`,
+  priceRupees: 60_000,
+  hireRupees: 48_000,
+  marginText: '₹12,000.00',
+};
+const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
+// ---- tiny test harness ----
+const problems = [];
+let currentStep = 'start';
+
+function watch(page, who) {
+  page.setDefaultTimeout(TIMEOUT);
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') problems.push(`[${who}] console error during "${currentStep}": ${msg.text()} (${msg.location().url ?? ''})`);
+  });
+  page.on('pageerror', (err) => problems.push(`[${who}] uncaught exception during "${currentStep}": ${err.message}`));
+  page.on('response', (res) => {
+    if (res.status() >= 500) problems.push(`[${who}] HTTP ${res.status()} from ${res.request().method()} ${res.url()} during "${currentStep}"`);
+  });
+}
+
+const pages = new Map();
+
+async function step(name, fn) {
+  currentStep = name;
+  const started = Date.now();
+  try {
+    await fn();
+    console.log(`  ok   ${name} (${Date.now() - started} ms)`);
+  } catch (err) {
+    // Say what the screen was showing: an error banner usually explains the failure better than a timeout.
+    const seen = [];
+    for (const [who, page] of pages) {
+      if (page.isClosed()) continue;
+      const banners = await page.locator('.banner-error, .field-error, .toast-error').allInnerTexts().catch(() => []);
+      if (banners.length) seen.push(`${who} screen shows: ${banners.map((b) => b.replace(/\s+/g, ' ').trim()).join(' | ')}`);
+      if (SHOTS) await page.screenshot({ path: path.join(SHOT_DIR, `FAILED-${who}.png`), fullPage: true }).catch(() => undefined);
+    }
+    const first = String(err?.message ?? err).split('\n')[0];
+    throw new Error(`Step "${name}" failed: ${first}${seen.length ? `\n  ${seen.join('\n  ')}` : ''}`);
+  }
+}
+
+async function shot(page, name) {
+  if (!SHOTS) return;
+  await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), fullPage: true });
+}
+
+function assert(cond, message) {
+  if (!cond) throw new Error(message);
+}
+
+async function expectText(locator, expected, what) {
+  await locator.first().waitFor();
+  const deadline = Date.now() + TIMEOUT;
+  let text = '';
+  while (Date.now() < deadline) {
+    text = (await locator.first().innerText()).replace(/\s+/g, ' ').trim();
+    if (text.includes(expected)) return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`${what}: expected to see "${expected}" but found "${text}"`);
+}
+
+const status = (page, testId, value) => page.locator(`[data-testid="${testId}"][data-status="${value}"]`).first().waitFor();
+
+/** Adds one document through the "Add document" form and verifies it. */
+async function addAndVerifyDoc(page, { type, number, expiresOn, classes }) {
+  const form = page.getByTestId('add-document');
+  await form.getByLabel('Document type').selectOption(type);
+  await form.getByLabel('Document number').fill(number);
+  if (expiresOn) await form.getByLabel('Expires on').fill(expiresOn);
+  for (const c of classes ?? []) await form.getByLabel(c, { exact: true }).check();
+  if (type === 'PERMIT') assert(await form.getByLabel('National permit').isChecked(), 'National permit should be ticked by default');
+  await form.getByRole('button', { name: 'Add document' }).click();
+  const row = page.getByTestId(`doc-${type}`);
+  await row.waitFor();
+  await row.getByRole('button', { name: 'Verify' }).click();
+  await row.locator('[data-status="VERIFIED"]').waitFor();
+}
+
+async function pickParty(page, label, name) {
+  await page.getByLabel(label, { exact: true }).fill(name);
+  await page.locator('.picker-item', { hasText: name }).first().click();
+  await page.locator('.picked', { hasText: name }).waitFor();
+}
+
+async function main() {
+  console.log(`Smoke test against ${BASE} (run ${tag})`);
+  if (SHOTS) mkdirSync(SHOT_DIR, { recursive: true });
+  const { chromium } = await loadPlaywright();
+  const browser = await chromium.launch({ headless: process.env.HEADED !== '1' });
+  let tripNo = '';
+
+  try {
+    const staffCtx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1 });
+    const staff = await staffCtx.newPage();
+    pages.set('staff', staff);
+    watch(staff, 'staff');
+
+    await step('staff login', async () => {
+      await staff.goto(`${BASE}/`);
+      await staff.waitForURL('**/login');
+      await staff.getByLabel('Email').fill(ADMIN_EMAIL);
+      await staff.getByLabel('Password').fill(ADMIN_PASSWORD);
+      await staff.getByRole('button', { name: 'Sign in' }).click();
+      await staff.getByRole('heading', { name: 'Dashboard' }).waitFor();
+      await staff.getByTestId('dash-open-orders').waitFor();
+      await shot(staff, '01-dashboard');
+    });
+
+    await step('create customer and activate', async () => {
+      await staff.getByRole('link', { name: 'Parties', exact: true }).click();
+      await staff.getByRole('tab', { name: 'Customers' }).click();
+      await staff.getByRole('link', { name: 'New party' }).click();
+      await staff.getByLabel('Kind').selectOption('ORG');
+      await staff.getByLabel('Customer', { exact: true }).check();
+      await staff.getByLabel('Name', { exact: true }).fill(data.customerName);
+      await staff.getByLabel('State', { exact: true }).selectOption('27');
+      await staff.getByLabel('GSTIN').fill('27AAACC1206D1ZM');
+      await staff.getByRole('button', { name: 'Create party' }).click();
+      await staff.waitForURL(/\/parties\/[0-9a-f-]{36}$/);
+      await staff.getByRole('heading', { name: data.customerName }).waitFor();
+      await staff.getByRole('button', { name: 'Activate' }).click();
+      await status(staff, 'party-status', 'ACTIVE');
+    });
+
+    await step('create owner-driver with verified licence and activate', async () => {
+      await staff.getByRole('link', { name: 'Parties', exact: true }).click();
+      await staff.getByRole('link', { name: 'New party' }).click();
+      await staff.getByLabel('Kind').selectOption('PERSON');
+      await staff.getByLabel('Owner', { exact: true }).check();
+      await staff.getByLabel('Driver', { exact: true }).check();
+      await staff.getByLabel('Name', { exact: true }).fill(data.ownerName);
+      await staff.getByLabel('Mobile number').fill(data.ownerPhone);
+      await staff.getByLabel('PAN', { exact: true }).fill('ABCPD1234E');
+      await staff.getByRole('button', { name: 'Create party' }).click();
+      await staff.waitForURL(/\/parties\/[0-9a-f-]{36}$/);
+      await addAndVerifyDoc(staff, { type: 'DRIVING_LICENCE', number: `MH12${last9}`, expiresOn: inDays(400), classes: ['HMV', 'TRANS'] });
+      await staff.getByRole('button', { name: 'Activate' }).click();
+      await status(staff, 'party-status', 'ACTIVE');
+    });
+
+    await step('create vehicle with six verified documents and activate', async () => {
+      await staff.getByRole('link', { name: 'Vehicles', exact: true }).click();
+      await staff.getByRole('link', { name: 'New vehicle' }).click();
+      await staff.getByLabel('Registration number').fill(data.regNo);
+      await staff.getByLabel('Vehicle type').selectOption('TRUCK_22FT');
+      await pickParty(staff, 'Owner', data.ownerName);
+      await staff.getByLabel('Gross vehicle weight (kg)').fill('16000');
+      await staff.getByLabel('GPS fitted').check();
+      await staff.getByLabel('FASTag active').check();
+      await staff.getByRole('button', { name: 'Create vehicle' }).click();
+      await staff.waitForURL(/\/vehicles\/[0-9a-f-]{36}$/);
+      await addAndVerifyDoc(staff, { type: 'RC', number: `RC-${tag}` });
+      await addAndVerifyDoc(staff, { type: 'FITNESS', number: `FIT-${tag}`, expiresOn: inDays(200) });
+      await addAndVerifyDoc(staff, { type: 'INSURANCE', number: `INS-${tag}`, expiresOn: inDays(200) });
+      await addAndVerifyDoc(staff, { type: 'PUC', number: `PUC-${tag}`, expiresOn: inDays(90) });
+      await addAndVerifyDoc(staff, { type: 'ROAD_TAX', number: `TAX-${tag}`, expiresOn: inDays(200) });
+      await addAndVerifyDoc(staff, { type: 'PERMIT', number: `NP-${tag}`, expiresOn: inDays(200) });
+      await staff.getByRole('button', { name: 'Activate' }).click();
+      await status(staff, 'vehicle-status', 'ACTIVE');
+    });
+
+    await step('create order with an explicit price', async () => {
+      await staff.getByRole('link', { name: 'Orders', exact: true }).click();
+      await staff.getByRole('link', { name: 'New order' }).click();
+      await pickParty(staff, 'Customer', data.customerName);
+      await staff.getByLabel('Pickup name').fill('Plant A');
+      await staff.getByLabel('Pickup city').fill('Pune');
+      await staff.getByLabel('Pickup address').fill('MIDC Chakan, Phase 2');
+      await staff.getByLabel('Pickup state').selectOption('27');
+      await staff.getByLabel('Drop name').fill('Depot B');
+      await staff.getByLabel('Drop city').fill('Bengaluru');
+      await staff.getByLabel('Drop address').fill('Peenya Industrial Area');
+      await staff.getByLabel('Drop state').selectOption('29');
+      await staff.getByLabel('Consignee mobile').fill(data.consigneePhone);
+      await staff.getByLabel('Distance (km)').fill('840');
+      await staff.getByLabel('Material').fill('Auto parts');
+      await staff.getByLabel('Weight (kg)').fill('9000');
+      await staff.getByLabel('Vehicle type').selectOption('TRUCK_22FT');
+      await staff.getByLabel('Declared value (₹)').fill('40000');
+      await staff.getByLabel('Price (₹)').fill(String(data.priceRupees));
+      await staff.getByRole('button', { name: 'Create order' }).click();
+      await staff.waitForURL(/\/orders\/[0-9a-f-]{36}$/);
+      await status(staff, 'order-status', 'OPEN');
+      await expectText(staff.getByTestId('order-price'), '₹60,000.00', 'Order price');
+    });
+
+    await step('find vehicles and assign', async () => {
+      await staff.getByRole('button', { name: 'Find vehicles' }).click();
+      const card = staff.getByTestId(`vehicle-${data.regNo}`);
+      await card.waitFor();
+      await expectText(card, 'Dispatchable', 'Eligible vehicle card');
+      await expectText(card, data.ownerName, 'Eligible vehicle card');
+      assert((await card.getByLabel('Driver').inputValue()) !== '', 'The only candidate driver should be pre-selected');
+      await card.getByLabel('Hire price (₹)').fill(String(data.hireRupees));
+      await expectText(card.getByTestId('assign-margin'), `margin ${data.marginText}`, 'Margin before confirming');
+      await card.scrollIntoViewIfNeeded();
+      await shot(staff, '02-order-eligible-vehicles');
+      await card.getByRole('button', { name: 'Assign', exact: true }).click();
+      await staff.waitForURL(/\/trips\/[0-9a-f-]{36}$/);
+      await status(staff, 'trip-status', 'ASSIGNED');
+      tripNo = (await staff.locator('h1 .mono').first().innerText()).trim();
+      assert(/^TRP\//.test(tripNo), `Unexpected trip number "${tripNo}"`);
+    });
+
+    await step('public tracking link opens without login', async () => {
+      const link = await staff.getByTestId('tracking-link').inputValue();
+      assert(link.startsWith(`${BASE}/track/`), `Tracking link "${link}" does not start with ${BASE}/track/`);
+      const anonCtx = await browser.newContext({ viewport: { width: 420, height: 900 }, deviceScaleFactor: 1 });
+      const anon = await anonCtx.newPage();
+      pages.set('public', anon);
+      watch(anon, 'public');
+      await anon.goto(link);
+      await expectText(anon.getByTestId('track-trip-no'), tripNo, 'Tracking page trip number');
+      await status(anon, 'track-status', 'ASSIGNED');
+      await expectText(anon.locator('.track-route'), 'Pune', 'Tracking page route');
+      await expectText(anon.locator('main'), data.regNo, 'Tracking page vehicle');
+      const body = await anon.locator('main').innerText();
+      assert(!/₹|Sign in|Hire/i.test(body), 'Tracking page must not show prices or a login form');
+      await shot(anon, '05-tracking');
+      pages.delete('public');
+      await anonCtx.close();
+    });
+
+    // ---- driver, on a phone ----
+    const driverCtx = await browser.newContext({
+      viewport: { width: 360, height: 780 },
+      deviceScaleFactor: 1,
+      isMobile: true,
+      hasTouch: true,
+      geolocation: { latitude: 18.7606, longitude: 73.8636 },
+      permissions: ['geolocation'],
+    });
+    const driver = await driverCtx.newPage();
+    pages.set('driver', driver);
+    watch(driver, 'driver');
+
+    await step('driver logs in with a one-time code', async () => {
+      await driver.goto(`${BASE}/login`);
+      await driver.getByRole('tab', { name: 'Driver / Supplier' }).click();
+      await driver.getByLabel('Mobile number').fill(data.ownerPhone);
+      await driver.getByRole('button', { name: 'Send code' }).click();
+      await driver.getByLabel('Login code').waitFor();
+      const dev = driver.getByTestId('dev-code');
+      assert(await dev.isVisible().catch(() => false), 'No development code shown after requesting an OTP. Start the API with OTP_DEV_ECHO=true for this test.');
+      const code = (await dev.innerText()).trim();
+      assert(/^\d{6}$/.test(code), `Development code "${code}" is not 6 digits`);
+      await driver.getByLabel('Login code').fill(code);
+      await driver.getByRole('button', { name: 'Verify and sign in' }).click();
+      await driver.getByRole('heading', { name: 'My trips' }).waitFor();
+    });
+
+    await step('driver sees the trip and location sharing turns on', async () => {
+      const card = driver.getByTestId('current-trip');
+      await expectText(card, tripNo, 'Current trip card');
+      await status(driver, 'sharing-indicator', 'on');
+      await card.click();
+      await driver.getByTestId('driver-trip').waitFor();
+      await status(driver, 'driver-trip-status', 'ASSIGNED');
+      const width = await driver.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert(width <= 0, `Driver trip screen scrolls sideways by ${width}px at 360px width`);
+    });
+
+    await step('driver advances the trip to unloaded', async () => {
+      const moves = [
+        ['AT_PICKUP', 'Reached pickup'],
+        ['LOADED', 'Loaded'],
+        ['IN_TRANSIT', 'Start trip'],
+        ['AT_DROP', 'Reached drop'],
+        ['UNLOADED', 'Unloaded'],
+      ];
+      for (const [to, text] of moves) {
+        const button = driver.locator(`[data-testid="next-step"][data-next="${to}"]`);
+        await expectText(button, text, `Primary button before ${to}`);
+        await button.click();
+        await status(driver, 'driver-trip-status', to);
+        if (to === 'LOADED') await expectText(driver.getByTestId('driver-lr'), 'LR/', 'LR number after loading');
+        if (to === 'IN_TRANSIT') await shot(driver, '04-driver-trip');
+      }
+    });
+
+    await step('driver sends the delivery code and submits the POD', async () => {
+      await driver.getByRole('button', { name: 'Send delivery code to receiver' }).click();
+      const dev = driver.getByTestId('pod-dev-code');
+      await dev.waitFor();
+      const code = (await dev.innerText()).trim();
+      assert(/^\d{6}$/.test(code), `Delivery code "${code}" is not 6 digits`);
+      await driver.getByLabel('Receiver name').fill('Ramesh Kumar');
+      await driver.getByLabel('Delivery code (6 digits)').fill(code);
+      await driver.getByRole('button', { name: 'Submit proof of delivery' }).click();
+      await status(driver, 'driver-trip-status', 'POD_SUBMITTED');
+      await driver.getByTestId('pod-waiting').waitFor();
+      // Tracking stops the moment the trip is no longer active.
+      await status(driver, 'sharing-indicator', 'off');
+    });
+
+    pages.delete('driver');
+    await driverCtx.close();
+
+    await step('staff approves the POD, prepares the settlement and raises the invoice', async () => {
+      // Navigate inside the app (no page reload) and open the trip from the list.
+      await staff.getByRole('link', { name: 'Trips', exact: true }).click();
+      await staff.getByLabel('Search trips').fill(tripNo);
+      await staff.getByRole('link', { name: tripNo, exact: true }).click();
+      await status(staff, 'trip-status', 'POD_SUBMITTED');
+      await expectText(staff.getByTestId('pod'), 'Ramesh Kumar', 'POD card');
+      await expectText(staff.getByTestId('pod'), 'Confirmed by consignee code', 'POD card');
+      await staff.getByRole('button', { name: 'Approve POD' }).click();
+      await status(staff, 'trip-status', 'POD_VERIFIED');
+      await staff.getByRole('button', { name: 'Prepare settlement' }).click();
+      await status(staff, 'settlement-status', 'DRAFT');
+      await expectText(staff.getByTestId('settlement'), '₹48,000.00', 'Settlement hire price');
+      await staff.getByRole('button', { name: 'Raise invoice' }).click();
+      await status(staff, 'invoice-status', 'ISSUED');
+      await expectText(staff.getByTestId('invoice-no'), 'INV/', 'Invoice number');
+    });
+
+    await step('trip page shows the final statuses, the journey and the margin', async () => {
+      await status(staff, 'trip-status', 'POD_VERIFIED');
+      await status(staff, 'settlement-status', 'DRAFT');
+      await status(staff, 'invoice-status', 'ISSUED');
+      await expectText(staff.getByTestId('customer-price'), '₹60,000.00', 'Customer price');
+      await expectText(staff.getByTestId('hire-price'), '₹48,000.00', 'Hire price');
+      await expectText(staff.getByTestId('pnl-margin'), data.marginText, 'P&L margin');
+      const timeline = staff.getByTestId('timeline');
+      for (const s of ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED']) {
+        assert((await timeline.locator(`[data-status="${s}"]`).count()) >= 1, `Timeline is missing the ${s} step`);
+      }
+      await expectText(staff.getByTestId('lr-number'), 'LR/', 'LR number on the trip page');
+      await expectText(staff.locator('.card', { hasText: 'Last location' }).first(), 'Open in maps', 'Last location from the driver app');
+      await shot(staff, '03-trip-detail');
+    });
+
+    // Leave the database tidy for the next run: a suspended vehicle is never offered for new orders.
+    await step('suspend the test vehicle and owner', async () => {
+      const suspend = async (testId) => {
+        await staff.getByRole('button', { name: 'Suspend' }).click();
+        await staff.getByRole('dialog').getByRole('button', { name: 'Suspend' }).click();
+        await status(staff, testId, 'SUSPENDED');
+      };
+      await staff.getByRole('link', { name: data.regNo, exact: true }).first().click();
+      await staff.waitForURL(/\/vehicles\/[0-9a-f-]{36}$/);
+      await suspend('vehicle-status');
+      await staff.getByRole('link', { name: data.ownerName, exact: true }).first().click();
+      await staff.waitForURL(/\/parties\/[0-9a-f-]{36}$/);
+      await suspend('party-status');
+    });
+
+    await step('staff logs out', async () => {
+      await staff.getByRole('button', { name: 'Log out' }).click();
+      await staff.waitForURL('**/login');
+    });
+
+    currentStep = 'final checks';
+    await staffCtx.close();
+  } finally {
+    await browser.close();
+  }
+
+  if (problems.length) {
+    throw new Error(`The flow completed but the browser reported ${problems.length} problem(s):\n  ${[...new Set(problems)].join('\n  ')}`);
+  }
+}
+
+main().then(
+  () => {
+    console.log('SMOKE PASSED');
+    process.exit(0);
+  },
+  (err) => {
+    console.error(`\nSMOKE FAILED\n${err?.message ?? err}`);
+    if (problems.length && !String(err?.message).includes('browser reported')) console.error(`Browser problems seen:\n  ${[...new Set(problems)].join('\n  ')}`);
+    process.exit(1);
+  },
+);

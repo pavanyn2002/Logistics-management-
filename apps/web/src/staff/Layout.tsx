@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, useUser } from '../auth';
 import { label } from '../lib/format';
 import { can, type Permission } from '../lib/perm';
+import { CriticalAlerts } from './Ops';
 
 interface NavItem {
   to: string;
@@ -107,6 +108,7 @@ export function StaffLayout() {
       </aside>
       {open && <div className="sidebar-scrim" onClick={() => setOpen(false)} aria-hidden="true" />}
       <main className="content">
+        <CriticalAlerts />
         <Outlet />
       </main>
     </div>

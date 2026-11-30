@@ -126,14 +126,40 @@ describe('api client', () => {
     expect(retried.find((c) => c.url.endsWith('/c'))?.body).toBe('{"x":1}');
   });
 
-  it('a request that 401s after someone else already refreshed reuses the new token without refreshing again', async () => {
-    const server = fakeServer();
-    const { client } = await loggedIn(server);
-    server.expireAccessToken();
-    await client.get('/first');
-    expect(server.refreshCalls()).toHaveLength(1);
-    await client.get('/second');
-    expect(server.refreshCalls()).toHaveLength(1);
+  it('a slow request whose 401 arrives after another request already refreshed reuses the new token', async () => {
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((r) => (releaseSlow = r));
+    let token = 1;
+    const refreshes: string[] = [];
+    const slowAuth: (string | null)[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = new Headers(init?.headers).get('Authorization');
+      if (url.endsWith('/auth/login')) return json(200, session(1));
+      if (url.endsWith('/auth/refresh')) {
+        refreshes.push(url);
+        token = 2;
+        return json(200, session(2));
+      }
+      if (url.endsWith('/slow')) {
+        slowAuth.push(auth);
+        // The first attempt is answered late, after the token has been rotated by the other request.
+        if (slowAuth.length === 1) await slowGate;
+      }
+      return auth === `Bearer access-${token}` ? json(200, { ok: true }) : json(401, { code: 'TOKEN_INVALID', message: 'Session expired or invalid' });
+    });
+    const client = createApiClient({ fetch: fetchMock as unknown as typeof fetch, storage: memoryStorage() });
+    await client.login('a@b.c', 'pw');
+    token = 99; // the server no longer accepts access-1
+    const slow = client.get('/slow');
+    await vi.waitFor(() => expect(slowAuth).toHaveLength(1));
+    token = 99;
+    await client.get('/fast'); // 401 -> refresh -> retried with access-2
+    expect(refreshes).toHaveLength(1);
+    releaseSlow();
+    await expect(slow).resolves.toEqual({ ok: true });
+    expect(refreshes).toHaveLength(1);
+    expect(slowAuth).toEqual(['Bearer access-1', 'Bearer access-2']);
   });
 
   it('retries only once: a second 401 ends the session', async () => {

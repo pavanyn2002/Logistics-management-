@@ -82,7 +82,11 @@ export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () =
 }
 
 export function Notice({ tone = 'info', children }: { tone?: 'info' | 'warn' | 'error' | 'success'; children: ReactNode }) {
-  return <div className={`banner banner-${tone}`}>{children}</div>;
+  return (
+    <div className={`banner banner-${tone}`}>
+      <div>{children}</div>
+    </div>
+  );
 }
 
 export function Loading({ text = 'Loading…' }: { text?: string }) {
@@ -452,8 +456,8 @@ export function useForm<T extends object>(initial: T, validate: (values: T) => E
 export function errs<T>(e: { [K in keyof T]?: string | undefined | null | false }): Errors<T> {
   const out: Errors<T> = {};
   for (const k of Object.keys(e) as (keyof T)[]) {
-    const v = e[k];
-    if (v) out[k] = v;
+    const v: unknown = e[k];
+    if (typeof v === 'string' && v) out[k] = v;
   }
   return out;
 }
@@ -486,6 +490,13 @@ export function SearchInput({ value, onChange, placeholder, label }: { value: st
   const [text, setText] = useState(value);
   const debounced = useDebounced(text, 300);
   const last = useRef(value);
+  // Follow changes made elsewhere (a link that sets the filter, the back button).
+  useEffect(() => {
+    if (value !== last.current) {
+      last.current = value;
+      setText(value);
+    }
+  }, [value]);
   useEffect(() => {
     if (debounced !== last.current) {
       last.current = debounced;

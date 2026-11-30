@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { REFRESH_TOKEN_KEY, api } from './lib/api';
+import { ApiError, REFRESH_TOKEN_KEY, api, errorMessage } from './lib/api';
 import { STAFF_ROLES, type User } from './lib/types';
 
 interface AuthState {
@@ -8,6 +8,8 @@ interface AuthState {
   status: 'loading' | 'ready' | 'offline';
   user: User | null;
   notice: string | null;
+  /** Why the session could not be restored (network down, rate limited), for the retry screen. */
+  problem: string | null;
 }
 
 interface AuthValue extends AuthState {
@@ -22,14 +24,14 @@ const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [state, setState] = useState<AuthState>({ status: 'loading', user: null, notice: null });
+  const [state, setState] = useState<AuthState>({ status: 'loading', user: null, notice: null, problem: null });
 
   const restore = useCallback(() => {
     setState((s) => ({ ...s, status: 'loading' }));
     api
       .restore()
-      .then((user) => setState((s) => ({ ...s, status: 'ready', user })))
-      .catch(() => setState((s) => ({ ...s, status: 'offline', user: null })));
+      .then((user) => setState((s) => ({ ...s, status: 'ready', user, problem: null })))
+      .catch((err: unknown) => setState((s) => ({ ...s, status: 'offline', user: null, problem: err instanceof ApiError && err.status !== 0 ? errorMessage(err) : null })));
   }, []);
 
   useEffect(() => {
@@ -39,14 +41,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     api.onSessionExpired(() => {
       queryClient.clear();
-      setState({ status: 'ready', user: null, notice: 'Your session has ended. Please sign in again.' });
+      setState({ status: 'ready', user: null, notice: 'Your session has ended. Please sign in again.', problem: null });
     });
     // Signing out in one tab signs out the others.
     const onStorage = (e: StorageEvent) => {
       if (e.key === REFRESH_TOKEN_KEY && e.newValue === null) {
         api.clearSession();
         queryClient.clear();
-        setState((s) => (s.user ? { status: 'ready', user: null, notice: null } : s));
+        setState((s) => (s.user ? { status: 'ready', user: null, notice: null, problem: null } : s));
       }
     };
     window.addEventListener('storage', onStorage);
@@ -62,12 +64,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isStaff: !!state.user && STAFF_ROLES.includes(state.user.role),
       signIn: (user) => {
         queryClient.clear();
-        setState({ status: 'ready', user, notice: null });
+        setState({ status: 'ready', user, notice: null, problem: null });
       },
       signOut: async (notice) => {
         await api.logout();
         queryClient.clear();
-        setState({ status: 'ready', user: null, notice: notice ?? null });
+        setState({ status: 'ready', user: null, notice: notice ?? null, problem: null });
       },
       retry: restore,
       clearNotice: () => setState((s) => (s.notice ? { ...s, notice: null } : s)),
