@@ -1,0 +1,7 @@
+# Plain HTTP. Used until a TLS certificate exists (see deploy/enable-tls.sh).
+server {
+  listen 80 default_server;
+  server_name _;
+  set $hsts "";
+  include /etc/nginx/lms/common.conf;
+}

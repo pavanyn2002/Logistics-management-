@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Creates deploy/.env with freshly generated secrets. Run once per server.
+#   ./gen-env.sh app.example.com admin@example.com
+set -euo pipefail
+cd "$(dirname "$0")"
+
+DOMAIN="${1:-}"
+ADMIN_EMAIL="${2:-}"
+
+if [ -f .env ]; then
+  echo "deploy/.env already exists; refusing to overwrite it (it holds the database and encryption keys)." >&2
+  echo "Edit it by hand, or move it away first if you really want new secrets." >&2
+  exit 1
+fi
+if [ -z "$ADMIN_EMAIL" ]; then
+  echo "usage: ./gen-env.sh <domain-or-empty> <admin-email>" >&2
+  echo "  e.g. ./gen-env.sh app.example.com ops@example.com" >&2
+  echo "       ./gen-env.sh '' ops@example.com      (no domain yet; HTTP only)" >&2
+  exit 2
+fi
+
+rand() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+
+ADMIN_PASSWORD="$(rand 20)"
+umask 077
+cat > .env <<ENV
+# Generated $(date -u +%Y-%m-%dT%H:%M:%SZ). Keep this file secret and back it up somewhere safe:
+# without DATA_ENCRYPTION_KEY the stored bank account numbers cannot be read.
+
+DOMAIN=${DOMAIN}
+CORS_ORIGINS=${DOMAIN:+https://${DOMAIN}}
+HTTP_PORT=80
+HTTPS_PORT=443
+
+POSTGRES_PASSWORD=$(rand 32)
+REDIS_PASSWORD=$(rand 32)
+JWT_SECRET=$(rand 64)
+DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)
+
+# First admin account, created on first start only. Change the password after logging in.
+ADMIN_EMAIL=${ADMIN_EMAIL}
+ADMIN_PASSWORD=${ADMIN_PASSWORD}
+
+# Number of reverse proxies in front of the API. 1 = the bundled nginx only.
+# Use 2 if this VM sits behind a load balancer or CDN that forwards the client address.
+TRUST_PROXY_HOPS=1
+
+# Requests per minute allowed per logged-in user (or per address when not logged in).
+RATE_LIMIT_GLOBAL_PER_MIN=600
+# One-time-code requests allowed per address per 10 minutes.
+RATE_LIMIT_OTP_PER_IP=30
+
+# Where to send SMS/WhatsApp messages (login codes, delivery codes). The API POSTs
+# {"to": "<10-digit mobile>", "message": "<text>"} with "Authorization: Bearer <token>".
+# Until this is set, drivers cannot receive login codes.
+NOTIFY_WEBHOOK_URL=
+NOTIFY_WEBHOOK_TOKEN=
+
+BACKUP_KEEP_DAYS=14
+ENV
+
+echo "Wrote deploy/.env"
+echo
+echo "  First admin login:  ${ADMIN_EMAIL}"
+echo "  Password:           ${ADMIN_PASSWORD}"
+echo
+echo "This password is also in deploy/.env. Log in and change it, then remove ADMIN_PASSWORD from the file."

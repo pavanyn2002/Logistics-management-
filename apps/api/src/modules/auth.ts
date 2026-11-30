@@ -165,7 +165,13 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(200)
-  @RateLimit({ name: 'login-ip', limit: 20, windowSec: 900 }, { name: 'login-email', limit: 5, windowSec: 900, by: 'body', field: 'email' })
+  // Five tries per account from one address; thirty per account overall, so a stranger who knows an
+  // email cannot lock its owner out with a handful of bad guesses, but a distributed attack is still capped.
+  @RateLimit(
+    { name: 'login-ip', limit: 20, windowSec: 900 },
+    { name: 'login-email-ip', limit: 5, windowSec: 900, by: 'body', field: 'email', perIp: true },
+    { name: 'login-email', limit: 30, windowSec: 900, by: 'body', field: 'email' },
+  )
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto.email, dto.password);
   }

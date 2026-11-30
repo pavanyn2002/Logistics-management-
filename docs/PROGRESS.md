@@ -1,0 +1,114 @@
+# Progress
+
+The single record of what is built, what is not, and what the regression gate last said.
+Updated at the end of every task (see `.claude/skills/ship-task/SKILL.md`).
+
+**Status words:** `Done` = built, tested for success and refusal, gate green. `Partial` = works but
+something named is missing. `Not started` = nothing built.
+
+## Where things stand
+
+Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
+
+| PRD ID | Requirement | Status | Proof / what is missing |
+|---|---|---|---|
+| ONB-1 | Onboard a driver | Partial | `supply.e2e`, `auth.e2e`. Photo capture and DigiLocker pull not built. |
+| ONB-2 | Verify licence against Sarathi | Not started | Needs ULIP or KYC-provider credentials. Staff verify documents by hand today. |
+| ONB-3 | Vehicle onboarding with Vahan auto-fetch | Partial | Manual entry and document verification work. Auto-fetch needs credentials. |
+| ONB-4 | Onboard agency / fleet owner | Partial | GSTIN/PAN format checks only; no online GSTIN check or penny-drop. |
+| ONB-5 | Link driver ↔ vehicle ↔ owner | Partial | Driver belongs to one owner/agency (`parentId`). Many-to-many not built. |
+| ONB-6 | Document expiry, status, audit trail | Done | `compliance.e2e` "blocks an unverified or rejected document" |
+| CUS-1 | Customer master | Partial | One GSTIN and address per customer; no credit limit. |
+| CUS-2 | Lane rate cards | Done | `journey.e2e` (price from rate card), `domain.spec` lane pricing |
+| CUS-3 | Accessorial charges | Partial | Charges are added per trip by hand; no automatic detention from geofence times. |
+| CUS-6 | GST treatment per customer | Done | `finance.e2e` forward charge intra/inter-state; `journey.e2e` reverse charge |
+| ORD-1 | Create order | Done | `journey.e2e`, `compliance.e2e` |
+| ORD-2 | Order intake | Partial | Web form only. |
+| ORD-3 | Vehicle type and overload warning | Done | `compliance.e2e` OVER_CAPACITY and OVERLOAD rule |
+| SRC-1 | Eligible supply for an order | Partial | Type, availability, documents and permit states. No distance-to-pickup ranking. |
+| SRC-2 | Direct assignment | Partial | Staff assign directly; the driver is not asked to accept. |
+| SRC-3 | Agency indent | Done | `supply.e2e` "sources a vehicle through an agency" |
+| SRC-5 | Compliance gate with logged override | Done | `compliance.e2e` (9 tests), `domain.spec` compliance rules |
+| SRC-6 | Hire price separate from customer price | Done | `journey.e2e` P&L assertions |
+| TRP-1 | Trip lifecycle | Done | `domain.spec` trip state machine; `journey.e2e` full path, cancel, concurrency |
+| TRP-2 | Consignment note (LR) | Partial | Gap-free number and printable page. No QR code; server-side PDF not built. |
+| TRP-3 | E-way bill capture and alerts | Done (capture) | `journey.e2e`, `compliance.e2e` expiry; API update of Part B is P1. |
+| TRP-4 | Loading checklist with photos | Partial | Photos can be uploaded to a trip; no enforced checklist. |
+| TRP-5 | Geofenced arrival and detention | Not started | Status changes carry GPS position, but there are no geofences. |
+| TRP-6 | ePOD | Done | `journey.e2e` OTP and photo paths, rejection and resubmission |
+| TRP-10 | Tracking link | Done | `journey.e2e` (works, leaks nothing, expires), `ratelimit.e2e` |
+| RTE-1 | Truck-legal route, tolls | Not started | Needs a maps provider. Distance is entered or estimated straight-line × 1.3. |
+| RTE-3 | Live tracking | Partial | Driver-phone GPS through the web app while the screen is open. No GPS-device or SIM feeds. |
+| RTE-4 | ETA | Not started | Planned end time only. |
+| RTE-5 | Alerts | Partial | Document expiry, e-way expiry, stale tracking, late delivery. No route deviation or over-speed. |
+| FIN-1 | Trip advances | Done | `finance.e2e` caps and concurrency |
+| FIN-4 | Supplier settlement | Done | `finance.e2e`, `domain.spec` settlement identity |
+| FIN-5 | Balance payout with maker–checker | Partial | Approval by a second person is enforced; payment is recorded by hand (no payout provider). |
+| FIN-6 | Customer invoice | Partial | Correct tax and gap-free numbers. One invoice series (not per branch/state); no PDF. |
+| FIN-8 | Trip profit and loss | Done | `journey.e2e` |
+| FIN-12 | Supplier/driver ledger in app | Done | `journey.e2e`, `supply.e2e` visibility assertions |
+| CMP-1 | Rules as data | Done | `compliance.e2e` "relax a rule to a warning" |
+| CMP-2 | Pre-dispatch gate | Done | as SRC-5 |
+| CMP-3 | Expiry reminders | Partial | Alerts for staff at 30/15/7/1 days. No messages to owners and drivers. |
+| CMP-7 | Privacy: consent, access, erasure | Partial | Consent records, export and erasure work (`supply.e2e`). Consent text per language and in-app notices not built. |
+| SAF-1 | SOS button | Not started | |
+| CTL-1 | Live map of active trips | Not started | Trip list with last position; no map (needs a maps provider). |
+| CTL-2 | Exception queue | Partial | Alerts list with acknowledge/resolve; no owner or escalation. |
+| CTL-3 | Notifications | Partial | One-time codes through a webhook. No push or WhatsApp milestone messages. |
+| CTL-4 | Customer milestone notifications | Not started | Tracking link only. |
+| ANL-1 | Operational dashboard | Partial | Counts and month totals; no on-time or detention metrics. |
+| ADM-1 | Role-based access, maker–checker | Done | `auth.e2e`, `finance.e2e`, `supply.e2e` |
+| ADM-2 | Audit log | Done | `supply.e2e` "protects bank and identity details" |
+| ADM-3 | Masters | Partial | Vehicle types and rules seeded; no UI to add vehicle types, locations or branches. |
+| — | Rate limiting (edge and API) | Done | `ratelimit.e2e`, `auth.e2e` lockouts, nginx config |
+| — | Self-hosted deployment | See gate history | `deploy/`, `docs/DEPLOY.md` |
+| — | Web app | See gate history | `apps/web` |
+
+Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
+
+## Next up
+
+In this order; each is one task for the ship-task skill.
+
+1. **SMS/WhatsApp adapter** for `NOTIFY_WEBHOOK_URL` with a real provider — without it drivers cannot log in in production.
+2. **Government verification** (ONB-2, ONB-3): Vahan and Sarathi lookups through ULIP or a KYC provider, behind an interface with the manual flow as fallback.
+3. **Maps provider** (RTE-1, CTL-1): truck route, distance, tolls; live map in the console.
+4. **Geofences and automatic detention** (TRP-5, CUS-3).
+5. **Driver acceptance of direct offers** (SRC-2) and many-to-many driver–vehicle links (ONB-5).
+6. **Payout provider** (FIN-5) with reconciliation; invoice and LR as PDF (FIN-6, TRP-2).
+7. **Milestone notifications** to customers and expiry reminders to owners (CTL-3, CTL-4, CMP-3).
+8. **Native or installable driver app** with background location (RTE-3) — the web app only tracks while open.
+9. P1 list from the PRD.
+
+## Known gaps and risks
+
+- **No external integrations are connected.** Vahan/Sarathi, e-way bill portal, FASTag, maps, payouts, SMS and GPS devices all need accounts and credentials that only the business can obtain (see `docs/PLAN.md` §3).
+- **Legal numbers are unconfirmed.** Defaults for GST (5% forward charge), TDS (1% / 2% / 20%), e-way bill (₹50,000, 200 km/day) and the cash cap (₹35,000) come from `docs/COMPLIANCE.md` and must be confirmed by a CA before real invoices are issued. All are editable in Admin → Settings.
+- **Permit check covers origin and destination states only**, not states crossed in between (needs a route).
+- **TDS has no annual threshold logic**; it is applied to every settlement.
+- **Driver tracking stops when the phone screen is off** (browser limitation).
+- **No second approver for bank-detail or rate-card changes** (the TRD asks for maker–checker on these); only settlements have it today.
+- **No two-factor login for staff.** Passwords, lockouts and rotating sessions only.
+- **A deactivated user's current session lasts up to 15 minutes** (until the access token expires); it cannot be renewed.
+- **Refresh token is kept in browser storage.** The strict Content-Security-Policy limits the risk; moving to an HttpOnly cookie is a possible hardening task.
+- **Pinned older major versions** (TypeScript 5.9, NestJS 11, Prisma 6) — chosen for stability; upgrading is its own task.
+- **Single VM** means a VM failure is an outage. Off-site backups are the recovery path.
+- **Not load-tested.** Sizing in `docs/DEPLOY.md` is an estimate.
+
+## Bug log
+
+Bugs found during development, their cause, and the test that now prevents a repeat.
+
+| # | Found | Bug | Cause | Regression test |
+|---|---|---|---|---|
+| 1 | Build, e2e run | Owner-drivers could not update their own trips | Owner-drivers get the SUPPLIER login role, which was not allowed to change trip status | `supply.e2e` "agency can update status on behalf of a driver"; `domain.spec` "maps roles to actors" |
+| 2 | Build, e2e run | Drivers on the same mobile network would throttle each other on delivery codes and uploads | Limits were counted per IP address; mobile carriers share one address among many phones | `ratelimit.e2e` "counts logged-in users by identity" |
+| 3 | Self-review | Saving one company setting reset the other fields in that group to defaults | Settings were stored by replacing the whole group | `finance.e2e` "saving one setting keeps the others in its group" |
+| 4 | Self-review | Anyone who knew a staff email could lock that person out with five wrong passwords | Lockout counted per email only | `auth.e2e` "locks out an address … without locking out the real owner elsewhere" |
+
+## Gate history
+
+One line per run of `npm run verify` at the end of a task.
+
+| Date | Commit | Result | Notes |
+|---|---|---|---|

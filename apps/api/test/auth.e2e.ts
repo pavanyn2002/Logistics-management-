@@ -32,16 +32,25 @@ describe('authentication and access control', () => {
     expect(wrongPw.body).toEqual(wrongUser.body);
   });
 
-  it('locks an email after repeated failures, even from different addresses', async () => {
-    const email = 'victim@test.local';
+  it('locks out an address after five bad passwords for an account, without locking out the real owner elsewhere', async () => {
+    const attacker = ip(20);
     for (let i = 0; i < 5; i++) {
-      const r = await ctx.api().post('/auth/login', { email, password: 'bad-password-x' }).set('X-Forwarded-For', ip(20 + i));
-      expect(r.status).toBe(401);
+      await ctx.api().post('/auth/login', { email: 'admin@test.local', password: 'bad-password-x' }).set('X-Forwarded-For', attacker).expect(401);
     }
-    const blocked = await ctx.api().post('/auth/login', { email, password: 'bad-password-x' }).set('X-Forwarded-For', ip(99));
+    const blocked = await ctx.api().post('/auth/login', { email: 'Admin@Test.Local', password: 'Admin-Password-123' }).set('X-Forwarded-For', attacker);
     expect(blocked.status).toBe(429);
     expect(blocked.body.code).toBe('RATE_LIMITED');
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+    // The owner, on their own connection, still gets in.
+    await ctx.api().post('/auth/login', { email: 'admin@test.local', password: 'Admin-Password-123' }).set('X-Forwarded-For', ip(21)).expect(200);
+  });
+
+  it('caps total attempts on one account across many addresses', async () => {
+    const email = 'victim@test.local';
+    for (let i = 0; i < 30; i++) {
+      await ctx.api().post('/auth/login', { email, password: 'bad-password-x' }).set('X-Forwarded-For', `10.2.${i}.1`).expect(401);
+    }
+    await ctx.api().post('/auth/login', { email, password: 'bad-password-x' }).set('X-Forwarded-For', '10.3.0.1').expect(429);
   });
 
   it('rotates refresh tokens and kills the whole session if an old one is replayed', async () => {

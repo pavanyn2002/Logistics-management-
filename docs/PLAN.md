@@ -176,7 +176,7 @@ No figures yet — these depend on provider quotes gathered in phase 0. The line
 budget for:
 
 - Team (largest cost)
-- Cloud hosting
+- Hosting: one self-managed VM in India to start (see `docs/DEPLOY.md`), plus off-site backup storage
 - Per-call charges: KYC and government lookups, maps and routing, e-way bill API,
   SMS, WhatsApp, IVR
 - Payout transaction fees

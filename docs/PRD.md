@@ -52,6 +52,7 @@ agencies and (later) passenger vehicles.
 | Transporter ERP | Fleetx Transporter ERP, Webxpress, Fretron | LR/bilty, trip sheets, trip-level profit and loss, driver advances, billing, branch accounts | Closest fit, but supplier onboarding and compliance gating are thin. |
 | Freight marketplaces | BlackBuck, WheelsEye, Vahak, Porter | Load–truck matching, driver apps, payments, fuel cards, FASTag, financing | They own the supply relationship; we want to own ours. |
 | Route optimisation | Locus, LogiNext, Mappls | Multi-stop planning, ETA, dispatch automation | Point solutions; needed from phase 3. |
+| Local delivery management | Scrollengine | Delivery and pickup scheduling for online stores, route optimisation across many drops, driver management with a driver app, live order tracking, customer notifications, workflow automation | Built for last-mile store deliveries, not intercity trucking. Its scheduling, driver app, tracking link and notification ideas carry over; its multi-drop optimisation maps to our phase 3. |
 
 **Table-stakes features** found in almost all of them, which our release 1 must match:
 live tracking with ETA, digital trip sheet, document expiry alerts, driver app with

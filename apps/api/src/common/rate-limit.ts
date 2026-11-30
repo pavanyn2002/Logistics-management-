@@ -16,6 +16,8 @@ export interface RateLimitSpec {
    */
   by?: 'ip' | 'user' | 'body';
   field?: string;
+  /** With by: 'body' — count per (field value, client address) pair instead of per field value alone. */
+  perIp?: boolean;
 }
 
 const RATE_LIMIT_KEY = 'rateLimit';
@@ -119,7 +121,7 @@ export class RateLimitGuard implements CanActivate {
       if (spec.by === 'body') {
         const raw = (req.body as Record<string, unknown> | undefined)?.[spec.field ?? ''];
         if (typeof raw !== 'string' || !raw) continue; // validation will reject the request
-        subject = raw.trim().toLowerCase();
+        subject = spec.perIp ? `${raw.trim().toLowerCase()}|${ip}` : raw.trim().toLowerCase();
       }
       const { count, ttlSec } = await this.limiter.hit(`${spec.name}:${subject}`, spec.windowSec);
       if (spec.name === 'global') {

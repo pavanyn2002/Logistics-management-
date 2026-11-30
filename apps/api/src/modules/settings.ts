@@ -36,10 +36,14 @@ export class SettingsService {
         : typeof v === typeof expected && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0));
       if (!okType) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" has the wrong type or a negative value`);
     }
+    // Merge with what is already stored, so saving one field never resets the others in its group.
+    const existing = await this.prisma.setting.findUnique({ where: { key } });
+    const stored = existing?.value && typeof existing.value === 'object' ? (existing.value as Record<string, unknown>) : {};
+    const merged = { ...stored, ...value } as object;
     await this.prisma.setting.upsert({
       where: { key },
-      create: { key, value: value as object, updatedById: userId },
-      update: { value: value as object, updatedById: userId },
+      create: { key, value: merged, updatedById: userId },
+      update: { value: merged, updatedById: userId },
     });
     this.cache = null;
     return this.get();

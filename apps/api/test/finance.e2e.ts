@@ -125,6 +125,14 @@ describe('finance rules', () => {
     expect((await A.get('/settings')).body.gst.forwardRateBps).toBe(500);
   });
 
+  it('saving one setting keeps the others in its group', async () => {
+    const A = ctx.api(admin.token);
+    await A.put('/settings/company', { value: { name: 'Shree Carriers', gstin: '27AAACS1234A1Z5' } }).expect(200);
+    await A.put('/settings/company', { value: { address: 'Pune' } }).expect(200);
+    const company = (await A.get('/settings')).body.company;
+    expect(company).toMatchObject({ name: 'Shree Carriers', gstin: '27AAACS1234A1Z5', address: 'Pune', stateCode: '27' });
+  });
+
   it('issues invoice numbers without gaps or duplicates under concurrency', async () => {
     const trips = [];
     for (let i = 0; i < 4; i++) trips.push(await world.delivered());

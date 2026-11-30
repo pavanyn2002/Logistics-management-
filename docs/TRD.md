@@ -2,8 +2,9 @@
 
 | | |
 |---|---|
-| Version | 0.1 (draft for review) |
+| Version | 0.2 |
 | Date | 30 Nov 2026 |
+| Change | 0.2: hosting changed to a self-managed VM; section 15 records what the first build actually uses |
 | Related | [PRD](PRD.md) · [Compliance](COMPLIANCE.md) · [Plan](PLAN.md) |
 
 ## 1. Goals and constraints
@@ -15,6 +16,7 @@
 - Money and compliance records must be exact and auditable.
 - Rules and tax rates change often, so they live in data, not in code.
 - All production data stays in India.
+- It runs on **one VM that we manage ourselves**, with Docker Compose — no managed cloud services required.
 
 ## 2. Architecture
 
@@ -67,8 +69,8 @@ transaction. A monolith keeps those transactions simple and correct.
 | Driver app | React Native (Expo), Android first | Shared TypeScript types; offline storage with SQLite; background location |
 | Maps and routing | Mappls (MapmyIndia) as primary; Google Maps as fallback | Truck-specific routing, toll plaza data and Indian address coverage. Decide after a two-week comparison on our lanes (§14) |
 | Optimisation (phase 3) | Google OR-Tools | Open source, proven for vehicle routing |
-| Cloud | AWS Mumbai (ap-south-1), with Hyderabad as recovery region | Data residency, managed Postgres and Redis |
-| Infrastructure as code | Terraform; containers on ECS Fargate | No cluster to manage at this size |
+| Hosting | One Linux VM in an Indian data centre, Docker Compose, nginx in front | Owner's choice: full control, low cost, data residency. Off-site backups are the recovery path |
+| Edge | nginx: TLS (Let's Encrypt), per-address rate limits, static web app, reverse proxy | See `docs/DEPLOY.md` |
 | Observability | OpenTelemetry, Grafana stack, Sentry | Traces, metrics, logs, crash reports |
 
 Equivalent stacks (for example Python/FastAPI or Java/Spring) would also work; the
@@ -356,3 +358,26 @@ docs/             this folder
 | T4 | Payouts provider | Fees, UPI limits, reconciliation APIs, settlement times | Phase 0 |
 | T5 | Confirm backend stack | Engineering lead's call, against §3 | Phase 0 |
 | T6 | Self-hosted routing engine | Only if provider cost passes a set monthly threshold | Phase 3 |
+
+## 15. What the first build uses (and where it differs from the sections above)
+
+The sections above describe the target design. The code in this repository today is the first
+slice of it. Differences are deliberate simplifications, each reversible:
+
+| Area | Target (above) | Built now | Why |
+|---|---|---|---|
+| Backend | NestJS, modular monolith | Same. NestJS 11, one Nest module, one file per domain area in `src/modules`, pure rules in `src/domain` | Small codebase; split into Nest modules when files grow |
+| ORM | — | Prisma 6 with SQL migrations | Typed queries and reviewed migrations |
+| Geospatial | PostGIS, TimescaleDB | Plain PostgreSQL 16; latitude/longitude columns; location points in an ordinary table | No geofences or heavy telemetry yet |
+| Queues / workers | BullMQ workers, transactional outbox | In-process scheduled jobs (`@nestjs/schedule`) for alerts and clean-up; notifications sent inline | No slow integrations yet. Add the outbox with the first provider integration |
+| Telemetry service | Separate ingest service | `POST /trips/:id/locations` on the API | Phone GPS only so far |
+| Web | Next.js | Vite + React single-page app served as static files by nginx | No server rendering needed; simpler to self-host |
+| Driver app | React Native, offline-first | Mobile web view inside the same web app, with a retrying location buffer | Fastest path to a usable pilot; native app is a later task |
+| Object storage | S3-compatible | Local Docker volume, included in backups | One VM |
+| Auth | Two-factor for staff | Password + rotating refresh tokens + lockouts; no second factor yet | Planned hardening task |
+| Rate limiting | "API gateway" | nginx per-address limits at the edge + Redis counters in the API (per user, per phone, per route) | See `docs/DEPLOY.md` §4 |
+| Integrations (§8) | Many | None connected. Notifications go to a webhook; document verification is manual | All need business accounts |
+| Observability | OpenTelemetry, Grafana, Sentry | Container logs (rotated), `/health` endpoint, audit log table | Add when there is traffic to observe |
+| Versions | — | TypeScript 5.9, NestJS 11, Prisma 6 pinned (newer majors exist) | Stability first; upgrade as a separate tested task |
+
+Current status of every requirement is in `docs/PROGRESS.md`.

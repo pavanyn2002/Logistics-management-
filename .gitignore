@@ -10,3 +10,5 @@ deploy/data/
 playwright-report/
 test-results/
 .DS_Store
+deploy/backups/
+.sandbox-ca.crt
