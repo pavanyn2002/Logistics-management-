@@ -1,0 +1,239 @@
+import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { OrderStatus, Prisma, RateBasis, Role } from '@prisma/client';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { AuthUser, CurrentUser, Roles } from '../common/auth';
+import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
+import { DomainError, notFound } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
+import { lanePricePaise } from '../domain/money';
+
+const STATE = /^[0-9]{2}$/;
+
+class LaneRateDto {
+  @IsUUID() customerId: string;
+  @IsString() @MinLength(2) @MaxLength(80) originCity: string;
+  @IsString() @MinLength(2) @MaxLength(80) destCity: string;
+  @IsString() @MaxLength(40) vehicleType: string;
+  @IsEnum(RateBasis) basis: RateBasis;
+  @IsInt() @Min(1) @Max(MAX_PAISE) ratePaise: number;
+  @IsDateString() validFrom: string;
+  @IsOptional() @IsDateString() validTo?: string;
+}
+class LaneRateQuery {
+  @IsOptional() @IsUUID() customerId?: string;
+}
+
+class CreateOrderDto {
+  @IsUUID() customerId: string;
+  @IsString() @MinLength(2) @MaxLength(160) pickupName: string;
+  @IsString() @MinLength(2) @MaxLength(300) pickupAddress: string;
+  @IsString() @MinLength(2) @MaxLength(80) pickupCity: string;
+  @Matches(STATE) pickupState: string;
+  @IsOptional() @IsLatitude() pickupLat?: number;
+  @IsOptional() @IsLongitude() pickupLng?: number;
+  @IsString() @MinLength(2) @MaxLength(160) dropName: string;
+  @IsString() @MinLength(2) @MaxLength(300) dropAddress: string;
+  @IsString() @MinLength(2) @MaxLength(80) dropCity: string;
+  @Matches(STATE) dropState: string;
+  @IsOptional() @IsLatitude() dropLat?: number;
+  @IsOptional() @IsLongitude() dropLng?: number;
+  @IsOptional() @IsString() @Length(10, 15) consigneePhone?: string;
+  @IsString() @MinLength(2) @MaxLength(160) material: string;
+  @IsInt() @Min(1) @Max(80000) weightKg: number;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) packages?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) declaredValueRupees?: number;
+  @IsOptional() @IsBoolean() isHazmat?: boolean;
+  @IsOptional() @IsBoolean() isOdc?: boolean;
+  @IsString() @MaxLength(40) vehicleType: string;
+  @IsDateString() reportingAt: string;
+  @IsOptional() @IsDateString() expectedDeliveryAt?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(6000) distanceKm?: number;
+  /** Leave empty to price from the customer's lane rate card. */
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) pricePaise?: number;
+  @IsOptional() @IsString() @MaxLength(500) notes?: string;
+}
+class OrderQuery extends PageQuery {
+  @IsOptional() @IsEnum(OrderStatus) status?: OrderStatus;
+  @IsOptional() @IsUUID() customerId?: string;
+  @IsOptional() @IsString() @MaxLength(60) q?: string;
+}
+class QuoteQuery {
+  @IsUUID() customerId: string;
+  @IsString() originCity: string;
+  @IsString() destCity: string;
+  @IsString() vehicleType: string;
+  @Type(() => Number) @IsInt() @Min(1) weightKg: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) distanceKm?: number;
+}
+
+@Injectable()
+export class OrdersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findRate(customerId: string, originCity: string, destCity: string, vehicleType: string, at: Date) {
+    return this.prisma.laneRate.findFirst({
+      where: {
+        customerId, vehicleType,
+        originCity: { equals: originCity.trim(), mode: 'insensitive' },
+        destCity: { equals: destCity.trim(), mode: 'insensitive' },
+        validFrom: { lte: at },
+        OR: [{ validTo: null }, { validTo: { gte: at } }],
+      },
+      orderBy: { validFrom: 'desc' },
+    });
+  }
+
+  async quote(q: QuoteQuery) {
+    const rate = await this.findRate(q.customerId, q.originCity, q.destCity, q.vehicleType, new Date());
+    if (!rate) return { found: false as const };
+    return { found: true as const, rate, pricePaise: lanePricePaise(rate.basis, rate.ratePaise, q.weightKg, q.distanceKm ?? null) };
+  }
+
+  async create(dto: CreateOrderDto, user: AuthUser) {
+    const [customer, type] = await Promise.all([
+      this.prisma.party.findUnique({ where: { id: dto.customerId } }),
+      this.prisma.vehicleType.findUnique({ where: { code: dto.vehicleType } }),
+    ]);
+    if (!customer || !customer.roles.includes('CUSTOMER')) throw new DomainError('BAD_CUSTOMER', 'Customer not found');
+    if (customer.status !== 'ACTIVE') throw new DomainError('CUSTOMER_INACTIVE', `Customer is ${customer.status}`);
+    if (!type) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${dto.vehicleType}"`);
+    if (dto.weightKg > type.payloadKg) {
+      throw new DomainError('OVER_CAPACITY', `${dto.weightKg} kg is more than a ${type.name} can carry (${type.payloadKg} kg)`);
+    }
+    const reportingAt = new Date(dto.reportingAt);
+    const expectedDeliveryAt = dto.expectedDeliveryAt ? new Date(dto.expectedDeliveryAt) : null;
+    if (expectedDeliveryAt && expectedDeliveryAt <= reportingAt) throw new DomainError('BAD_DATES', 'Expected delivery must be after reporting time', 400);
+
+    let consigneePhone: string | undefined;
+    if (dto.consigneePhone) {
+      const n = normalisePhone(dto.consigneePhone);
+      if (!n) throw new DomainError('BAD_PHONE', 'Consignee phone is not a valid mobile number', 400);
+      consigneePhone = n;
+    }
+
+    const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
+    const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
+
+    let pricePaise = dto.pricePaise ?? null;
+    if (pricePaise == null) {
+      const rate = await this.findRate(dto.customerId, dto.pickupCity, dto.dropCity, dto.vehicleType, reportingAt);
+      if (!rate) throw new DomainError('NO_RATE', 'No lane rate for this customer, lane and vehicle type. Enter a price or add a rate.');
+      pricePaise = lanePricePaise(rate.basis, rate.ratePaise, dto.weightKg, distanceKm);
+      if (pricePaise == null) throw new DomainError('DISTANCE_REQUIRED', 'This lane is priced per km; enter the distance');
+    }
+    if (pricePaise > MAX_PAISE) throw new DomainError('PRICE_TOO_LARGE', 'Computed price is out of range');
+
+    return this.prisma.$transaction(async (tx) => {
+      const fy = financialYear(new Date());
+      const orderNo = seriesNumber('ORD', fy, await this.prisma.nextCounter(tx, `ORD/${fy}`));
+      return tx.order.create({
+        data: {
+          orderNo, customerId: dto.customerId,
+          pickupName: dto.pickupName, pickupAddress: dto.pickupAddress, pickupCity: dto.pickupCity.trim(), pickupState: dto.pickupState,
+          pickupLat: dto.pickupLat, pickupLng: dto.pickupLng,
+          dropName: dto.dropName, dropAddress: dto.dropAddress, dropCity: dto.dropCity.trim(), dropState: dto.dropState,
+          dropLat: dto.dropLat, dropLng: dto.dropLng, consigneePhone,
+          material: dto.material, weightKg: dto.weightKg, packages: dto.packages, declaredValueRupees: dto.declaredValueRupees ?? 0,
+          isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
+          reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes, createdById: user.id,
+        },
+      });
+    });
+  }
+
+  async list(q: OrderQuery) {
+    const where: Prisma.OrderWhereInput = {
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.customerId ? { customerId: q.customerId } : {}),
+      ...(q.q ? { OR: [{ orderNo: { contains: q.q, mode: 'insensitive' } }, { pickupCity: { contains: q.q, mode: 'insensitive' } }, { dropCity: { contains: q.q, mode: 'insensitive' } }] } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.order.findMany({ where, include: { customer: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.order.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  async get(id: string) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+      include: {
+        customer: { select: { id: true, name: true, gstin: true, gstMode: true } },
+        offers: { include: { supplier: { select: { id: true, name: true } }, vehicle: { select: { id: true, regNo: true } } }, orderBy: { createdAt: 'desc' } },
+        trips: { select: { id: true, tripNo: true, status: true }, orderBy: { createdAt: 'desc' } },
+      },
+    });
+    if (!order) throw notFound('Order');
+    return order;
+  }
+
+  async cancel(id: string) {
+    const done = await this.prisma.order.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CANCELLED' } });
+    if (done.count !== 1) throw new DomainError('NOT_CANCELLABLE', 'Only an open order with no vehicle assigned can be cancelled. Cancel the trip first.', 409);
+    await this.prisma.offer.updateMany({ where: { orderId: id, status: { in: ['SENT', 'ACCEPTED'] } }, data: { status: 'WITHDRAWN' } });
+    return this.get(id);
+  }
+}
+
+@Controller()
+export class OrdersController {
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  @Post('lane-rates')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  async createRate(@Body() dto: LaneRateDto) {
+    if (dto.validTo && new Date(dto.validTo) < new Date(dto.validFrom)) throw new DomainError('BAD_DATES', 'validTo is before validFrom', 400);
+    return this.prisma.laneRate.create({
+      data: { ...dto, originCity: dto.originCity.trim(), destCity: dto.destCity.trim(), validFrom: new Date(dto.validFrom), validTo: dto.validTo ? new Date(dto.validTo) : null },
+    });
+  }
+
+  @Get('lane-rates')
+  listRates(@Query() q: LaneRateQuery) {
+    return this.prisma.laneRate.findMany({
+      where: q.customerId ? { customerId: q.customerId } : {},
+      include: { customer: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  @Delete('lane-rates/:id')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  async deleteRate(@Param('id', ParseUUIDPipe) id: string) {
+    await this.prisma.laneRate.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  @Get('lane-rates/quote')
+  quote(@Query() q: QuoteQuery) {
+    return this.orders.quote(q);
+  }
+
+  @Post('orders')
+  @Roles(Role.ADMIN, Role.OPS)
+  create(@Body() dto: CreateOrderDto, @CurrentUser() user: AuthUser) {
+    return this.orders.create(dto, user);
+  }
+
+  @Get('orders')
+  list(@Query() q: OrderQuery) {
+    return this.orders.list(q);
+  }
+
+  @Get('orders/:id')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.orders.get(id);
+  }
+
+  @Post('orders/:id/cancel')
+  @Roles(Role.ADMIN, Role.OPS)
+  cancel(@Param('id', ParseUUIDPipe) id: string) {
+    return this.orders.cancel(id);
+  }
+}

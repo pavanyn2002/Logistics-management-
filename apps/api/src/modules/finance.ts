@@ -1,0 +1,356 @@
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { ChargeEffect, ChargeSide, PaymentMode, Prisma, Role, TripStatus } from '@prisma/client';
+import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { randomUUID } from 'node:crypto';
+import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
+import { MAX_PAISE, PageQuery, paging } from '../common/dto';
+import { DomainError, forbidden, notFound } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { financialYear, seriesNumber } from '../domain/eway';
+import { computeGst, computeSettlement } from '../domain/money';
+import { SettingsService } from './settings';
+import { TripsService } from './trips';
+
+type Tx = Prisma.TransactionClient;
+
+const CHARGE_KINDS = ['DETENTION', 'LOADING', 'UNLOADING', 'EXPENSE_CLAIM', 'SHORTAGE', 'DAMAGE', 'LATE_DELIVERY', 'TOLL', 'OTHER'];
+const ADVANCE_OPEN: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED'];
+const IST_OFFSET_MS = 5.5 * 3_600_000;
+
+class AdvanceDto {
+  @IsInt() @Min(1) @Max(MAX_PAISE) amountPaise: number;
+  @IsEnum(PaymentMode) mode: PaymentMode;
+  @IsOptional() @IsString() @MaxLength(120) reference?: string;
+}
+class ChargeDto {
+  @IsEnum(ChargeSide) side: ChargeSide;
+  @IsEnum(ChargeEffect) effect: ChargeEffect;
+  @IsIn(CHARGE_KINDS) kind: string;
+  @IsInt() @Min(1) @Max(MAX_PAISE) amountPaise: number;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+class PaidDto {
+  @IsString() @MinLength(3) @MaxLength(120) reference: string;
+}
+class LedgerQuery extends PageQuery {
+  @IsOptional() @IsUUID() partyId?: string;
+  @IsOptional() @IsUUID() tripId?: string;
+  @IsOptional() @IsString() @MaxLength(80) account?: string;
+}
+
+interface Line {
+  account: string;
+  partyId?: string | null;
+  debit?: number;
+  credit?: number;
+}
+
+@Injectable()
+export class FinanceService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly trips: TripsService,
+  ) {}
+
+  /** Double-entry posting. Refuses anything that does not balance. */
+  async post(tx: Tx, tripId: string | null, memo: string, lines: Line[]) {
+    const live = lines.filter((l) => (l.debit ?? 0) !== 0 || (l.credit ?? 0) !== 0);
+    const debit = live.reduce((s, l) => s + (l.debit ?? 0), 0);
+    const credit = live.reduce((s, l) => s + (l.credit ?? 0), 0);
+    if (debit !== credit) throw new Error(`Unbalanced ledger posting "${memo}": debit ${debit} != credit ${credit}`);
+    if (live.some((l) => (l.debit ?? 0) < 0 || (l.credit ?? 0) < 0)) throw new Error(`Negative ledger amount in "${memo}"`);
+    if (live.length === 0) return;
+    const txnId = randomUUID();
+    await tx.ledgerEntry.createMany({
+      data: live.map((l) => ({ txnId, tripId, memo, account: l.account, partyId: l.partyId ?? null, debitPaise: l.debit ?? 0, creditPaise: l.credit ?? 0 })),
+    });
+  }
+
+  private async staffTrip(id: string) {
+    const trip = await this.prisma.trip.findUnique({ where: { id } });
+    if (!trip) throw notFound('Trip');
+    return trip;
+  }
+
+  async addAdvance(tripId: string, dto: AdvanceDto, user: AuthUser) {
+    const settings = await this.settings.get();
+    return this.prisma.$transaction(async (tx) => {
+      // Lock the trip row so two advances cannot both pass the limit checks.
+      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true } });
+      if (!trip) throw notFound('Trip');
+      if (!ADVANCE_OPEN.includes(trip.status)) throw new DomainError('TRIP_CLOSED', `Advances cannot be paid on a trip that is ${trip.status}`, 409);
+      if (trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
+
+      const paid = await tx.advance.aggregate({ where: { tripId }, _sum: { amountPaise: true } });
+      const already = paid._sum.amountPaise ?? 0;
+      if (already + dto.amountPaise > trip.hirePricePaise) {
+        throw new DomainError('ADVANCE_EXCEEDS_HIRE', `Advances would total more than the hire price. Remaining headroom: ${trip.hirePricePaise - already} paise`);
+      }
+      if (dto.mode === 'CASH') {
+        const now = Date.now();
+        const dayStart = new Date(Math.floor((now + IST_OFFSET_MS) / 86_400_000) * 86_400_000 - IST_OFFSET_MS);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'cash:' + trip.supplierId}))`;
+        const cash = await tx.advance.aggregate({ where: { payeeId: trip.supplierId, mode: 'CASH', paidAt: { gte: dayStart } }, _sum: { amountPaise: true } });
+        if ((cash._sum.amountPaise ?? 0) + dto.amountPaise > settings.cash.dailyCapPaise) {
+          throw new DomainError('CASH_CAP', `Cash paid to this supplier today would exceed the daily cap of ${settings.cash.dailyCapPaise} paise. Pay by bank or UPI.`);
+        }
+      }
+      const advance = await tx.advance.create({ data: { tripId, payeeId: trip.supplierId, amountPaise: dto.amountPaise, mode: dto.mode, reference: dto.reference, createdById: user.id } });
+      await this.post(tx, tripId, `Advance ${dto.mode} for ${trip.tripNo}`, [
+        { account: 'ADVANCE_TO_SUPPLIER', partyId: trip.supplierId, debit: dto.amountPaise },
+        { account: dto.mode === 'CASH' ? 'CASH' : 'BANK', credit: dto.amountPaise },
+      ]);
+      if (trip.settlement) await this.recompute(tx, tripId, trip.settlement.createdById);
+      return advance;
+    });
+  }
+
+  async addCharge(tripId: string, dto: ChargeDto, user: AuthUser) {
+    if (dto.side === 'CUSTOMER' && dto.effect !== 'ADD') throw new DomainError('BAD_CHARGE', 'Customer charges can only be added; issue a credit separately', 400);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true, invoice: true } });
+      if (!trip) throw notFound('Trip');
+      if (trip.status === 'CANCELLED' || trip.status === 'CLOSED') throw new DomainError('TRIP_CLOSED', `Trip is ${trip.status}`, 409);
+      if (dto.side === 'SUPPLIER' && trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
+      if (dto.side === 'CUSTOMER' && trip.invoice) throw new DomainError('INVOICE_ISSUED', 'The invoice is already issued', 409);
+      const charge = await tx.tripCharge.create({ data: { tripId, ...dto, createdById: user.id } });
+      if (dto.side === 'SUPPLIER' && trip.settlement) await this.recompute(tx, tripId, trip.settlement.createdById);
+      return charge;
+    });
+  }
+
+  private async recompute(tx: Tx, tripId: string, createdById: string) {
+    const settings = await this.settings.get();
+    const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId }, include: { supplier: true } });
+    const [charges, adv] = await Promise.all([
+      tx.tripCharge.findMany({ where: { tripId, side: 'SUPPLIER' } }),
+      tx.advance.aggregate({ where: { tripId }, _sum: { amountPaise: true } }),
+    ]);
+    const sum = (effect: ChargeEffect) => charges.filter((c) => c.effect === effect).reduce((s, c) => s + c.amountPaise, 0);
+    const r = computeSettlement({
+      hirePaise: trip.hirePricePaise, additionsPaise: sum('ADD'), deductionsPaise: sum('DEDUCT'), advancesPaise: adv._sum.amountPaise ?? 0,
+      tds: { category: trip.supplier.tdsCategory, exempt: trip.supplier.tdsExempt, declarationValidUntil: trip.supplier.tdsDeclarationValidUntil, hasPan: !!trip.supplier.pan, rates: settings.tds, asOf: new Date() },
+    });
+    const data = { hirePaise: r.hirePaise, additionsPaise: r.additionsPaise, deductionsPaise: r.deductionsPaise, advancesPaise: r.advancesPaise, tdsRateBps: r.tdsRateBps, tdsPaise: r.tdsPaise, netPayablePaise: r.netPayablePaise };
+    return tx.settlement.upsert({ where: { tripId }, create: { tripId, supplierId: trip.supplierId, createdById, ...data }, update: data });
+  }
+
+  async buildSettlement(tripId: string, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true } });
+      if (!trip) throw notFound('Trip');
+      if (trip.status !== 'POD_VERIFIED') throw new DomainError('POD_NOT_VERIFIED', 'A settlement can be prepared once the POD is verified', 409);
+      if (trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
+      return this.recompute(tx, tripId, trip.settlement?.createdById ?? user.id);
+    });
+  }
+
+  async approveSettlement(id: string, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const s = await tx.settlement.findUnique({ where: { id }, include: { trip: true } });
+      if (!s) throw notFound('Settlement');
+      if (s.createdById === user.id) throw new DomainError('MAKER_CHECKER', 'A settlement must be approved by someone other than the person who prepared it', 403);
+      const claimed = await tx.settlement.updateMany({ where: { id, status: 'DRAFT' }, data: { status: 'APPROVED', approvedById: user.id, approvedAt: new Date() } });
+      if (claimed.count !== 1) throw new DomainError('NOT_DRAFT', `Settlement is ${s.status}`, 409);
+      const gross = Math.max(0, s.hirePaise + s.additionsPaise - s.deductionsPaise);
+      await this.post(tx, s.tripId, `Settlement for ${s.trip.tripNo}`, [
+        { account: 'HIRE_COST', debit: gross },
+        { account: 'TDS_PAYABLE', partyId: s.supplierId, credit: s.tdsPaise },
+        { account: 'ADVANCE_TO_SUPPLIER', partyId: s.supplierId, credit: s.advancesPaise },
+        s.netPayablePaise >= 0
+          ? { account: 'SUPPLIER_PAYABLE', partyId: s.supplierId, credit: s.netPayablePaise }
+          : { account: 'SUPPLIER_RECOVERABLE', partyId: s.supplierId, debit: -s.netPayablePaise },
+      ]);
+      return tx.settlement.findUnique({ where: { id } });
+    });
+  }
+
+  async paySettlement(id: string, dto: PaidDto, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const s = await tx.settlement.findUnique({ where: { id }, include: { trip: { include: { invoice: true } } } });
+      if (!s) throw notFound('Settlement');
+      const claimed = await tx.settlement.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'PAID', paidAt: new Date(), paymentReference: dto.reference } });
+      if (claimed.count !== 1) throw new DomainError('NOT_APPROVED', `Settlement is ${s.status}; it must be approved first`, 409);
+      if (s.netPayablePaise > 0) {
+        await this.post(tx, s.tripId, `Balance paid for ${s.trip.tripNo} (${dto.reference})`, [
+          { account: 'SUPPLIER_PAYABLE', partyId: s.supplierId, debit: s.netPayablePaise },
+          { account: 'BANK', credit: s.netPayablePaise },
+        ]);
+      }
+      await this.trips.move(tx, s.trip, 'SETTLED', user.id, { note: `Settled, ref ${dto.reference}` });
+      if (s.trip.invoice) await this.trips.move(tx, { id: s.tripId, status: 'SETTLED' }, 'CLOSED', user.id, {}, { trackingExpiresAt: new Date() });
+      return tx.settlement.findUnique({ where: { id } });
+    });
+  }
+
+  async createInvoice(tripId: string, user: AuthUser) {
+    const settings = await this.settings.get();
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { invoice: true, order: { include: { customer: true } } } });
+      if (!trip) throw notFound('Trip');
+      if (trip.invoice) throw new DomainError('INVOICE_EXISTS', `Invoice ${trip.invoice.invoiceNo} already exists for this trip`, 409);
+      if (trip.status !== 'POD_VERIFIED' && trip.status !== 'SETTLED') throw new DomainError('POD_NOT_VERIFIED', 'An invoice can be raised once the POD is verified', 409);
+      const customer = trip.order.customer;
+      const charges = await tx.tripCharge.aggregate({ where: { tripId, side: 'CUSTOMER', effect: 'ADD' }, _sum: { amountPaise: true } });
+      const chargesPaise = charges._sum.amountPaise ?? 0;
+      const taxablePaise = trip.customerPricePaise + chargesPaise;
+      const gst = computeGst({ taxablePaise, mode: customer.gstMode, forwardRateBps: settings.gst.forwardRateBps, ourStateCode: settings.company.stateCode, customerStateCode: customer.stateCode });
+      const fy = financialYear(new Date());
+      const invoiceNo = seriesNumber('INV', fy, await this.prisma.nextCounter(tx, `INV/${fy}`));
+      const invoice = await tx.invoice.create({
+        data: {
+          invoiceNo, tripId, customerId: customer.id, freightPaise: trip.customerPricePaise, chargesPaise, taxablePaise,
+          gstMode: customer.gstMode, gstRateBps: gst.rateBps, cgstPaise: gst.cgstPaise, sgstPaise: gst.sgstPaise, igstPaise: gst.igstPaise, totalPaise: gst.totalPaise, createdById: user.id,
+        },
+      });
+      await this.post(tx, tripId, `Invoice ${invoiceNo}`, [
+        { account: 'CUSTOMER_RECEIVABLE', partyId: customer.id, debit: gst.totalPaise },
+        { account: 'FREIGHT_REVENUE', credit: taxablePaise },
+        { account: 'GST_OUTPUT', credit: gst.totalPaise - taxablePaise },
+      ]);
+      if (trip.status === 'SETTLED') await this.trips.move(tx, trip, 'CLOSED', user.id, { note: `Invoiced ${invoiceNo}` }, { trackingExpiresAt: new Date() });
+      return invoice;
+    });
+  }
+
+  async payInvoice(id: string, dto: PaidDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const inv = await tx.invoice.findUnique({ where: { id } });
+      if (!inv) throw notFound('Invoice');
+      const claimed = await tx.invoice.updateMany({ where: { id, status: 'ISSUED' }, data: { status: 'PAID', paidAt: new Date() } });
+      if (claimed.count !== 1) throw new DomainError('NOT_ISSUED', `Invoice is ${inv.status}`, 409);
+      await this.post(tx, inv.tripId, `Receipt for ${inv.invoiceNo} (${dto.reference})`, [
+        { account: 'BANK', debit: inv.totalPaise },
+        { account: 'CUSTOMER_RECEIVABLE', partyId: inv.customerId, credit: inv.totalPaise },
+      ]);
+      return tx.invoice.findUnique({ where: { id } });
+    });
+  }
+
+  async pnl(tripId: string) {
+    const trip = await this.staffTrip(tripId);
+    const charges = await this.prisma.tripCharge.findMany({ where: { tripId } });
+    const sum = (side: ChargeSide, effect: ChargeEffect) => charges.filter((c) => c.side === side && c.effect === effect).reduce((s, c) => s + c.amountPaise, 0);
+    const revenuePaise = trip.customerPricePaise + sum('CUSTOMER', 'ADD');
+    const costPaise = Math.max(0, trip.hirePricePaise + sum('SUPPLIER', 'ADD') - sum('SUPPLIER', 'DEDUCT'));
+    const marginPaise = revenuePaise - costPaise;
+    return { tripNo: trip.tripNo, revenuePaise, costPaise, marginPaise, marginPct: revenuePaise ? Math.round((marginPaise * 10000) / revenuePaise) / 100 : 0 };
+  }
+
+  async listSettlements(q: PageQuery, user: AuthUser) {
+    if (!isStaff(user) && !user.partyId) throw forbidden();
+    const where = isStaff(user) ? {} : { supplierId: user.partyId! };
+    const [items, total] = await Promise.all([
+      this.prisma.settlement.findMany({ where, include: { trip: { select: { tripNo: true, lrNumber: true } }, supplier: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.settlement.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  async listInvoices(q: PageQuery) {
+    const [items, total] = await Promise.all([
+      this.prisma.invoice.findMany({ include: { trip: { select: { tripNo: true, lrNumber: true } }, customer: { select: { name: true, gstin: true } } }, orderBy: { issuedAt: 'desc' }, ...paging(q) }),
+      this.prisma.invoice.count(),
+    ]);
+    return { items, total };
+  }
+
+  async ledger(q: LedgerQuery) {
+    const where: Prisma.LedgerEntryWhereInput = { ...(q.partyId ? { partyId: q.partyId } : {}), ...(q.tripId ? { tripId: q.tripId } : {}), ...(q.account ? { account: q.account } : {}) };
+    const [items, total] = await Promise.all([
+      this.prisma.ledgerEntry.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.ledgerEntry.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  async trialBalance() {
+    const rows = await this.prisma.ledgerEntry.groupBy({ by: ['account'], _sum: { debitPaise: true, creditPaise: true }, orderBy: { account: 'asc' } });
+    const accounts = rows.map((r) => ({ account: r.account, debitPaise: r._sum.debitPaise ?? 0, creditPaise: r._sum.creditPaise ?? 0, balancePaise: (r._sum.debitPaise ?? 0) - (r._sum.creditPaise ?? 0) }));
+    const totalDebit = accounts.reduce((s, a) => s + a.debitPaise, 0);
+    const totalCredit = accounts.reduce((s, a) => s + a.creditPaise, 0);
+    return { accounts, totalDebitPaise: totalDebit, totalCreditPaise: totalCredit, balanced: totalDebit === totalCredit };
+  }
+}
+
+@Controller()
+export class FinanceController {
+  constructor(private readonly finance: FinanceService) {}
+
+  @Post('trips/:id/advances')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  addAdvance(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AdvanceDto, @CurrentUser() user: AuthUser) {
+    return this.finance.addAdvance(id, dto, user);
+  }
+
+  @Post('trips/:id/charges')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  addCharge(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ChargeDto, @CurrentUser() user: AuthUser) {
+    return this.finance.addCharge(id, dto, user);
+  }
+
+  @Post('trips/:id/settlement')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  buildSettlement(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.finance.buildSettlement(id, user);
+  }
+
+  @Post('settlements/:id/approve')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  approve(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.finance.approveSettlement(id, user);
+  }
+
+  @Post('settlements/:id/pay')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  pay(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PaidDto, @CurrentUser() user: AuthUser) {
+    return this.finance.paySettlement(id, dto, user);
+  }
+
+  @Get('settlements')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE, Role.COMPLIANCE, Role.SUPPLY, Role.SUPPLIER)
+  settlements(@Query() q: PageQuery, @CurrentUser() user: AuthUser) {
+    return this.finance.listSettlements(q, user);
+  }
+
+  @Post('trips/:id/invoice')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  createInvoice(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.finance.createInvoice(id, user);
+  }
+
+  @Post('invoices/:id/pay')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  payInvoice(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PaidDto) {
+    return this.finance.payInvoice(id, dto);
+  }
+
+  @Get('invoices')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  invoices(@Query() q: PageQuery) {
+    return this.finance.listInvoices(q);
+  }
+
+  @Get('trips/:id/pnl')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  pnl(@Param('id', ParseUUIDPipe) id: string) {
+    return this.finance.pnl(id);
+  }
+
+  @Get('ledger')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  ledger(@Query() q: LedgerQuery) {
+    return this.finance.ledger(q);
+  }
+
+  @Get('ledger/trial-balance')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  trialBalance() {
+    return this.finance.trialBalance();
+  }
+}

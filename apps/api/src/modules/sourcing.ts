@@ -1,0 +1,337 @@
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { OfferStatus, Order, Prisma, Role } from '@prisma/client';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
+import { randomToken } from '../common/crypto';
+import { MAX_PAISE } from '../common/dto';
+import { DomainError, forbidden, notFound } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../domain/compliance';
+import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
+import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
+import { SettingsService } from './settings';
+
+type Tx = Prisma.TransactionClient;
+
+/** A vehicle or driver is "busy" from assignment until the POD is handed over. */
+const BUSY = [...ACTIVE_TRIP_STATUSES];
+const DRIVER_ONLY_CHECKS = new Set(['LICENCE_CLASS', 'HAZMAT_ENDORSEMENT']);
+
+class AssignDto {
+  @IsUUID() vehicleId: string;
+  @IsUUID() driverId: string;
+  @IsInt() @Min(1) @Max(MAX_PAISE) hirePricePaise: number;
+  @IsOptional() @IsDateString() plannedEndAt?: string;
+  /** Only compliance officers and admins may dispatch despite a failed blocking check, and must say why. */
+  @IsOptional() @IsString() @MinLength(10) @MaxLength(500) overrideReason?: string;
+}
+class CheckDto {
+  @IsUUID() vehicleId: string;
+  @IsUUID() driverId: string;
+  @IsOptional() @IsDateString() plannedEndAt?: string;
+}
+class CreateOfferDto {
+  @IsUUID() supplierId: string;
+  @IsInt() @Min(1) @Max(MAX_PAISE) pricePaise: number;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+class RespondOfferDto {
+  @IsBoolean() accept: boolean;
+  @IsOptional() @IsUUID() vehicleId?: string;
+  @IsOptional() @IsUUID() driverId?: string;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+class ConfirmOfferDto {
+  @IsOptional() @IsDateString() plannedEndAt?: string;
+  @IsOptional() @IsString() @MinLength(10) @MaxLength(500) overrideReason?: string;
+}
+class OfferQuery {
+  @IsOptional() @IsUUID() orderId?: string;
+  @IsOptional() @IsEnum(OfferStatus) status?: OfferStatus;
+}
+
+@Injectable()
+export class SourcingService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+  ) {}
+
+  plannedEnd(order: Order, override?: string): Date {
+    if (override) return new Date(override);
+    if (order.expectedDeliveryAt) return order.expectedDeliveryAt;
+    // Without a promise date, assume roughly 400 km a day plus a day for loading and unloading.
+    const days = 1 + Math.ceil((order.distanceKm ?? 400) / 400);
+    return new Date(order.reportingAt.getTime() + days * 86_400_000);
+  }
+
+  async evaluate(db: Tx | PrismaService, order: Order, vehicleId: string, driverId: string, tripEnd: Date): Promise<CheckResult[]> {
+    const [vehicle, driver, rules] = await Promise.all([
+      db.vehicle.findUnique({ where: { id: vehicleId }, include: { documents: true } }),
+      db.party.findUnique({ where: { id: driverId }, include: { documents: true } }),
+      db.complianceRule.findMany(),
+    ]);
+    if (!vehicle) throw notFound('Vehicle');
+    if (!driver || !driver.roles.includes('DRIVER')) throw new DomainError('BAD_DRIVER', 'Driver not found');
+    const ctx: ComplianceContext = {
+      vehicle, driver, vehicleDocs: vehicle.documents, driverDocs: driver.documents,
+      order: { weightKg: order.weightKg, isHazmat: order.isHazmat, isOdc: order.isOdc, pickupState: order.pickupState, dropState: order.dropState },
+      tripEnd,
+    };
+    return evaluateRules(rules, ctx);
+  }
+
+  /** Vehicles of the right type that are free, with the problems that would stop each one being dispatched. */
+  async eligible(orderId: string) {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) throw notFound('Order');
+    const tripEnd = this.plannedEnd(order);
+    const [vehicles, rules] = await Promise.all([
+      this.prisma.vehicle.findMany({
+        where: { vehicleType: order.vehicleType, status: 'ACTIVE', trips: { none: { status: { in: BUSY } } } },
+        include: { documents: true, owner: { select: { id: true, name: true, phone: true, roles: true, status: true } } },
+        take: 200,
+      }),
+      this.prisma.complianceRule.findMany(),
+    ]);
+    const vehicleRules = rules.filter((r) => !DRIVER_ONLY_CHECKS.has(r.check) && r.check !== 'SUBJECTS_ACTIVE' && (r.params as { subject?: string })?.subject !== 'DRIVER');
+    const ownerIds = [...new Set(vehicles.map((v) => v.ownerId))];
+    const drivers = await this.prisma.party.findMany({
+      where: {
+        roles: { has: 'DRIVER' }, status: 'ACTIVE',
+        OR: [{ id: { in: ownerIds } }, { parentId: { in: ownerIds } }],
+        driverTrips: { none: { status: { in: BUSY } } },
+      },
+      select: { id: true, name: true, phone: true, parentId: true },
+    });
+    return vehicles.map((v) => {
+      const results = evaluateRules(vehicleRules, {
+        vehicle: v, driver: { status: 'ACTIVE' }, vehicleDocs: v.documents, driverDocs: [],
+        order: { weightKg: order.weightKg, isHazmat: order.isHazmat, isOdc: order.isOdc, pickupState: order.pickupState, dropState: order.dropState },
+        tripEnd,
+      });
+      const { documents, ...vehicle } = v;
+      void documents;
+      return {
+        vehicle,
+        drivers: drivers.filter((d) => d.id === v.ownerId || d.parentId === v.ownerId),
+        issues: results.filter((r) => !r.passed),
+        dispatchable: gatePasses(results),
+      };
+    });
+  }
+
+  async check(orderId: string, dto: CheckDto) {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) throw notFound('Order');
+    const results = await this.evaluate(this.prisma, order, dto.vehicleId, dto.driverId, this.plannedEnd(order, dto.plannedEndAt));
+    return { passes: gatePasses(results), results };
+  }
+
+  /** The compliance gate. Creates the trip only if every blocking rule passes or an authorised person overrides. */
+  async assign(orderId: string, dto: AssignDto, user: AuthUser, tx?: Tx) {
+    const settings = await this.settings.get();
+    const run = async (db: Tx) => {
+      const order = await db.order.findUnique({ where: { id: orderId } });
+      if (!order) throw notFound('Order');
+      if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
+
+      // Serialise competing assignments of the same vehicle or driver.
+      for (const key of [dto.vehicleId, dto.driverId].sort()) {
+        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      }
+      const [vehicle, vehicleBusy, driverBusy] = await Promise.all([
+        db.vehicle.findUnique({ where: { id: dto.vehicleId } }),
+        db.trip.findFirst({ where: { vehicleId: dto.vehicleId, status: { in: BUSY } }, select: { tripNo: true } }),
+        db.trip.findFirst({ where: { driverId: dto.driverId, status: { in: BUSY } }, select: { tripNo: true } }),
+      ]);
+      if (!vehicle) throw notFound('Vehicle');
+      if (vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
+      if (vehicleBusy) throw new DomainError('VEHICLE_BUSY', `Vehicle is already on trip ${vehicleBusy.tripNo}`, 409);
+      if (driverBusy) throw new DomainError('DRIVER_BUSY', `Driver is already on trip ${driverBusy.tripNo}`, 409);
+
+      const plannedEndAt = this.plannedEnd(order, dto.plannedEndAt);
+      if (plannedEndAt <= order.reportingAt) throw new DomainError('BAD_DATES', 'Planned end must be after the reporting time', 400);
+
+      const results = await this.evaluate(db, order, dto.vehicleId, dto.driverId, plannedEndAt);
+      const passes = gatePasses(results);
+      let override: Prisma.InputJsonValue | undefined;
+      if (!passes) {
+        const failed = results.filter((r) => !r.passed && r.severity === 'BLOCK');
+        if (!dto.overrideReason) throw new DomainError('COMPLIANCE_BLOCKED', 'This vehicle and driver cannot be dispatched', 422, failed);
+        if (user.role !== Role.ADMIN && user.role !== Role.COMPLIANCE) throw forbidden('Only a compliance officer or admin can override a compliance block');
+        override = { byId: user.id, byName: user.name, reason: dto.overrideReason, at: new Date().toISOString(), failedRules: failed.map((f) => f.ruleCode) };
+      }
+
+      const claimed = await db.order.updateMany({ where: { id: orderId, status: 'OPEN' }, data: { status: 'ASSIGNED' } });
+      if (claimed.count !== 1) throw new DomainError('ORDER_NOT_OPEN', 'Order was assigned by someone else', 409);
+
+      const fy = financialYear(new Date());
+      const tripNo = seriesNumber('TRP', fy, await this.prisma.nextCounter(db, `TRP/${fy}`));
+      const trip = await db.trip.create({
+        data: {
+          tripNo, orderId, vehicleId: dto.vehicleId, driverId: dto.driverId, supplierId: vehicle.ownerId,
+          customerPricePaise: order.pricePaise, hirePricePaise: dto.hirePricePaise,
+          plannedStartAt: order.reportingAt, plannedEndAt, trackingToken: randomToken(24),
+          ewayRequired: ewayRequired(order.declaredValueRupees, settings.eway.thresholdRupees),
+          complianceOverride: override, createdById: user.id,
+          events: { create: { type: 'STATE_CHANGE', toStatus: 'ASSIGNED', actorId: user.id, note: override ? `Compliance override: ${dto.overrideReason}` : null } },
+        },
+      });
+      await db.complianceCheck.createMany({
+        data: results.map((r) => ({ orderId, tripId: trip.id, vehicleId: dto.vehicleId, driverId: dto.driverId, ruleCode: r.ruleCode, passed: r.passed, severity: r.severity, message: r.message })),
+      });
+      return { trip, compliance: { passes, overridden: !!override, results } };
+    };
+    return tx ? run(tx) : this.prisma.$transaction(run, { timeout: 15_000 });
+  }
+
+  // ---- offers to agencies and owners ----
+
+  async createOffer(orderId: string, dto: CreateOfferDto, user: AuthUser) {
+    const [order, supplier] = await Promise.all([
+      this.prisma.order.findUnique({ where: { id: orderId } }),
+      this.prisma.party.findUnique({ where: { id: dto.supplierId } }),
+    ]);
+    if (!order) throw notFound('Order');
+    if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
+    if (!supplier || supplier.status !== 'ACTIVE' || !supplier.roles.some((r) => r === 'AGENCY' || r === 'OWNER')) {
+      throw new DomainError('BAD_SUPPLIER', 'Supplier must be an active agency or owner');
+    }
+    const open = await this.prisma.offer.findFirst({ where: { orderId, supplierId: dto.supplierId, status: { in: ['SENT', 'ACCEPTED'] } } });
+    if (open) throw new DomainError('OFFER_EXISTS', 'This supplier already has an open offer for the order', 409);
+    return this.prisma.offer.create({ data: { orderId, supplierId: dto.supplierId, pricePaise: dto.pricePaise, note: dto.note, createdById: user.id } });
+  }
+
+  async listOffers(q: OfferQuery, user: AuthUser) {
+    const where: Prisma.OfferWhereInput = {
+      ...(q.orderId ? { orderId: q.orderId } : {}),
+      ...(q.status ? { status: q.status } : {}),
+      ...(isStaff(user) ? {} : { supplierId: user.partyId ?? '-' }),
+    };
+    return this.prisma.offer.findMany({
+      where,
+      include: {
+        order: { select: { id: true, orderNo: true, pickupCity: true, dropCity: true, material: true, weightKg: true, vehicleType: true, reportingAt: true } },
+        supplier: { select: { id: true, name: true } },
+        vehicle: { select: { id: true, regNo: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  async respond(offerId: string, dto: RespondOfferDto, user: AuthUser) {
+    const offer = await this.prisma.offer.findUnique({ where: { id: offerId } });
+    if (!offer) throw notFound('Offer');
+    if (!isStaff(user) && offer.supplierId !== user.partyId) throw forbidden();
+    if (offer.status !== 'SENT') throw new DomainError('OFFER_CLOSED', `Offer is ${offer.status}`, 409);
+    if (!dto.accept) {
+      return this.prisma.offer.update({ where: { id: offerId }, data: { status: 'DECLINED', note: dto.note ?? offer.note, respondedAt: new Date() } });
+    }
+    if (!dto.vehicleId || !dto.driverId) throw new DomainError('VEHICLE_AND_DRIVER_REQUIRED', 'Name the vehicle and driver when accepting', 400);
+    const [vehicle, driver] = await Promise.all([
+      this.prisma.vehicle.findUnique({ where: { id: dto.vehicleId } }),
+      this.prisma.party.findUnique({ where: { id: dto.driverId } }),
+    ]);
+    if (!vehicle || vehicle.ownerId !== offer.supplierId) throw new DomainError('NOT_YOUR_VEHICLE', 'Vehicle does not belong to this supplier');
+    if (!driver || !driver.roles.includes('DRIVER') || (driver.id !== offer.supplierId && driver.parentId !== offer.supplierId)) {
+      throw new DomainError('NOT_YOUR_DRIVER', 'Driver does not belong to this supplier');
+    }
+    return this.prisma.offer.update({
+      where: { id: offerId },
+      data: { status: 'ACCEPTED', vehicleId: dto.vehicleId, driverId: dto.driverId, note: dto.note ?? offer.note, respondedAt: new Date() },
+    });
+  }
+
+  async confirm(offerId: string, dto: ConfirmOfferDto, user: AuthUser) {
+    return this.prisma.$transaction(async (tx) => {
+      const offer = await tx.offer.findUnique({ where: { id: offerId } });
+      if (!offer) throw notFound('Offer');
+      if (offer.status !== 'ACCEPTED' || !offer.vehicleId || !offer.driverId) throw new DomainError('OFFER_NOT_ACCEPTED', 'The supplier has not accepted this offer', 409);
+      const result = await this.assign(
+        offer.orderId,
+        { vehicleId: offer.vehicleId, driverId: offer.driverId, hirePricePaise: offer.pricePaise, plannedEndAt: dto.plannedEndAt, overrideReason: dto.overrideReason },
+        user, tx,
+      );
+      await tx.offer.update({ where: { id: offerId }, data: { status: 'CONFIRMED' } });
+      await tx.offer.updateMany({ where: { orderId: offer.orderId, id: { not: offerId }, status: { in: ['SENT', 'ACCEPTED'] } }, data: { status: 'WITHDRAWN' } });
+      return result;
+    }, { timeout: 15_000 });
+  }
+
+  async withdraw(offerId: string) {
+    const done = await this.prisma.offer.updateMany({ where: { id: offerId, status: { in: ['SENT', 'ACCEPTED'] } }, data: { status: 'WITHDRAWN' } });
+    if (done.count !== 1) throw new DomainError('OFFER_CLOSED', 'Offer is already closed', 409);
+    return { ok: true };
+  }
+
+  async fleet(user: AuthUser) {
+    if (!user.partyId) throw forbidden();
+    const [vehicles, drivers] = await Promise.all([
+      this.prisma.vehicle.findMany({ where: { ownerId: user.partyId }, orderBy: { regNo: 'asc' } }),
+      this.prisma.party.findMany({
+        where: { roles: { has: 'DRIVER' }, OR: [{ id: user.partyId }, { parentId: user.partyId }] },
+        select: { id: true, name: true, phone: true, status: true },
+      }),
+    ]);
+    return { vehicles, drivers };
+  }
+}
+
+@Controller()
+export class SourcingController {
+  constructor(private readonly sourcing: SourcingService) {}
+
+  @Get('orders/:id/eligible-vehicles')
+  eligible(@Param('id', ParseUUIDPipe) id: string) {
+    return this.sourcing.eligible(id);
+  }
+
+  @Post('orders/:id/compliance-check')
+  check(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CheckDto) {
+    return this.sourcing.check(id, dto);
+  }
+
+  @Post('orders/:id/assign')
+  @Roles(Role.ADMIN, Role.OPS, Role.COMPLIANCE)
+  assign(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AssignDto, @CurrentUser() user: AuthUser) {
+    return this.sourcing.assign(id, dto, user);
+  }
+
+  @Post('orders/:id/offers')
+  @Roles(Role.ADMIN, Role.OPS)
+  createOffer(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateOfferDto, @CurrentUser() user: AuthUser) {
+    return this.sourcing.createOffer(id, dto, user);
+  }
+
+  @Get('offers')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE, Role.COMPLIANCE, Role.SUPPLY, Role.SUPPLIER)
+  listOffers(@Query() q: OfferQuery, @CurrentUser() user: AuthUser) {
+    return this.sourcing.listOffers(q, user);
+  }
+
+  @Post('offers/:id/respond')
+  @Roles(Role.ADMIN, Role.OPS, Role.SUPPLIER)
+  respond(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RespondOfferDto, @CurrentUser() user: AuthUser) {
+    return this.sourcing.respond(id, dto, user);
+  }
+
+  @Post('offers/:id/confirm')
+  @Roles(Role.ADMIN, Role.OPS, Role.COMPLIANCE)
+  confirm(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ConfirmOfferDto, @CurrentUser() user: AuthUser) {
+    return this.sourcing.confirm(id, dto, user);
+  }
+
+  @Post('offers/:id/withdraw')
+  @Roles(Role.ADMIN, Role.OPS)
+  withdraw(@Param('id', ParseUUIDPipe) id: string) {
+    return this.sourcing.withdraw(id);
+  }
+
+  @Get('supplier/fleet')
+  @Roles(Role.SUPPLIER)
+  fleet(@CurrentUser() user: AuthUser) {
+    return this.sourcing.fleet(user);
+  }
+}

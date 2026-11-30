@@ -1,0 +1,403 @@
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Prisma, Role, Trip, TripStatus } from '@prisma/client';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEnum, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { AnyUser, AuthUser, CurrentUser, Public, Roles, isStaff } from '../common/auth';
+import { PageQuery, paging } from '../common/dto';
+import { DomainError, forbidden, notFound } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { RateLimit } from '../common/rate-limit';
+import { ewayValidUntil, financialYear, seriesNumber } from '../domain/eway';
+import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, nextStatuses } from '../domain/trip-state';
+import { OtpService } from './auth';
+import { SettingsService } from './settings';
+
+type Tx = Prisma.TransactionClient;
+
+class TransitionDto {
+  @IsEnum(TripStatus) to: TripStatus;
+  @IsOptional() @IsLatitude() lat?: number;
+  @IsOptional() @IsLongitude() lng?: number;
+  @IsOptional() @IsString() @MaxLength(500) note?: string;
+}
+class EwayDto {
+  @Matches(/^[0-9]{12}$/, { message: 'number must be the 12-digit e-way bill number' }) number: string;
+  @IsOptional() @IsDateString() generatedAt?: string;
+  @IsOptional() @IsDateString() validUntil?: string;
+}
+class PodDto {
+  @IsString() @MinLength(2) @MaxLength(120) receiverName: string;
+  @IsOptional() @IsString() @Length(6, 6) otp?: string;
+  @IsOptional() @IsString() @MaxLength(500) remarks?: string;
+  @IsOptional() @IsString() @MaxLength(500) shortageNote?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @IsUUID('all', { each: true }) fileIds?: string[];
+}
+class VerifyPodDto {
+  @IsBoolean() approve: boolean;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+class PointDto {
+  @IsDateString() recordedAt: string;
+  @IsLatitude() lat: number;
+  @IsLongitude() lng: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(200) speedKmph?: number;
+}
+class LocationsDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => PointDto) points: PointDto[];
+}
+class NoteDto {
+  @IsString() @MinLength(2) @MaxLength(500) note: string;
+}
+class TripQuery extends PageQuery {
+  @IsOptional() @IsEnum(TripStatus) status?: TripStatus;
+  @IsOptional() @IsString() @MaxLength(60) q?: string;
+  @IsOptional() @IsString() active?: string;
+}
+
+@Injectable()
+export class TripsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly otp: OtpService,
+  ) {}
+
+  /** Drivers see their own trips, suppliers their fleet's trips, staff everything. */
+  scope(user: AuthUser): Prisma.TripWhereInput {
+    if (isStaff(user)) return {};
+    if (!user.partyId) return { id: '-' };
+    return user.role === Role.DRIVER ? { driverId: user.partyId } : { OR: [{ supplierId: user.partyId }, { driverId: user.partyId }] };
+  }
+
+  async load(id: string, user: AuthUser): Promise<Trip> {
+    const trip = await this.prisma.trip.findFirst({ where: { id, ...this.scope(user) } });
+    if (!trip) throw notFound('Trip');
+    return trip;
+  }
+
+  async list(q: TripQuery, user: AuthUser) {
+    const where: Prisma.TripWhereInput = {
+      ...this.scope(user),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.active === 'true' ? { status: { in: ACTIVE_TRIP_STATUSES } } : {}),
+      ...(q.q ? { AND: [{ OR: [{ tripNo: { contains: q.q, mode: 'insensitive' } }, { lrNumber: { contains: q.q, mode: 'insensitive' } }, { vehicle: { regNo: { contains: q.q.toUpperCase().replace(/[^A-Z0-9]/g, '') } } }] }] } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.trip.findMany({
+        where,
+        include: {
+          order: { select: { orderNo: true, pickupCity: true, dropCity: true, material: true, weightKg: true, customer: { select: { name: true } } } },
+          vehicle: { select: { regNo: true } },
+          driver: { select: { name: true, phone: true } },
+          supplier: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        ...paging(q),
+      }),
+      this.prisma.trip.count({ where }),
+    ]);
+    // People outside the company never see what the customer pays; drivers who are not the supplier never see the hire price.
+    return { items: items.map((t) => this.redactMoney(t, user)), total };
+  }
+
+  private redactMoney<T extends { customerPricePaise: number; hirePricePaise: number; supplierId: string; trackingToken?: string }>(trip: T, user: AuthUser) {
+    if (isStaff(user)) return trip;
+    const { customerPricePaise, trackingToken, ...rest } = trip;
+    void customerPricePaise;
+    void trackingToken;
+    if (trip.supplierId !== user.partyId) {
+      const { hirePricePaise, ...noHire } = rest as typeof rest & { hirePricePaise: number };
+      void hirePricePaise;
+      return noHire;
+    }
+    return rest;
+  }
+
+  async get(id: string, user: AuthUser) {
+    const trip = await this.prisma.trip.findFirst({
+      where: { id, ...this.scope(user) },
+      include: {
+        order: { include: { customer: { select: { id: true, name: true, gstin: true } } } },
+        vehicle: { select: { id: true, regNo: true, vehicleType: true } },
+        driver: { select: { id: true, name: true, phone: true } },
+        supplier: { select: { id: true, name: true, phone: true } },
+        events: { orderBy: { createdAt: 'asc' } },
+        pod: true,
+      },
+    });
+    if (!trip) throw notFound('Trip');
+    const actor = actorFor(user.role);
+    const seesSupplierMoney = isStaff(user) || trip.supplierId === user.partyId;
+    const [advances, charges, settlement, invoice] = seesSupplierMoney
+      ? await Promise.all([
+          this.prisma.advance.findMany({ where: { tripId: id }, orderBy: { paidAt: 'asc' } }),
+          this.prisma.tripCharge.findMany({ where: { tripId: id, ...(isStaff(user) ? {} : { side: 'SUPPLIER' }) }, orderBy: { createdAt: 'asc' } }),
+          this.prisma.settlement.findUnique({ where: { tripId: id } }),
+          isStaff(user) ? this.prisma.invoice.findUnique({ where: { tripId: id } }) : null,
+        ])
+      : [[], [], null, null];
+    const base = this.redactMoney(trip, user) as Record<string, unknown>;
+    if (!isStaff(user)) {
+      // Customer commercial terms stay inside the company.
+      const order = { ...(trip.order as Record<string, unknown>) };
+      delete order.pricePaise;
+      delete order.declaredValueRupees;
+      base.order = order;
+    }
+    return { ...base, advances, charges, settlement, invoice, allowedTransitions: actor ? nextStatuses(trip.status, actor) : [] };
+  }
+
+  async transition(id: string, dto: TransitionDto, user: AuthUser) {
+    const actor = actorFor(user.role);
+    if (!actor) throw forbidden('Your role cannot change trip status');
+    const trip = await this.load(id, user);
+    if (!canTransition(trip.status, dto.to, actor)) {
+      throw new DomainError('BAD_TRANSITION', `A trip that is ${trip.status} cannot move to ${dto.to}`, 409, { allowed: nextStatuses(trip.status, actor) });
+    }
+    if (dto.to === 'CANCELLED' && !dto.note) throw new DomainError('REASON_REQUIRED', 'Give a reason for cancelling', 400);
+    if (dto.to === 'LOADED' && trip.ewayRequired) {
+      if (!trip.ewayBillNo) throw new DomainError('EWAY_REQUIRED', 'An e-way bill is required before this load can leave. Enter the e-way bill number first.');
+      if (trip.ewayValidUntil && trip.ewayValidUntil < new Date()) throw new DomainError('EWAY_EXPIRED', 'The e-way bill has expired');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const data: Prisma.TripUncheckedUpdateManyInput = { status: dto.to };
+      if (dto.to === 'LOADED') {
+        const fy = financialYear(new Date());
+        data.lrNumber = seriesNumber('LR', fy, await this.prisma.nextCounter(tx, `LR/${fy}`));
+        data.lrIssuedAt = new Date();
+      }
+      if (dto.to === 'CANCELLED') data.trackingExpiresAt = new Date();
+      await this.move(tx, trip, dto.to, user.id, { lat: dto.lat, lng: dto.lng, note: dto.note }, data);
+      if (dto.to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
+      if (dto.to === 'CANCELLED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN' } });
+      return tx.trip.findUnique({ where: { id } });
+    });
+  }
+
+  /** Single place where a trip changes status. Fails if someone else moved it first. */
+  async move(tx: Tx, trip: Pick<Trip, 'id' | 'status'>, to: TripStatus, actorId: string | null, ev: { lat?: number; lng?: number; note?: string | null } = {}, extra: Prisma.TripUncheckedUpdateManyInput = {}) {
+    const changed = await tx.trip.updateMany({ where: { id: trip.id, status: trip.status }, data: { ...extra, status: to } });
+    if (changed.count !== 1) throw new DomainError('STALE_TRIP', 'This trip was changed by someone else. Refresh and try again.', 409);
+    await tx.tripEvent.create({ data: { tripId: trip.id, type: 'STATE_CHANGE', fromStatus: trip.status, toStatus: to, lat: ev.lat, lng: ev.lng, note: ev.note ?? null, actorId } });
+  }
+
+  async setEway(id: string, dto: EwayDto, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (!['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'].includes(trip.status)) throw new DomainError('TRIP_NOT_ACTIVE', 'E-way bill can only be set before delivery', 409);
+    const [order, settings] = await Promise.all([this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } }), this.settings.get()]);
+    const generatedAt = dto.generatedAt ? new Date(dto.generatedAt) : new Date();
+    if (generatedAt.getTime() > Date.now() + 5 * 60_000) throw new DomainError('BAD_DATES', 'Generation time is in the future', 400);
+    let validUntil: Date;
+    if (dto.validUntil) validUntil = new Date(dto.validUntil);
+    else if (order.distanceKm) validUntil = ewayValidUntil(generatedAt, order.distanceKm, order.isOdc, settings.eway);
+    else throw new DomainError('VALIDITY_REQUIRED', 'Order has no distance; enter the e-way bill validity date');
+    if (validUntil <= generatedAt) throw new DomainError('BAD_DATES', 'Validity must be after generation time', 400);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.tripEvent.create({ data: { tripId: id, type: 'EWAY_BILL', note: `E-way bill ${dto.number}, valid until ${validUntil.toISOString()}`, actorId: user.id } });
+      return tx.trip.update({ where: { id }, data: { ewayBillNo: dto.number, ewayValidUntil: validUntil } });
+    });
+  }
+
+  async addNote(id: string, dto: NoteDto, user: AuthUser) {
+    await this.load(id, user);
+    return this.prisma.tripEvent.create({ data: { tripId: id, type: 'NOTE', note: dto.note, actorId: user.id } });
+  }
+
+  // ---- proof of delivery ----
+
+  async requestPodOtp(id: string, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (trip.status !== 'AT_DROP' && trip.status !== 'UNLOADED') throw new DomainError('NOT_AT_DROP', 'The vehicle must be at the drop point first', 409);
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } });
+    if (!order.consigneePhone) throw new DomainError('NO_CONSIGNEE_PHONE', 'No consignee mobile number on the order; upload a photo of the signed POD instead');
+    const devCode = await this.otp.issue(order.consigneePhone, 'POD', id, (code) => `Delivery code for ${trip.tripNo}: ${code}. Share it with the driver only after you receive the goods.`);
+    return { sent: true, to: `******${order.consigneePhone.slice(-4)}`, ...(devCode ? { devCode } : {}) };
+  }
+
+  async submitPod(id: string, dto: PodDto, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (trip.status !== 'UNLOADED') throw new DomainError('NOT_UNLOADED', 'Mark the vehicle unloaded before submitting the POD', 409);
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } });
+    const fileIds = [...new Set(dto.fileIds ?? [])];
+    if (fileIds.length) {
+      const found = await this.prisma.storedFile.count({ where: { id: { in: fileIds }, OR: [{ tripId: id }, { uploadedById: user.id }] } });
+      if (found !== fileIds.length) throw new DomainError('BAD_FILES', 'One or more POD files were not found for this trip');
+    }
+    let otpVerified = false;
+    if (dto.otp) {
+      if (!order.consigneePhone || !(await this.otp.verify(order.consigneePhone, 'POD', id, dto.otp))) {
+        throw new DomainError('BAD_OTP', 'The delivery code is wrong or has expired', 400);
+      }
+      otpVerified = true;
+    }
+    if (!otpVerified && fileIds.length === 0) throw new DomainError('POD_PROOF_REQUIRED', 'Give the consignee delivery code or a photo of the signed POD');
+    return this.prisma.$transaction(async (tx) => {
+      const pod = { receiverName: dto.receiverName, otpVerified, remarks: dto.remarks ?? null, shortageNote: dto.shortageNote ?? null, fileIds, submittedById: user.id, submittedAt: new Date(), verifiedById: null, verifiedAt: null, rejectedNote: null };
+      await tx.pod.upsert({ where: { tripId: id }, create: { tripId: id, ...pod }, update: pod });
+      await this.move(tx, trip, 'POD_SUBMITTED', user.id, { note: otpVerified ? 'Delivery confirmed by consignee code' : 'POD photo submitted' });
+      return tx.trip.findUnique({ where: { id }, include: { pod: true } });
+    });
+  }
+
+  async verifyPod(id: string, dto: VerifyPodDto, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (trip.status !== 'POD_SUBMITTED') throw new DomainError('NO_POD', 'There is no POD waiting for review', 409);
+    if (!dto.approve && !dto.note) throw new DomainError('REASON_REQUIRED', 'Give a reason when rejecting a POD', 400);
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.approve) {
+        await tx.pod.update({ where: { tripId: id }, data: { verifiedById: user.id, verifiedAt: new Date() } });
+        await this.move(tx, trip, 'POD_VERIFIED', user.id, { note: dto.note }, { trackingExpiresAt: new Date(Date.now() + 24 * 3_600_000) });
+        await tx.order.update({ where: { id: trip.orderId }, data: { status: 'DELIVERED' } });
+      } else {
+        await tx.pod.update({ where: { tripId: id }, data: { rejectedNote: dto.note } });
+        await this.move(tx, trip, 'UNLOADED', user.id, { note: `POD rejected: ${dto.note}` });
+      }
+      return tx.trip.findUnique({ where: { id }, include: { pod: true } });
+    });
+  }
+
+  // ---- tracking ----
+
+  async addLocations(id: string, dto: LocationsDto, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (!ACTIVE_TRIP_STATUSES.includes(trip.status)) throw new DomainError('TRIP_NOT_ACTIVE', 'Location is only recorded during an active trip', 409);
+    const maxTime = Date.now() + 5 * 60_000;
+    const minTime = trip.createdAt.getTime();
+    const points = dto.points
+      .map((p) => ({ tripId: id, recordedAt: new Date(p.recordedAt), lat: p.lat, lng: p.lng, speedKmph: p.speedKmph ?? null, source: isStaff(user) ? 'MANUAL' : 'APP' }))
+      .filter((p) => p.recordedAt.getTime() <= maxTime && p.recordedAt.getTime() >= minTime);
+    if (points.length === 0) return { accepted: 0 };
+    const res = await this.prisma.locationPoint.createMany({ data: points, skipDuplicates: true });
+    const latest = points.reduce((a, b) => (a.recordedAt > b.recordedAt ? a : b));
+    await this.prisma.trip.updateMany({
+      where: { id, OR: [{ lastLocationAt: null }, { lastLocationAt: { lt: latest.recordedAt } }] },
+      data: { lastLat: latest.lat, lastLng: latest.lng, lastLocationAt: latest.recordedAt },
+    });
+    return { accepted: res.count };
+  }
+
+  async locations(id: string, user: AuthUser) {
+    await this.load(id, user);
+    const rows = await this.prisma.locationPoint.findMany({ where: { tripId: id }, orderBy: { recordedAt: 'desc' }, take: 2000, select: { recordedAt: true, lat: true, lng: true, speedKmph: true, source: true } });
+    return rows.reverse();
+  }
+
+  /** Data for the printable consignment note. */
+  async lr(id: string, user: AuthUser) {
+    const trip = await this.prisma.trip.findFirst({
+      where: { id, ...this.scope(user) },
+      include: { order: { include: { customer: true } }, vehicle: true, driver: { select: { name: true, phone: true } } },
+    });
+    if (!trip) throw notFound('Trip');
+    if (!trip.lrNumber) throw new DomainError('NO_LR', 'The consignment note is issued when the vehicle is loaded', 409);
+    const s = await this.settings.get();
+    const o = trip.order;
+    return {
+      lrNumber: trip.lrNumber, lrIssuedAt: trip.lrIssuedAt, tripNo: trip.tripNo,
+      carrier: s.company,
+      consignor: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, stateCode: o.pickupState },
+      consignee: { name: o.dropName, address: o.dropAddress, city: o.dropCity, stateCode: o.dropState },
+      billedTo: { name: o.customer.name, gstin: o.customer.gstin, gstMode: o.customer.gstMode },
+      goods: { material: o.material, weightKg: o.weightKg, packages: o.packages, declaredValueRupees: isStaff(user) ? o.declaredValueRupees : undefined, isHazmat: o.isHazmat, isOdc: o.isOdc },
+      vehicle: { regNo: trip.vehicle.regNo, vehicleType: trip.vehicle.vehicleType },
+      driver: trip.driver,
+      ewayBillNo: trip.ewayBillNo, ewayValidUntil: trip.ewayValidUntil,
+      gstNote: o.customer.gstMode === 'RCM' ? 'GST payable by the recipient under reverse charge' : 'GST charged by the carrier under forward charge',
+      liabilityNote: 'Carried at owner\'s risk unless a higher value is declared and the risk charge paid. Carrier liability is limited as per the Carriage by Road Act, 2007 and Rules, 2011.',
+    };
+  }
+
+  async publicTrack(token: string) {
+    const trip = await this.prisma.trip.findUnique({
+      where: { trackingToken: token },
+      include: { order: { select: { pickupCity: true, dropCity: true } }, vehicle: { select: { regNo: true } }, events: { where: { type: 'STATE_CHANGE' }, orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } } },
+    });
+    if (!trip || (trip.trackingExpiresAt && trip.trackingExpiresAt < new Date())) throw notFound('Tracking link');
+    return {
+      tripNo: trip.tripNo, status: trip.status, vehicleRegNo: trip.vehicle.regNo,
+      from: trip.order.pickupCity, to: trip.order.dropCity, expectedBy: trip.plannedEndAt,
+      lastLocation: trip.lastLocationAt ? { lat: trip.lastLat, lng: trip.lastLng, at: trip.lastLocationAt } : null,
+      milestones: trip.events,
+    };
+  }
+}
+
+@Controller()
+export class TripsController {
+  constructor(private readonly trips: TripsService) {}
+
+  @Get('trips')
+  @AnyUser()
+  list(@Query() q: TripQuery, @CurrentUser() user: AuthUser) {
+    return this.trips.list(q, user);
+  }
+
+  @Get('trips/:id')
+  @AnyUser()
+  get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.trips.get(id, user);
+  }
+
+  @Post('trips/:id/transition')
+  @Roles(Role.ADMIN, Role.OPS, Role.DRIVER, Role.SUPPLIER)
+  transition(@Param('id', ParseUUIDPipe) id: string, @Body() dto: TransitionDto, @CurrentUser() user: AuthUser) {
+    return this.trips.transition(id, dto, user);
+  }
+
+  @Post('trips/:id/eway-bill')
+  @Roles(Role.ADMIN, Role.OPS, Role.DRIVER, Role.SUPPLIER)
+  setEway(@Param('id', ParseUUIDPipe) id: string, @Body() dto: EwayDto, @CurrentUser() user: AuthUser) {
+    return this.trips.setEway(id, dto, user);
+  }
+
+  @Post('trips/:id/notes')
+  @AnyUser()
+  addNote(@Param('id', ParseUUIDPipe) id: string, @Body() dto: NoteDto, @CurrentUser() user: AuthUser) {
+    return this.trips.addNote(id, dto, user);
+  }
+
+  @Post('trips/:id/pod/otp')
+  @Roles(Role.ADMIN, Role.OPS, Role.DRIVER, Role.SUPPLIER)
+  @RateLimit({ name: 'pod-otp', limit: 10, windowSec: 600, by: 'user' })
+  requestPodOtp(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.trips.requestPodOtp(id, user);
+  }
+
+  @Post('trips/:id/pod')
+  @Roles(Role.ADMIN, Role.OPS, Role.DRIVER, Role.SUPPLIER)
+  @RateLimit({ name: 'pod-submit', limit: 20, windowSec: 600, by: 'user' })
+  submitPod(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PodDto, @CurrentUser() user: AuthUser) {
+    return this.trips.submitPod(id, dto, user);
+  }
+
+  @Post('trips/:id/pod/verify')
+  @Roles(Role.ADMIN, Role.OPS)
+  verifyPod(@Param('id', ParseUUIDPipe) id: string, @Body() dto: VerifyPodDto, @CurrentUser() user: AuthUser) {
+    return this.trips.verifyPod(id, dto, user);
+  }
+
+  @Post('trips/:id/locations')
+  @Roles(Role.ADMIN, Role.OPS, Role.DRIVER, Role.SUPPLIER)
+  addLocations(@Param('id', ParseUUIDPipe) id: string, @Body() dto: LocationsDto, @CurrentUser() user: AuthUser) {
+    return this.trips.addLocations(id, dto, user);
+  }
+
+  @Get('trips/:id/locations')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE, Role.COMPLIANCE, Role.SUPPLY, Role.SUPPLIER)
+  locations(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.trips.locations(id, user);
+  }
+
+  @Get('trips/:id/lr')
+  @AnyUser()
+  lr(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.trips.lr(id, user);
+  }
+
+  @Public()
+  @Get('public/track/:token')
+  @RateLimit({ name: 'public-track', limit: 30, windowSec: 60 })
+  track(@Param('token') token: string) {
+    return this.trips.publicTrack(token);
+  }
+}

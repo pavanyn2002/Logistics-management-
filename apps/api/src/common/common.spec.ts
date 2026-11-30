@@ -1,0 +1,101 @@
+import { loadConfig } from '../config';
+import { redact } from './audit.interceptor';
+import { decryptField, encryptField, hashPassword, randomOtp, safeEqual, verifyPassword } from './crypto';
+import { normalisePhone, normaliseRegNo } from './dto';
+import { RateLimiter } from './rate-limit';
+import { sniffType } from '../modules/documents';
+
+describe('crypto', () => {
+  it('hashes and verifies passwords, with a fresh salt each time', async () => {
+    const a = await hashPassword('correct horse battery');
+    const b = await hashPassword('correct horse battery');
+    expect(a).not.toBe(b);
+    expect(await verifyPassword('correct horse battery', a)).toBe(true);
+    expect(await verifyPassword('wrong', a)).toBe(false);
+    expect(await verifyPassword('x', null)).toBe(false);
+    expect(await verifyPassword('x', 'garbage')).toBe(false);
+  });
+
+  it('encrypts fields and detects tampering', () => {
+    const key = Buffer.alloc(32, 1);
+    const enc = encryptField('1234567890', key);
+    expect(enc).not.toContain('1234567890');
+    expect(decryptField(enc, key)).toBe('1234567890');
+    expect(encryptField('1234567890', key)).not.toBe(enc);
+    const raw = Buffer.from(enc, 'base64');
+    raw[raw.length - 1] ^= 1;
+    expect(() => decryptField(raw.toString('base64'), key)).toThrow();
+    expect(() => decryptField(enc, Buffer.alloc(32, 2))).toThrow();
+  });
+
+  it('makes 6-digit codes and compares safely', () => {
+    for (let i = 0; i < 50; i++) expect(randomOtp()).toMatch(/^[0-9]{6}$/);
+    expect(safeEqual('abc', 'abc')).toBe(true);
+    expect(safeEqual('abc', 'abd')).toBe(false);
+    expect(safeEqual('abc', 'abcd')).toBe(false);
+  });
+});
+
+describe('input normalisation', () => {
+  it('accepts Indian mobile numbers in common formats and rejects others', () => {
+    expect(normalisePhone('9876543210')).toBe('9876543210');
+    expect(normalisePhone('+91 98765 43210')).toBe('9876543210');
+    expect(normalisePhone('09876543210')).toBe('9876543210');
+    expect(normalisePhone('1234567890')).toBeNull();
+    expect(normalisePhone('98765')).toBeNull();
+  });
+
+  it('normalises registration numbers', () => {
+    expect(normaliseRegNo('mh 12 ab-1234')).toBe('MH12AB1234');
+  });
+
+  it('recognises file types from content, not name', () => {
+    expect(sniffType(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))?.mime).toBe('image/jpeg');
+    expect(sniffType(Buffer.from('%PDF-1.7'))?.mime).toBe('application/pdf');
+    expect(sniffType(Buffer.from('<html><script>'))).toBeNull();
+    expect(sniffType(Buffer.from('MZ\x90\x00'))).toBeNull();
+  });
+});
+
+describe('audit redaction', () => {
+  it('removes secrets at any depth and leaves the rest', () => {
+    const out = redact({ email: 'a@b.c', password: 'x', nested: { otp: '123456', keep: 1, list: [{ bankAccount: '111' }] } });
+    expect(out).toEqual({ email: 'a@b.c', password: '[redacted]', nested: { otp: '[redacted]', keep: 1, list: [{ bankAccount: '[redacted]' }] } });
+  });
+});
+
+describe('rate limiter fallback', () => {
+  it('counts within a window and resets after it', () => {
+    const limiter = new RateLimiter({ client: {} } as never);
+    const t0 = 1_000_000;
+    expect(limiter.hitLocal('k', 10, t0).count).toBe(1);
+    expect(limiter.hitLocal('k', 10, t0 + 5000).count).toBe(2);
+    expect(limiter.hitLocal('other', 10, t0 + 5000).count).toBe(1);
+    expect(limiter.hitLocal('k', 10, t0 + 10_001).count).toBe(1);
+  });
+
+  it('falls back to local counters when Redis fails', async () => {
+    const limiter = new RateLimiter({ client: { eval: () => Promise.reject(new Error('down')) } } as never);
+    expect((await limiter.hit('x', 60)).count).toBe(1);
+    expect((await limiter.hit('x', 60)).count).toBe(2);
+  });
+});
+
+describe('configuration', () => {
+  const base = { NODE_ENV: 'production', JWT_SECRET: 'a'.repeat(40), DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'), DATABASE_URL: 'postgresql://x', REDIS_URL: 'redis://x' };
+
+  it('loads a valid production configuration', () => {
+    expect(loadConfig(base).env).toBe('production');
+  });
+
+  it('refuses to start with weak or missing secrets', () => {
+    expect(() => loadConfig({ ...base, JWT_SECRET: 'short' })).toThrow(/32 characters/);
+    expect(() => loadConfig({ ...base, JWT_SECRET: 'dev-only-secret-change-me-dev-only-secret-change-me' })).toThrow(/placeholder/);
+    expect(() => loadConfig({ ...base, DATA_ENCRYPTION_KEY: 'abc' })).toThrow(/32 bytes/);
+    expect(() => loadConfig({ ...base, DATABASE_URL: '' })).toThrow(/DATABASE_URL/);
+  });
+
+  it('refuses to echo OTPs in production', () => {
+    expect(() => loadConfig({ ...base, OTP_DEV_ECHO: 'true' })).toThrow(/OTP_DEV_ECHO/);
+  });
+});

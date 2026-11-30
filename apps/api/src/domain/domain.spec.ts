@@ -1,0 +1,289 @@
+import { CHECKS, ComplianceContext, DEFAULT_RULES, DocLite, evaluateRules, gatePasses } from './compliance';
+import { ewayRequired, ewayValidUntil, ewayValidityDays, financialYear, haversineKm, seriesNumber } from './eway';
+import { applyBps, computeGst, computeSettlement, computeTds, lanePricePaise } from './money';
+import { TRIP_TRANSITIONS, actorFor, canTransition, nextStatuses } from './trip-state';
+
+const day = 86_400_000;
+const now = new Date('2026-12-01T06:00:00Z');
+const tripEnd = new Date(now.getTime() + 3 * day);
+const doc = (type: DocLite['type'], over: Partial<DocLite> = {}): DocLite => ({ type, status: 'VERIFIED', expiresOn: new Date(now.getTime() + 60 * day), ...over });
+
+function ctx(over: Partial<ComplianceContext> = {}): ComplianceContext {
+  return {
+    vehicle: { gvwKg: 16000, payloadKg: 10000, fastagActive: true, hasGps: true, status: 'ACTIVE' },
+    driver: { status: 'ACTIVE' },
+    vehicleDocs: [doc('RC', { expiresOn: null }), doc('FITNESS'), doc('INSURANCE'), doc('PUC'), doc('ROAD_TAX'), doc('PERMIT', { meta: { national: true } })],
+    driverDocs: [doc('DRIVING_LICENCE', { meta: { classes: ['HMV'] } })],
+    order: { weightKg: 9000, isHazmat: false, isOdc: false, pickupState: '27', dropState: '29' },
+    tripEnd,
+    ...over,
+  };
+}
+const rules = DEFAULT_RULES.map((r) => ({ ...r, active: true }));
+const failed = (c: ComplianceContext) => evaluateRules(rules, c).filter((r) => !r.passed).map((r) => r.ruleCode);
+
+describe('compliance rules', () => {
+  it('passes a fully compliant vehicle and driver', () => {
+    expect(failed(ctx())).toEqual([]);
+    expect(gatePasses(evaluateRules(rules, ctx()))).toBe(true);
+  });
+
+  it('blocks when a document expires before the trip ends, even if valid today', () => {
+    const c = ctx();
+    c.vehicleDocs = c.vehicleDocs.map((d) => (d.type === 'FITNESS' ? { ...d, expiresOn: new Date(tripEnd.getTime() - 1) } : d));
+    expect(failed(c)).toEqual(['FITNESS']);
+    expect(gatePasses(evaluateRules(rules, c))).toBe(false);
+  });
+
+  it('accepts a document that expires exactly at trip end', () => {
+    const c = ctx();
+    c.vehicleDocs = c.vehicleDocs.map((d) => (d.type === 'FITNESS' ? { ...d, expiresOn: tripEnd } : d));
+    expect(failed(c)).toEqual([]);
+  });
+
+  it('blocks missing, unverified and rejected documents', () => {
+    const missing = ctx();
+    missing.vehicleDocs = missing.vehicleDocs.filter((d) => d.type !== 'INSURANCE');
+    expect(failed(missing)).toEqual(['INSURANCE']);
+
+    const unverified = ctx();
+    unverified.vehicleDocs = unverified.vehicleDocs.map((d) => (d.type === 'PUC' ? { ...d, status: 'UNVERIFIED' as const } : d));
+    expect(failed(unverified)).toEqual(['PUC']);
+
+    const rejected = ctx();
+    rejected.driverDocs = [doc('DRIVING_LICENCE', { status: 'REJECTED', meta: { classes: ['HMV'] } })];
+    expect(failed(rejected)).toEqual(expect.arrayContaining(['DL', 'DL_CLASS']));
+  });
+
+  it('prefers a verified renewal over an expired older document', () => {
+    const c = ctx();
+    c.vehicleDocs.push(doc('FITNESS', { expiresOn: new Date(now.getTime() - day) }));
+    expect(failed(c)).toEqual([]);
+  });
+
+  it('a warning does not block the gate', () => {
+    const c = ctx();
+    c.vehicle.hasGps = false;
+    const res = evaluateRules(rules, c);
+    expect(res.find((r) => r.ruleCode === 'GPS')?.passed).toBe(false);
+    expect(gatePasses(res)).toBe(true);
+  });
+
+  it('matches licence class to vehicle weight', () => {
+    const light = ctx();
+    light.driverDocs = [doc('DRIVING_LICENCE', { meta: { classes: ['LMV'] } })];
+    expect(failed(light)).toEqual(['DL_CLASS']); // 16 t vehicle needs a heavy licence
+    light.vehicle = { ...light.vehicle, gvwKg: 7500, payloadKg: 4000 };
+    light.order.weightKg = 3000;
+    expect(failed(light)).toEqual([]);
+    light.vehicle.gvwKg = 7501;
+    expect(failed(light)).toEqual(['DL_CLASS']);
+  });
+
+  it('requires a hazardous-goods endorsement only for hazardous cargo', () => {
+    const c = ctx();
+    c.order.isHazmat = true;
+    expect(failed(c)).toEqual(['HAZMAT']);
+    c.driverDocs = [doc('DRIVING_LICENCE', { meta: { classes: ['HMV'], hazmatEndorsement: true } })];
+    expect(failed(c)).toEqual([]);
+  });
+
+  it('blocks overload, inactive FASTag and inactive subjects', () => {
+    const c = ctx();
+    c.order.weightKg = 10001;
+    c.vehicle.fastagActive = false;
+    c.driver.status = 'SUSPENDED';
+    expect(failed(c).sort()).toEqual(['ACTIVE', 'FASTAG', 'OVERLOAD']);
+  });
+
+  it('checks state permit coverage and exempts light vehicles', () => {
+    const c = ctx();
+    c.vehicleDocs = c.vehicleDocs.map((d) => (d.type === 'PERMIT' ? { ...d, meta: { states: ['27'] } } : d));
+    expect(failed(c)).toEqual(['PERMIT_STATES']);
+    c.vehicleDocs = c.vehicleDocs.filter((d) => d.type !== 'PERMIT');
+    c.vehicle = { ...c.vehicle, gvwKg: 2900, payloadKg: 1500 };
+    c.order.weightKg = 1000;
+    c.driverDocs = [doc('DRIVING_LICENCE', { meta: { classes: ['LMV'] } })];
+    expect(failed(c)).toEqual([]);
+  });
+
+  it('never lets an unknown check pass silently', () => {
+    const res = evaluateRules([{ code: 'X', check: 'DOES_NOT_EXIST', params: {}, severity: 'BLOCK', active: true }], ctx());
+    expect(res[0].passed).toBe(false);
+    expect(gatePasses(res)).toBe(false);
+  });
+
+  it('ignores inactive rules and every default rule names a real check', () => {
+    expect(evaluateRules([{ ...rules[0], active: false }], ctx())).toEqual([]);
+    for (const r of DEFAULT_RULES) expect(CHECKS[r.check]).toBeDefined();
+  });
+});
+
+describe('trip state machine', () => {
+  it('follows the happy path one step at a time', () => {
+    expect(canTransition('ASSIGNED', 'AT_PICKUP', 'DRIVER')).toBe(true);
+    expect(canTransition('AT_PICKUP', 'LOADED', 'DRIVER')).toBe(true);
+    expect(canTransition('LOADED', 'IN_TRANSIT', 'DRIVER')).toBe(true);
+    expect(canTransition('IN_TRANSIT', 'AT_DROP', 'OPS')).toBe(true);
+    expect(canTransition('AT_DROP', 'UNLOADED', 'DRIVER')).toBe(true);
+  });
+
+  it('rejects skipping steps and going backwards', () => {
+    expect(canTransition('ASSIGNED', 'LOADED', 'OPS')).toBe(false);
+    expect(canTransition('ASSIGNED', 'IN_TRANSIT', 'OPS')).toBe(false);
+    expect(canTransition('IN_TRANSIT', 'AT_PICKUP', 'OPS')).toBe(false);
+    expect(canTransition('CLOSED', 'ASSIGNED', 'OPS')).toBe(false);
+  });
+
+  it('does not let a driver cancel, and nobody cancels once loaded', () => {
+    expect(canTransition('ASSIGNED', 'CANCELLED', 'DRIVER')).toBe(false);
+    expect(canTransition('ASSIGNED', 'CANCELLED', 'OPS')).toBe(true);
+    expect(canTransition('LOADED', 'CANCELLED', 'OPS')).toBe(false);
+    expect(canTransition('IN_TRANSIT', 'CANCELLED', 'OPS')).toBe(false);
+  });
+
+  it('keeps POD, settlement and closure out of manual reach', () => {
+    for (const actor of ['DRIVER', 'OPS'] as const) {
+      expect(canTransition('UNLOADED', 'POD_SUBMITTED', actor)).toBe(false);
+      expect(canTransition('POD_SUBMITTED', 'POD_VERIFIED', actor)).toBe(false);
+      expect(canTransition('POD_VERIFIED', 'SETTLED', actor)).toBe(false);
+      expect(canTransition('SETTLED', 'CLOSED', actor)).toBe(false);
+    }
+    expect(nextStatuses('UNLOADED', 'DRIVER')).toEqual([]);
+  });
+
+  it('terminal states have no exits and every target is a known state', () => {
+    expect(TRIP_TRANSITIONS.CLOSED).toEqual([]);
+    expect(TRIP_TRANSITIONS.CANCELLED).toEqual([]);
+    for (const list of Object.values(TRIP_TRANSITIONS)) for (const t of list) expect(TRIP_TRANSITIONS[t.to]).toBeDefined();
+  });
+
+  it('maps roles to actors', () => {
+    expect(actorFor('DRIVER')).toBe('DRIVER');
+    expect(actorFor('SUPPLIER')).toBe('DRIVER');
+    expect(actorFor('OPS')).toBe('OPS');
+    expect(actorFor('ADMIN')).toBe('OPS');
+    expect(actorFor('FINANCE')).toBeNull();
+  });
+});
+
+describe('money', () => {
+  const rates = { individualBps: 100, otherBps: 200, noPanBps: 2000 };
+  const tds = (over = {}) => ({ category: 'INDIVIDUAL_HUF' as const, exempt: false, declarationValidUntil: null, hasPan: true, rates, asOf: now, ...over });
+
+  it('rounds basis points to the nearest paisa', () => {
+    expect(applyBps(100_00, 100)).toBe(100);
+    expect(applyBps(333, 100)).toBe(3);
+    expect(applyBps(350, 100)).toBe(4);
+  });
+
+  it('applies TDS by supplier category', () => {
+    expect(computeTds({ ...tds(), basePaise: 50_000_00 })).toEqual({ rateBps: 100, tdsPaise: 500_00 });
+    expect(computeTds({ ...tds({ category: 'OTHER' }), basePaise: 50_000_00 })).toEqual({ rateBps: 200, tdsPaise: 1000_00 });
+  });
+
+  it('charges the higher rate without PAN, even with a declaration', () => {
+    expect(computeTds({ ...tds({ hasPan: false, exempt: true }), basePaise: 10_000_00 })).toEqual({ rateBps: 2000, tdsPaise: 2000_00 });
+  });
+
+  it('honours a small-transporter declaration only while it is valid', () => {
+    expect(computeTds({ ...tds({ exempt: true }), basePaise: 10_000_00 }).tdsPaise).toBe(0);
+    expect(computeTds({ ...tds({ exempt: true, declarationValidUntil: new Date(now.getTime() + day) }), basePaise: 10_000_00 }).tdsPaise).toBe(0);
+    expect(computeTds({ ...tds({ exempt: true, declarationValidUntil: new Date(now.getTime() - day) }), basePaise: 10_000_00 }).tdsPaise).toBe(100_00);
+  });
+
+  it('computes a settlement and its identity always holds', () => {
+    const s = computeSettlement({ hirePaise: 40_000_00, additionsPaise: 1_500_00, deductionsPaise: 500_00, advancesPaise: 20_000_00, tds: tds() });
+    expect(s.grossPaise).toBe(41_000_00);
+    expect(s.tdsPaise).toBe(410_00);
+    expect(s.netPayablePaise).toBe(20_590_00);
+    expect(s.grossPaise).toBe(s.tdsPaise + s.advancesPaise + s.netPayablePaise);
+  });
+
+  it('shows a recoverable balance when advances exceed earnings', () => {
+    const s = computeSettlement({ hirePaise: 10_000_00, additionsPaise: 0, deductionsPaise: 4_000_00, advancesPaise: 9_000_00, tds: tds() });
+    expect(s.netPayablePaise).toBe(6_000_00 - 60_00 - 9_000_00);
+    expect(s.netPayablePaise).toBeLessThan(0);
+  });
+
+  it('never produces a negative gross', () => {
+    const s = computeSettlement({ hirePaise: 1_000_00, additionsPaise: 0, deductionsPaise: 5_000_00, advancesPaise: 0, tds: tds() });
+    expect(s.grossPaise).toBe(0);
+    expect(s.tdsPaise).toBe(0);
+  });
+
+  it('holds the settlement identity across many random cases', () => {
+    let seed = 42;
+    const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let i = 0; i < 500; i++) {
+      const s = computeSettlement({ hirePaise: rnd(90_000_00) + 1, additionsPaise: rnd(5_000_00), deductionsPaise: rnd(5_000_00), advancesPaise: rnd(50_000_00), tds: tds({ category: i % 2 ? 'OTHER' : 'INDIVIDUAL_HUF', hasPan: i % 7 !== 0 }) });
+      expect(s.grossPaise).toBe(s.tdsPaise + s.advancesPaise + s.netPayablePaise);
+      expect(Number.isInteger(s.tdsPaise)).toBe(true);
+    }
+  });
+
+  it('shows no tax under reverse charge', () => {
+    expect(computeGst({ taxablePaise: 50_000_00, mode: 'RCM', forwardRateBps: 500, ourStateCode: '27', customerStateCode: '27' })).toEqual({ rateBps: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, totalPaise: 50_000_00 });
+  });
+
+  it('splits tax equally within a state and charges integrated tax across states', () => {
+    const intra = computeGst({ taxablePaise: 50_000_00, mode: 'FORWARD', forwardRateBps: 500, ourStateCode: '27', customerStateCode: '27' });
+    expect(intra).toEqual({ rateBps: 500, cgstPaise: 1250_00, sgstPaise: 1250_00, igstPaise: 0, totalPaise: 52_500_00 });
+    const inter = computeGst({ taxablePaise: 50_000_00, mode: 'FORWARD', forwardRateBps: 1800, ourStateCode: '27', customerStateCode: '29' });
+    expect(inter).toEqual({ rateBps: 1800, cgstPaise: 0, sgstPaise: 0, igstPaise: 9000_00, totalPaise: 59_000_00 });
+    const unknown = computeGst({ taxablePaise: 1_000_00, mode: 'FORWARD', forwardRateBps: 500, ourStateCode: '27', customerStateCode: null });
+    expect(unknown.igstPaise).toBe(50_00);
+  });
+
+  it('keeps the two halves equal on odd amounts', () => {
+    const g = computeGst({ taxablePaise: 33_333, mode: 'FORWARD', forwardRateBps: 500, ourStateCode: '27', customerStateCode: '27' });
+    expect(g.cgstPaise).toBe(g.sgstPaise);
+    expect(g.totalPaise).toBe(33_333 + g.cgstPaise + g.sgstPaise);
+  });
+
+  it('prices a lane by trip, tonne or km', () => {
+    expect(lanePricePaise('PER_TRIP', 45_000_00, 9000, null)).toBe(45_000_00);
+    expect(lanePricePaise('PER_TONNE', 2_000_00, 9500, null)).toBe(19_000_00);
+    expect(lanePricePaise('PER_KM', 45_00, 9000, 800)).toBe(36_000_00);
+    expect(lanePricePaise('PER_KM', 45_00, 9000, null)).toBeNull();
+  });
+});
+
+describe('e-way bill and series', () => {
+  const p = { kmPerDay: 200, odcKmPerDay: 20 };
+
+  it('needs an e-way bill only above the threshold', () => {
+    expect(ewayRequired(50_000, 50_000)).toBe(false);
+    expect(ewayRequired(50_001, 50_000)).toBe(true);
+  });
+
+  it('gives one day per 200 km, rounded up, minimum one', () => {
+    expect(ewayValidityDays(1, false, p)).toBe(1);
+    expect(ewayValidityDays(200, false, p)).toBe(1);
+    expect(ewayValidityDays(201, false, p)).toBe(2);
+    expect(ewayValidityDays(1400, false, p)).toBe(7);
+    expect(ewayValidityDays(100, true, p)).toBe(5);
+  });
+
+  it('expires at midnight India time at the end of the last validity day', () => {
+    // Generated 1 Dec 2026 14:00 IST, 150 km: valid to end of 2 Dec IST.
+    const gen = new Date('2026-12-01T08:30:00Z');
+    expect(ewayValidUntil(gen, 150, false, p).toISOString()).toBe('2026-12-02T18:29:59.999Z');
+    expect(ewayValidUntil(gen, 450, false, p).toISOString()).toBe('2026-12-04T18:29:59.999Z');
+    // Generated 00:10 IST on 2 Dec (still 1 Dec in UTC) counts from 2 Dec.
+    expect(ewayValidUntil(new Date('2026-12-01T18:40:00Z'), 150, false, p).toISOString()).toBe('2026-12-03T18:29:59.999Z');
+  });
+
+  it('labels the Indian financial year, switching on 1 April India time', () => {
+    expect(financialYear(new Date('2026-12-01T00:00:00Z'))).toBe('2026-27');
+    expect(financialYear(new Date('2027-03-31T18:29:59Z'))).toBe('2026-27');
+    expect(financialYear(new Date('2027-03-31T18:30:00Z'))).toBe('2027-28');
+    expect(financialYear(new Date('2099-06-01T00:00:00Z'))).toBe('2099-00');
+  });
+
+  it('formats series numbers and measures distance', () => {
+    expect(seriesNumber('LR', '2026-27', 42)).toBe('LR/2026-27/000042');
+    expect(Math.round(haversineKm(19.076, 72.8777, 28.6139, 77.209))).toBeGreaterThan(1100);
+    expect(Math.round(haversineKm(19.076, 72.8777, 28.6139, 77.209))).toBeLessThan(1200);
+  });
+});

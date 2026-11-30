@@ -1,0 +1,61 @@
+export interface AppConfig {
+  env: 'development' | 'test' | 'production';
+  port: number;
+  databaseUrl: string;
+  redisUrl: string;
+  jwtSecret: string;
+  accessTtlSec: number;
+  refreshTtlSec: number;
+  dataKey: Buffer;
+  corsOrigins: string[];
+  storageDir: string;
+  maxUploadBytes: number;
+  otpDevEcho: boolean;
+  trustProxyHops: number;
+  rateLimit: { globalPerMin: number; enabled: boolean };
+}
+
+function required(env: NodeJS.ProcessEnv, key: string): string {
+  const v = env[key];
+  if (!v) throw new Error(`Missing required environment variable ${key}`);
+  return v;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const nodeEnv = (env.NODE_ENV ?? 'development') as AppConfig['env'];
+  if (!['development', 'test', 'production'].includes(nodeEnv)) {
+    throw new Error(`NODE_ENV must be development, test or production`);
+  }
+  const jwtSecret = required(env, 'JWT_SECRET');
+  if (jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
+  const dataKey = Buffer.from(required(env, 'DATA_ENCRYPTION_KEY'), 'base64');
+  if (dataKey.length !== 32) throw new Error('DATA_ENCRYPTION_KEY must be 32 bytes, base64-encoded');
+  const otpDevEcho = env.OTP_DEV_ECHO === 'true';
+  if (nodeEnv === 'production' && otpDevEcho) {
+    throw new Error('OTP_DEV_ECHO must not be enabled in production');
+  }
+  if (nodeEnv === 'production' && /change-me|dev-only/i.test(jwtSecret)) {
+    throw new Error('JWT_SECRET looks like a placeholder; generate a real one');
+  }
+  return {
+    env: nodeEnv,
+    port: Number(env.PORT ?? 3000),
+    databaseUrl: required(env, 'DATABASE_URL'),
+    redisUrl: required(env, 'REDIS_URL'),
+    jwtSecret,
+    accessTtlSec: Number(env.ACCESS_TOKEN_TTL_SEC ?? 900),
+    refreshTtlSec: Number(env.REFRESH_TOKEN_TTL_SEC ?? 60 * 60 * 24 * 14),
+    dataKey,
+    corsOrigins: (env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    storageDir: env.STORAGE_DIR ?? './storage',
+    maxUploadBytes: Number(env.MAX_UPLOAD_BYTES ?? 8 * 1024 * 1024),
+    otpDevEcho,
+    trustProxyHops: Number(env.TRUST_PROXY_HOPS ?? 1),
+    rateLimit: {
+      globalPerMin: Number(env.RATE_LIMIT_GLOBAL_PER_MIN ?? 600),
+      enabled: env.RATE_LIMIT_ENABLED !== 'false',
+    },
+  };
+}
+
+export const CONFIG = Symbol('CONFIG');

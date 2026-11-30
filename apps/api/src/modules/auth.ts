@@ -1,0 +1,217 @@
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Post, UnauthorizedException } from '@nestjs/common';
+import { OtpPurpose, Role, User } from '@prisma/client';
+import { IsEmail, IsString, Length, MaxLength, MinLength } from 'class-validator';
+import { randomUUID } from 'node:crypto';
+import { AnyUser, AuthUser, CurrentUser, Public, signAccessToken } from '../common/auth';
+import { hashPassword, randomOtp, randomToken, safeEqual, sha256, verifyPassword } from '../common/crypto';
+import { normalisePhone } from '../common/dto';
+import { DomainError } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { RateLimit } from '../common/rate-limit';
+import { AppConfig, CONFIG } from '../config';
+import { Notifier } from './notify';
+
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+@Injectable()
+export class OtpService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifier: Notifier,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  /** Creates a one-time code, invalidating earlier ones for the same phone, purpose and reference. */
+  async issue(phone: string, purpose: OtpPurpose, refId: string, messageFor: (code: string) => string): Promise<string | undefined> {
+    const code = randomOtp();
+    await this.prisma.$transaction([
+      this.prisma.otpChallenge.updateMany({ where: { phone, purpose, refId, consumedAt: null }, data: { consumedAt: new Date() } }),
+      this.prisma.otpChallenge.create({
+        data: { phone, purpose, refId, codeHash: sha256(`${phone}:${purpose}:${refId}:${code}`), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
+      }),
+    ]);
+    await this.notifier.send(phone, messageFor(code));
+    return this.config.otpDevEcho ? code : undefined;
+  }
+
+  async verify(phone: string, purpose: OtpPurpose, refId: string, code: string): Promise<boolean> {
+    const challenge = await this.prisma.otpChallenge.findFirst({
+      where: { phone, purpose, refId, consumedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!challenge || challenge.attempts >= OTP_MAX_ATTEMPTS) return false;
+    const ok = safeEqual(challenge.codeHash, sha256(`${phone}:${purpose}:${refId}:${code}`));
+    if (!ok) {
+      await this.prisma.otpChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } });
+      return false;
+    }
+    // Consume atomically so one code cannot be used twice by parallel requests.
+    const consumed = await this.prisma.otpChallenge.updateMany({ where: { id: challenge.id, consumedAt: null }, data: { consumedAt: new Date() } });
+    return consumed.count === 1;
+  }
+}
+
+const publicUser = (u: User) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, partyId: u.partyId });
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly otp: OtpService,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  private invalid() {
+    return new UnauthorizedException({ code: 'INVALID_CREDENTIALS', message: 'Incorrect login details' });
+  }
+
+  async issueTokens(user: User, familyId: string = randomUUID()) {
+    const refreshToken = randomToken(48);
+    await this.prisma.refreshToken.create({
+      data: { userId: user.id, tokenHash: sha256(refreshToken), familyId, expiresAt: new Date(Date.now() + this.config.refreshTtlSec * 1000) },
+    });
+    const authUser: AuthUser = { id: user.id, role: user.role, partyId: user.partyId, name: user.name };
+    return { accessToken: signAccessToken(authUser, this.config), refreshToken, expiresIn: this.config.accessTtlSec, user: publicUser(user) };
+  }
+
+  async login(email: string, password: string) {
+    const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+    // Always run a hash comparison so response time does not reveal whether the account exists.
+    const ok = await verifyPassword(password, user?.passwordHash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==');
+    if (!user || !ok || !user.active) throw this.invalid();
+    return this.issueTokens(user);
+  }
+
+  async refresh(refreshToken: string) {
+    const row = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(refreshToken) }, include: { user: true } });
+    if (!row) throw this.invalid();
+    if (row.revokedAt) {
+      // A used token came back: assume it was stolen and end every session in this chain.
+      await this.prisma.refreshToken.updateMany({ where: { familyId: row.familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+      throw this.invalid();
+    }
+    if (row.expiresAt.getTime() < Date.now() || !row.user.active) throw this.invalid();
+    const revoked = await this.prisma.refreshToken.updateMany({ where: { id: row.id, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (revoked.count !== 1) throw this.invalid();
+    return this.issueTokens(row.user, row.familyId);
+  }
+
+  async logout(refreshToken: string) {
+    const row = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(refreshToken) } });
+    if (row) await this.prisma.refreshToken.updateMany({ where: { familyId: row.familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+    return { ok: true };
+  }
+
+  async requestOtp(rawPhone: string) {
+    const phone = normalisePhone(rawPhone);
+    if (!phone) throw new DomainError('BAD_PHONE', 'Enter a valid 10-digit mobile number', 400);
+    const user = await this.prisma.user.findUnique({ where: { phone } });
+    // Same answer whether or not the number is registered, so numbers cannot be probed.
+    if (!user || !user.active || (user.role !== Role.DRIVER && user.role !== Role.SUPPLIER)) return { sent: true };
+    const devCode = await this.otp.issue(phone, 'LOGIN', '', (code) => `${code} is your login code. It is valid for 5 minutes. Do not share it.`);
+    return { sent: true, ...(devCode ? { devCode } : {}) };
+  }
+
+  async verifyOtp(rawPhone: string, code: string) {
+    const phone = normalisePhone(rawPhone);
+    if (!phone) throw this.invalid();
+    const user = await this.prisma.user.findUnique({ where: { phone } });
+    if (!user || !user.active) throw this.invalid();
+    if (!(await this.otp.verify(phone, 'LOGIN', '', code))) throw this.invalid();
+    return this.issueTokens(user);
+  }
+
+  async me(id: string) {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user || !user.active) throw this.invalid();
+    return publicUser(user);
+  }
+
+  async changePassword(id: string, current: string, next: string) {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user || !(await verifyPassword(current, user.passwordHash))) throw this.invalid();
+    await this.prisma.$transaction([
+      this.prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(next) } }),
+      this.prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
+    return { ok: true };
+  }
+}
+
+class LoginDto {
+  @IsEmail() @MaxLength(200) email: string;
+  @IsString() @MinLength(1) @MaxLength(200) password: string;
+}
+class RefreshDto {
+  @IsString() @Length(20, 200) refreshToken: string;
+}
+class OtpRequestDto {
+  @IsString() @Length(10, 15) phone: string;
+}
+class OtpVerifyDto {
+  @IsString() @Length(10, 15) phone: string;
+  @IsString() @Length(6, 6) code: string;
+}
+export class ChangePasswordDto {
+  @IsString() @MaxLength(200) currentPassword: string;
+  @IsString() @MinLength(12) @MaxLength(200) newPassword: string;
+}
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Public()
+  @Post('login')
+  @HttpCode(200)
+  @RateLimit({ name: 'login-ip', limit: 20, windowSec: 900 }, { name: 'login-email', limit: 5, windowSec: 900, by: 'body', field: 'email' })
+  login(@Body() dto: LoginDto) {
+    return this.auth.login(dto.email, dto.password);
+  }
+
+  @Public()
+  @Post('refresh')
+  @HttpCode(200)
+  @RateLimit({ name: 'refresh-ip', limit: 60, windowSec: 900 })
+  refresh(@Body() dto: RefreshDto) {
+    return this.auth.refresh(dto.refreshToken);
+  }
+
+  @Public()
+  @Post('logout')
+  @HttpCode(200)
+  logout(@Body() dto: RefreshDto) {
+    return this.auth.logout(dto.refreshToken);
+  }
+
+  @Public()
+  @Post('otp/request')
+  @HttpCode(200)
+  @RateLimit({ name: 'otp-req-ip', limit: Number(process.env.RATE_LIMIT_OTP_PER_IP ?? 30), windowSec: 600 }, { name: 'otp-req-phone', limit: 3, windowSec: 600, by: 'body', field: 'phone' })
+  requestOtp(@Body() dto: OtpRequestDto) {
+    return this.auth.requestOtp(dto.phone);
+  }
+
+  @Public()
+  @Post('otp/verify')
+  @HttpCode(200)
+  @RateLimit({ name: 'otp-verify-ip', limit: 2 * Number(process.env.RATE_LIMIT_OTP_PER_IP ?? 30), windowSec: 600 }, { name: 'otp-verify-phone', limit: 8, windowSec: 600, by: 'body', field: 'phone' })
+  verifyOtp(@Body() dto: OtpVerifyDto) {
+    return this.auth.verifyOtp(dto.phone, dto.code);
+  }
+
+  @AnyUser()
+  @Get('me')
+  me(@CurrentUser() user: AuthUser) {
+    return this.auth.me(user.id);
+  }
+
+  @AnyUser()
+  @Post('change-password')
+  @HttpCode(200)
+  @RateLimit({ name: 'change-password', limit: 5, windowSec: 900, by: 'user' })
+  changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {
+    return this.auth.changePassword(user.id, dto.currentPassword, dto.newPassword);
+  }
+}

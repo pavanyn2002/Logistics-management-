@@ -1,0 +1,44 @@
+import { Module, ValidationPipe } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
+import { AuditInterceptor } from './common/audit.interceptor';
+import { AuthGuard } from './common/auth';
+import { AllExceptionsFilter } from './common/errors';
+import { PrismaService } from './common/prisma.service';
+import { RateLimitGuard, RateLimiter } from './common/rate-limit';
+import { RedisService } from './common/redis.service';
+import { CONFIG, loadConfig } from './config';
+import { AuthController, AuthService, OtpService } from './modules/auth';
+import { DocumentsController, FilesController } from './modules/documents';
+import { FinanceController, FinanceService } from './modules/finance';
+import { Notifier } from './modules/notify';
+import { AlertsController, AlertsService, ComplianceController, ReportsController } from './modules/ops';
+import { OrdersController, OrdersService } from './modules/orders';
+import { PartiesController, PartiesService } from './modules/parties';
+import { SeedService } from './modules/seed.service';
+import { SettingsController, SettingsService } from './modules/settings';
+import { SourcingController, SourcingService } from './modules/sourcing';
+import { TripsController, TripsService } from './modules/trips';
+import { UsersController } from './modules/users';
+import { VehiclesController } from './modules/vehicles';
+
+@Module({
+  imports: [ScheduleModule.forRoot()],
+  controllers: [
+    AuthController, UsersController, PartiesController, VehiclesController, FilesController, DocumentsController,
+    OrdersController, SourcingController, TripsController, FinanceController, ComplianceController, AlertsController,
+    ReportsController, SettingsController,
+  ],
+  providers: [
+    { provide: CONFIG, useFactory: () => loadConfig() },
+    PrismaService, RedisService, RateLimiter, Notifier, SeedService,
+    SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
+    // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
+    { provide: APP_GUARD, useClass: RateLimitGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: false } }) },
+  ],
+})
+export class AppModule {}

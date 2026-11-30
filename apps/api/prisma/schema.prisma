@@ -1,0 +1,671 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- identity ----------
+
+enum Role {
+  ADMIN
+  OPS
+  FINANCE
+  COMPLIANCE
+  SUPPLY
+  DRIVER
+  SUPPLIER
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String?        @unique
+  phone         String?        @unique
+  name          String
+  passwordHash  String?
+  role          Role
+  partyId       String?
+  party         Party?         @relation(fields: [partyId], references: [id])
+  active        Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  refreshTokens RefreshToken[]
+
+  @@index([partyId])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  familyId  String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+enum OtpPurpose {
+  LOGIN
+  POD
+}
+
+model OtpChallenge {
+  id         String     @id @default(uuid())
+  phone      String
+  purpose    OtpPurpose
+  refId      String     @default("")
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int        @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([phone, purpose, refId])
+}
+
+// ---------- parties, vehicles, documents ----------
+
+enum PartyKind {
+  PERSON
+  ORG
+}
+
+enum PartyRole {
+  CUSTOMER
+  AGENCY
+  OWNER
+  DRIVER
+}
+
+enum RecordStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum GstMode {
+  RCM
+  FORWARD
+}
+
+enum TdsCategory {
+  INDIVIDUAL_HUF
+  OTHER
+}
+
+model Party {
+  id                       String       @id @default(uuid())
+  kind                     PartyKind
+  roles                    PartyRole[]
+  name                     String
+  phone                    String?
+  email                    String?
+  addressLine              String?
+  city                     String?
+  stateCode                String?
+  pan                      String?
+  gstin                    String?
+  gstMode                  GstMode      @default(RCM)
+  tdsCategory              TdsCategory  @default(INDIVIDUAL_HUF)
+  tdsExempt                Boolean      @default(false)
+  tdsDeclarationValidUntil DateTime?
+  udyamNumber              String?
+  bankAccountEnc           String?
+  bankAccountLast4         String?
+  bankIfsc                 String?
+  upiId                    String?
+  bankVerified             Boolean      @default(false)
+  aadhaarLast4             String?
+  preferredLanguage        String       @default("hi")
+  status                   RecordStatus @default(PENDING)
+  parentId                 String?
+  parent                   Party?       @relation("PartyParent", fields: [parentId], references: [id])
+  children                 Party[]      @relation("PartyParent")
+  createdAt                DateTime     @default(now())
+  updatedAt                DateTime     @updatedAt
+
+  users       User[]
+  vehicles    Vehicle[]
+  documents   Document[]
+  consents    Consent[]
+  laneRates   LaneRate[]
+  orders      Order[]
+  offers      Offer[]
+  driverTrips Trip[]       @relation("TripDriver")
+  supplyTrips Trip[]       @relation("TripSupplier")
+  settlements Settlement[]
+  invoices    Invoice[]
+
+  @@index([phone])
+  @@index([parentId])
+}
+
+model VehicleType {
+  code      String @id
+  name      String
+  payloadKg Int
+}
+
+model Vehicle {
+  id            String       @id @default(uuid())
+  regNo         String       @unique
+  ownerId       String
+  owner         Party        @relation(fields: [ownerId], references: [id])
+  vehicleType   String
+  gvwKg         Int
+  payloadKg     Int
+  fuel          String?
+  hasGps        Boolean      @default(false)
+  gpsAis140     Boolean      @default(false)
+  fastagActive  Boolean      @default(false)
+  currentCity   String?
+  status        RecordStatus @default(PENDING)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  documents     Document[]
+  trips         Trip[]
+  offers        Offer[]
+
+  @@index([ownerId])
+  @@index([vehicleType, status])
+}
+
+enum DocType {
+  RC
+  FITNESS
+  PERMIT
+  INSURANCE
+  PUC
+  ROAD_TAX
+  DRIVING_LICENCE
+  PAN
+  AADHAAR
+  GST_CERTIFICATE
+  AGREEMENT
+  TDS_DECLARATION
+  OTHER
+}
+
+enum DocStatus {
+  UNVERIFIED
+  VERIFIED
+  REJECTED
+}
+
+model Document {
+  id             String    @id @default(uuid())
+  partyId        String?
+  party          Party?    @relation(fields: [partyId], references: [id])
+  vehicleId      String?
+  vehicle        Vehicle?  @relation(fields: [vehicleId], references: [id])
+  type           DocType
+  number         String?
+  issuedOn       DateTime?
+  expiresOn      DateTime?
+  status         DocStatus @default(UNVERIFIED)
+  meta           Json?
+  fileId         String?
+  file           StoredFile? @relation(fields: [fileId], references: [id])
+  verifiedById   String?
+  verifiedAt     DateTime?
+  rejectedReason String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([partyId, type])
+  @@index([vehicleId, type])
+  @@index([expiresOn])
+}
+
+model StoredFile {
+  id           String     @id @default(uuid())
+  originalName String
+  mime         String
+  size         Int
+  path         String
+  uploadedById String
+  tripId       String?
+  createdAt    DateTime   @default(now())
+  documents    Document[]
+
+  @@index([tripId])
+}
+
+model Consent {
+  id           String    @id @default(uuid())
+  partyId      String
+  party        Party     @relation(fields: [partyId], references: [id])
+  purpose      String
+  textVersion  String
+  language     String
+  givenAt      DateTime  @default(now())
+  withdrawnAt  DateTime?
+  capturedById String?
+
+  @@index([partyId, purpose])
+}
+
+// ---------- commercial ----------
+
+enum RateBasis {
+  PER_TRIP
+  PER_TONNE
+  PER_KM
+}
+
+model LaneRate {
+  id          String    @id @default(uuid())
+  customerId  String
+  customer    Party     @relation(fields: [customerId], references: [id])
+  originCity  String
+  destCity    String
+  vehicleType String
+  basis       RateBasis
+  ratePaise   Int
+  validFrom   DateTime
+  validTo     DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([customerId, originCity, destCity, vehicleType])
+}
+
+enum OrderStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  DELIVERED
+  CANCELLED
+}
+
+model Order {
+  id                  String      @id @default(uuid())
+  orderNo             String      @unique
+  customerId          String
+  customer            Party       @relation(fields: [customerId], references: [id])
+  pickupName          String
+  pickupAddress       String
+  pickupCity          String
+  pickupState         String
+  pickupLat           Float?
+  pickupLng           Float?
+  dropName            String
+  dropAddress         String
+  dropCity            String
+  dropState           String
+  dropLat             Float?
+  dropLng             Float?
+  consigneePhone      String?
+  material            String
+  weightKg            Int
+  packages            Int?
+  declaredValueRupees Int         @default(0)
+  isHazmat            Boolean     @default(false)
+  isOdc               Boolean     @default(false)
+  vehicleType         String
+  reportingAt         DateTime
+  expectedDeliveryAt  DateTime?
+  distanceKm          Int?
+  pricePaise          Int
+  status              OrderStatus @default(OPEN)
+  notes               String?
+  createdById         String
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  offers              Offer[]
+  trips               Trip[]
+
+  @@index([customerId])
+  @@index([status])
+}
+
+enum OfferStatus {
+  SENT
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+  CONFIRMED
+}
+
+model Offer {
+  id          String      @id @default(uuid())
+  orderId     String
+  order       Order       @relation(fields: [orderId], references: [id])
+  supplierId  String
+  supplier    Party       @relation(fields: [supplierId], references: [id])
+  pricePaise  Int
+  status      OfferStatus @default(SENT)
+  vehicleId   String?
+  vehicle     Vehicle?    @relation(fields: [vehicleId], references: [id])
+  driverId    String?
+  note        String?
+  respondedAt DateTime?
+  createdById String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([orderId])
+  @@index([supplierId, status])
+}
+
+// ---------- trips ----------
+
+enum TripStatus {
+  ASSIGNED
+  AT_PICKUP
+  LOADED
+  IN_TRANSIT
+  AT_DROP
+  UNLOADED
+  POD_SUBMITTED
+  POD_VERIFIED
+  SETTLED
+  CLOSED
+  CANCELLED
+}
+
+model Trip {
+  id                 String     @id @default(uuid())
+  tripNo             String     @unique
+  orderId            String
+  order              Order      @relation(fields: [orderId], references: [id])
+  vehicleId          String
+  vehicle            Vehicle    @relation(fields: [vehicleId], references: [id])
+  driverId           String
+  driver             Party      @relation("TripDriver", fields: [driverId], references: [id])
+  supplierId         String
+  supplier           Party      @relation("TripSupplier", fields: [supplierId], references: [id])
+  customerPricePaise Int
+  hirePricePaise     Int
+  status             TripStatus @default(ASSIGNED)
+  plannedStartAt     DateTime
+  plannedEndAt       DateTime
+  lrNumber           String?    @unique
+  lrIssuedAt         DateTime?
+  trackingToken      String     @unique
+  trackingExpiresAt  DateTime?
+  ewayRequired       Boolean    @default(false)
+  ewayBillNo         String?
+  ewayValidUntil     DateTime?
+  complianceOverride Json?
+  lastLat            Float?
+  lastLng            Float?
+  lastLocationAt     DateTime?
+  createdById        String
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  events     TripEvent[]
+  pod        Pod?
+  locations  LocationPoint[]
+  advances   Advance[]
+  charges    TripCharge[]
+  settlement Settlement?
+  invoice    Invoice?
+
+  @@index([orderId])
+  @@index([status])
+  @@index([driverId, status])
+  @@index([supplierId])
+  @@index([vehicleId, status])
+}
+
+model TripEvent {
+  id         String      @id @default(uuid())
+  tripId     String
+  trip       Trip        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  type       String
+  fromStatus TripStatus?
+  toStatus   TripStatus?
+  lat        Float?
+  lng        Float?
+  note       String?
+  data       Json?
+  actorId    String?
+  createdAt  DateTime    @default(now())
+
+  @@index([tripId, createdAt])
+}
+
+model Pod {
+  tripId        String    @id
+  trip          Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  receiverName  String
+  otpVerified   Boolean   @default(false)
+  remarks       String?
+  shortageNote  String?
+  fileIds       String[]
+  submittedById String
+  submittedAt   DateTime  @default(now())
+  verifiedById  String?
+  verifiedAt    DateTime?
+  rejectedNote  String?
+}
+
+model LocationPoint {
+  id         BigInt   @id @default(autoincrement())
+  tripId     String
+  trip       Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  recordedAt DateTime
+  lat        Float
+  lng        Float
+  speedKmph  Float?
+  source     String   @default("APP")
+
+  @@unique([tripId, recordedAt])
+}
+
+// ---------- finance ----------
+
+enum PaymentMode {
+  CASH
+  BANK
+  UPI
+  FUEL
+  FASTAG
+}
+
+model Advance {
+  id          String      @id @default(uuid())
+  tripId      String
+  trip        Trip        @relation(fields: [tripId], references: [id])
+  payeeId     String
+  amountPaise Int
+  mode        PaymentMode
+  reference   String?
+  paidAt      DateTime    @default(now())
+  createdById String
+
+  @@index([tripId])
+  @@index([payeeId, mode, paidAt])
+}
+
+enum ChargeSide {
+  SUPPLIER
+  CUSTOMER
+}
+
+enum ChargeEffect {
+  ADD
+  DEDUCT
+}
+
+model TripCharge {
+  id          String       @id @default(uuid())
+  tripId      String
+  trip        Trip         @relation(fields: [tripId], references: [id])
+  side        ChargeSide
+  effect      ChargeEffect
+  kind        String
+  amountPaise Int
+  note        String?
+  createdById String
+  createdAt   DateTime     @default(now())
+
+  @@index([tripId])
+}
+
+enum SettlementStatus {
+  DRAFT
+  APPROVED
+  PAID
+}
+
+model Settlement {
+  id               String           @id @default(uuid())
+  tripId           String           @unique
+  trip             Trip             @relation(fields: [tripId], references: [id])
+  supplierId       String
+  supplier         Party            @relation(fields: [supplierId], references: [id])
+  hirePaise        Int
+  additionsPaise   Int
+  deductionsPaise  Int
+  advancesPaise    Int
+  tdsRateBps       Int
+  tdsPaise         Int
+  netPayablePaise  Int
+  status           SettlementStatus @default(DRAFT)
+  createdById      String
+  approvedById     String?
+  approvedAt       DateTime?
+  paidAt           DateTime?
+  paymentReference String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([supplierId])
+}
+
+enum InvoiceStatus {
+  ISSUED
+  PAID
+  CANCELLED
+}
+
+model Invoice {
+  id           String        @id @default(uuid())
+  invoiceNo    String        @unique
+  tripId       String        @unique
+  trip         Trip          @relation(fields: [tripId], references: [id])
+  customerId   String
+  customer     Party         @relation(fields: [customerId], references: [id])
+  freightPaise Int
+  chargesPaise Int
+  taxablePaise Int
+  gstMode      GstMode
+  gstRateBps   Int
+  cgstPaise    Int
+  sgstPaise    Int
+  igstPaise    Int
+  totalPaise   Int
+  status       InvoiceStatus @default(ISSUED)
+  issuedAt     DateTime      @default(now())
+  paidAt       DateTime?
+  createdById  String
+
+  @@index([customerId])
+}
+
+model LedgerEntry {
+  id          String   @id @default(uuid())
+  txnId       String
+  account     String
+  partyId     String?
+  tripId      String?
+  debitPaise  Int      @default(0)
+  creditPaise Int      @default(0)
+  memo        String
+  createdAt   DateTime @default(now())
+
+  @@index([txnId])
+  @@index([account])
+  @@index([partyId])
+  @@index([tripId])
+}
+
+// ---------- compliance, alerts, config, audit ----------
+
+enum RuleSeverity {
+  BLOCK
+  WARN
+}
+
+model ComplianceRule {
+  code        String       @id
+  description String
+  check       String
+  params      Json         @default("{}")
+  severity    RuleSeverity @default(BLOCK)
+  active      Boolean      @default(true)
+  updatedAt   DateTime     @updatedAt
+}
+
+model ComplianceCheck {
+  id        String       @id @default(uuid())
+  orderId   String
+  tripId    String?
+  vehicleId String
+  driverId  String
+  ruleCode  String
+  passed    Boolean
+  severity  RuleSeverity
+  message   String
+  createdAt DateTime     @default(now())
+
+  @@index([orderId])
+  @@index([tripId])
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+model Alert {
+  id          String      @id @default(uuid())
+  type        String
+  severity    String
+  subjectType String
+  subjectId   String
+  message     String
+  dedupeKey   String      @unique
+  status      AlertStatus @default(OPEN)
+  ackById     String?
+  ackAt       DateTime?
+  createdAt   DateTime    @default(now())
+
+  @@index([status, createdAt])
+}
+
+model Setting {
+  key         String   @id
+  value       Json
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}
+
+model Counter {
+  key   String @id
+  value Int
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorRole  String?
+  method     String
+  path       String
+  statusCode Int
+  ip         String?
+  data       Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+}
