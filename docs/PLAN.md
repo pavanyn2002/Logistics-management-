@@ -2,9 +2,75 @@
 
 | | |
 |---|---|
-| Version | 0.1 (draft for review) |
-| Date | 30 Nov 2026 |
-| Related | [PRD](PRD.md) · [TRD](TRD.md) · [Compliance](COMPLIANCE.md) |
+| Version | 0.2 |
+| Date | 2 Dec 2026 (section 0); 30 Nov 2026 (sections 1–9) |
+| Related | [PRD](PRD.md) · [TRD](TRD.md) · [Compliance](COMPLIANCE.md) · [Progress](PROGRESS.md) |
+
+## 0. Re-plan for release 1 — Bengaluru same-city pilot (2 Dec 2026)
+
+The owner set the direction on 2 Dec 2026 (PRD 0.2 §2): one install per client company, orders from
+configurable channels, own drivers plus agencies plus carriers, Bengaluru same-city goods first, the
+materials marketplace as the first platform. **Release 0** — the intercity back office in phases 1–2
+below — is built (see `PROGRESS.md`). The original phases (sections 1–9) stay as the plan for the
+intercity line; this section is the plan for release 1 and takes priority.
+
+### 0.1 Release 1 tasks, in build order
+
+Each task is one run of the ship-task skill. "Account" means it needs a business account that only the
+client can open; the code is built and tested against a mock until then.
+
+| # | Task | PRD IDs | Needs |
+|---|---|---|---|
+| L1 | Order channels and service types; platform API clients with hashed keys; idempotent order intake by external reference; channel rules | CHN-1, CHN-2, CHN-3, CHN-5, SVC-1 | — |
+| L2 | Transactional outbox and signed status webhooks (Standard Webhooks) with retries, delivery log, redeliver | CHN-4 | — |
+| L3 | Cities, serviceable zones (PostGIS), vehicle catalogue | SVC-2, SVC-3 | — |
+| L4 | Fare engine, stored quotes with expiry, driver earning rules, tax mode per service type, TDS thresholds | FARE-1 to FARE-4, TAX-1, TAX-2 | Accountant picks the tax mode per client (configurable) |
+| L5 | Customer accounts (OTP) and booking API: quote, book, cancel, history; cash orders and driver cash-in-hand | BKG-1, BKG-2, BKG-5, BKG-6, PAY-1 | — |
+| L6 | Driver presence and live positions in Redis geo sets | DSP-1 | — |
+| L7 | Auto-dispatch with offers, timeouts, radius steps, fallback; atomic driver acceptance | DSP-2, DSP-3, DSP-4 | — |
+| L8 | Real-time channel: SSE for customers and console, WebSocket for drivers, Redis pub/sub fan-out | DSP-5, BKG-4 | — |
+| L9 | Carrier adapter framework, mock adapter, Borzo adapter, staff and policy hand-off | CAR-1, CAR-3, CAR-4, CAR-2 (Borzo) | Borzo test account for the live check |
+| L10 | Customer booking web app with per-install branding | BKG-2 to BKG-7 | — |
+| L11 | Console screens: channels, API clients, webhook log, fares, zones, dispatch board | CHN, FARE, SVC, DSP | — |
+| L12 | Native Android driver app (React Native/Expo): background location, offers, trip flow, offline queue | DSP-1, DSP-4, RTE-3 | Play Console account |
+| L13 | Adapter for the materials marketplace's `LogisticsProvider` port, in that repository | CHN-3, CHN-4 | Owner's go-ahead to change that repository |
+| L14 | Bengaluru and Karnataka rule pack: entry windows, gig-worker welfare fee per payout, state thresholds, platform-worker register | CTY-1 to CTY-3, GIG-1 | Lawyer's confirmation of the rule values |
+| L15 | SMS and WhatsApp provider adapter (drivers cannot log in on a production install without it) | CTL-3 | Account, DLT registration |
+| L16 | Online payments adapter with webhooks, refunds and daily reconciliation | PAY-2, PAY-3 | Payment aggregator account |
+| L17 | Mappls routing and geocoding adapter; live map in console and booking app | RTE-1, CTL-1 | Account |
+| L18 | Porter adapter (two-wheeler only, enterprise account) | CAR-2 | Account |
+| L19 | Install kit, versioned releases, upgrade and rollback procedure | INS-1, INS-2 | — |
+
+L1–L11 and L19 need no outside account and are built first. L12–L18 start as soon as their account or
+decision arrives.
+
+### 0.2 Release 1 exit criteria
+
+- 200 real same-city bookings in Bengaluru through at least two channels (materials marketplace API and
+  customer booking), at least 70% auto-dispatched to own drivers without staff action.
+- Median time from booking to driver accepted under 3 minutes in the pilot zones.
+- Every trip has background tracking for over 90% of its duration.
+- Cash collected reconciles to the rupee at each driver's settlement.
+- No dispatch that breaks a city entry window or the compliance gate without a logged override.
+
+### 0.3 What each client must arrange before go-live (Bengaluru)
+
+Checked 2 Dec 2026; details and sources in `COMPLIANCE.md`.
+
+| Item | Why | Lead time (estimate) |
+|---|---|---|
+| GST registration; decide GTA (consignment note) or plain vehicle hire for same-city trips | Tax on every booking | 1–3 weeks |
+| Goods carriage permits for vehicles over 3,000 kg GVW that are not battery-electric | Motor Vehicles Act s.66 | Per vehicle |
+| Registration with the Karnataka Platform-based Gig Workers Welfare Board; worker database upload within 45 days | Karnataka Gig Workers Act 2025, fee live from 13 Feb 2026 (under challenge) | 2–6 weeks |
+| Trade licence (Greater Bengaluru Authority); shops and establishments registration | Local law | 1–3 weeks |
+| Common-carrier registration if consignment notes are issued | Carriage by Road Act 2007 | 2–6 weeks |
+| Payment aggregator merchant account | Online payments (PAY-2) | 2–4 weeks |
+| SMS DLT registration (sender ID, templates, URL whitelisting); WhatsApp Business with INR billing set up before 31 Dec 2026 | OTP and notifications | 2–4 weeks |
+| Mappls account | Truck routing (only confirmed India truck-routing provider) | 1–2 weeks |
+| Carrier accounts: Borzo (self-serve), Porter (enterprise, two-wheeler only), others as needed | Carrier fallback | 1–4 weeks |
+| Google Play Console account under the client's name | Driver app | Days |
+| Privacy notice, consent text, grievance officer, vendor data agreements | DPDP Rules core duties from 13 May 2027 | 3–4 weeks |
+| Driver agreements covering the Gig Workers Act duties (14-day notice, grievance committee) | Karnataka Act | 2–3 weeks |
 
 ## 1. Approach
 

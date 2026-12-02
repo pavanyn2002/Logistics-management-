@@ -1,10 +1,13 @@
 # Logistics Management Platform
 
-A transport operations platform for an asset-light Indian transport business: we take
-loads from customers, source trucks and drivers either directly (owner-drivers) or
-through agencies and fleet owners, and the platform runs the trip end to end — vehicle
-sourcing with a compliance gate, trip tracking, documents, advances, settlements and
-invoices. Intercity goods first; cabs and cars later.
+A logistics platform for goods transport, installed separately for each client company (the client
+is the operator and transporter of record). Orders come in through channels the operator switches on
+in admin — platform API with webhooks (first: the construction-materials marketplace), customer
+self-booking (Porter-style), and the staff console — and are fulfilled by own onboarded drivers,
+agencies and fleet owners, or third-party carriers through their APIs. The platform runs the trip end
+to end: dispatch with a compliance gate, live tracking, documents, cash and advances, settlements and
+invoices. Release 0 (built) is the intercity full-truck-load back office; release 1 is the Bengaluru
+same-city pilot (`docs/PLAN.md` §0). Goods only.
 
 It is self-hosted: one VM, Docker Compose, nginx in front.
 

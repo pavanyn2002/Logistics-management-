@@ -68,17 +68,23 @@ Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
 ## Next up
 
-In this order; each is one task for the ship-task skill.
+Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1, tasks L1–L19; the requirements
+are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-task skill.
 
-1. **SMS/WhatsApp adapter** for `NOTIFY_WEBHOOK_URL` with a real provider — without it drivers cannot log in in production.
-2. **Government verification** (ONB-2, ONB-3): Vahan and Sarathi lookups through ULIP or a KYC provider, behind an interface with the manual flow as fallback.
-3. **Maps provider** (RTE-1, CTL-1): truck route, distance, tolls; live map in the console.
-4. **Automatic arrival detection and detention charges from contract terms** (TRP-5, CUS-3).
-5. **Driver acceptance of direct offers** (SRC-2) and many-to-many driver–vehicle links (ONB-5).
-6. **Payout provider** (FIN-5) with reconciliation; invoice and LR as PDF (FIN-6, TRP-2).
-7. **Messages in the recipient's language**, push notifications, and "delayed" alerts to customers (CTL-3, CTL-4).
-8. **Native or installable driver app** with background location (RTE-3) — the web app only tracks while open.
-9. P1 list from the PRD.
+1. **L1 — Order channels, service types, platform API clients and idempotent order intake** (CHN-1, CHN-2, CHN-3, CHN-5, SVC-1).
+2. **L2 — Outbox and signed status webhooks** (CHN-4).
+3. **L3 — Cities, zones and vehicle catalogue** (SVC-2, SVC-3).
+4. **L4 — Fare engine and quotes** (FARE-1 to FARE-4).
+5. **L5 — Customer booking API, cash orders and driver cash-in-hand** (BKG-1, BKG-2, BKG-5, BKG-6, PAY-1).
+6. **L6 — Driver presence and live positions** (DSP-1).
+7. **L7 — Auto-dispatch and atomic driver acceptance** (DSP-2 to DSP-4; closes SRC-2).
+8. **L8 — Real-time channel** (DSP-5, BKG-4).
+9. **L9 — Carrier adapters: framework, mock, Borzo** (CAR-1, CAR-3, CAR-4).
+10. **L10 — Customer booking web app with branding**; **L11 — console screens for the above**; **L19 — install kit**.
+11. Tasks that wait for an account or decision: L12 driver app (Play Console), L13 materials adapter (owner's go-ahead for that repository),
+    L14 Karnataka rule pack (lawyer), L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter.
+
+The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 
 ## Known gaps and risks
 

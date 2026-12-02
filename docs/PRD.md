@@ -2,42 +2,60 @@
 
 | | |
 |---|---|
-| Version | 0.1 (draft for review) |
-| Date | 30 Nov 2026 |
-| Status | Draft — assumptions in section 2 need confirmation |
-| Related | [TRD](TRD.md) · [Compliance](COMPLIANCE.md) · [Plan](PLAN.md) |
+| Version | 0.2 |
+| Date | 2 Dec 2026 |
+| Status | Direction set by the owner on 2 Dec 2026 (section 2). Release 0 (intercity back office) is built; release 1 is the Bengaluru same-city pilot. |
+| Change | 0.2: one install per client company; orders from configurable channels (platforms, customer booking, staff); own drivers, agencies and third-party carriers; Bengaluru same-city goods first. New sections 5.14–5.21. |
+| Related | [TRD](TRD.md) · [Compliance](COMPLIANCE.md) · [Plan](PLAN.md) · [Progress](PROGRESS.md) |
 
 ## 1. Summary
 
-We run transport without owning most of the vehicles. Customers give us loads; we
-fulfil them with trucks and drivers that come from three places:
+A logistics platform that a goods-transport operator runs to move goods for its customers. It is
+sold to companies and **installed separately for each one**: one install per company, no shared
+tenancy. The company that runs an install is the operator and the transporter of record; the
+software vendor supplies and implements the software and carries no transport liability.
 
-1. **Direct** — individual owner-drivers we onboard ourselves.
-2. **Agency** — fleet owners, transporters and driver/vehicle agencies who supply
-   trucks, drivers, or both.
-3. **Own or leased** — vehicles on our books with salaried drivers (optional, later).
+Orders arrive through **channels the operator switches on in admin**:
 
-Today this kind of business runs on phone calls, WhatsApp groups, paper bilties and
-Excel. The platform replaces that with one system that knows every vehicle, driver,
-document, trip and rupee — and that refuses to dispatch a trip that is not legally
-compliant.
+1. **Platforms** — e-commerce and marketplace systems (first: the construction-materials marketplace,
+   `materials-commerce-platform`; later any Flipkart-style platform) call the platform API and receive
+   status webhooks.
+2. **Customer booking** — businesses and individuals book a vehicle themselves, Porter-style: pickup,
+   drop, vehicle type, fare, pay, track.
+3. **Staff** — the operator's desk enters orders in the console (built in release 0), or uploads a sheet.
 
-The first release covers **intercity full-truck-load (FTL) goods movement**. Part-load
-(PTL), city distribution and passenger vehicles (cabs, cars) follow in later phases
-because they bring different regulations and different operating models.
+Each order is fulfilled by one of three kinds of supply, chosen by an admin-set dispatch policy:
 
-## 2. Assumptions to confirm
+1. **Own drivers** — owner-drivers (and later salaried drivers) onboarded and verified on the platform,
+   who receive orders in the driver app.
+2. **Agencies** — fleet owners and transporters who accept requests and name a vehicle and driver
+   (built in release 0).
+3. **Third-party carriers by API** — Porter, Shiprocket and similar, each behind an adapter the
+   operator enables with its own business account.
 
-These shape the whole product. Each is the choice we have designed around.
+Three service types share one order model: **same-city on demand** (book now, nearest driver),
+**same-city scheduled** (slots, multi-drop routes, as in Scrollengine), and **intercity full truck
+load** (release 0).
+
+The first market is **Bengaluru**: same-city goods by mini-truck, pickup and truck, for the materials
+marketplace and the operator's own customers. Other cities and intercity lanes follow, then all of India.
+Passenger transport is out of scope (section 2, A2).
+
+Today this kind of business runs on phone calls, WhatsApp groups, paper bilties and Excel. The platform
+replaces that with one system that knows every vehicle, driver, document, trip and rupee, and that
+refuses to dispatch a trip that is not legally compliant.
+
+## 2. Assumptions (confirmed by the owner, 2 Dec 2026)
 
 | # | Assumption | Why it matters |
 |---|---|---|
-| A1 | **We are the transporter of record**: we contract with the customer, issue the consignment note (LR/bilty) in our name, and pay vehicle suppliers ourselves. We are not a pure marketplace that only introduces the two sides. | Makes us a Goods Transport Agency (GTA) under GST and a common carrier under the Carriage by Road Act. Drives billing, liability and tax design. |
-| A2 | Goods first, passengers later. | Passenger aggregation needs a state aggregator licence and follows the Motor Vehicle Aggregator Guidelines 2025 — a separate regulatory track. |
-| A3 | Intercity, multi-state from day one. | E-way bills, state permits, tolls and interstate tax all become mandatory features rather than nice-to-haves. |
-| A4 | Customers are businesses (B2B), on contract rates or spot quotes. | No consumer checkout in release 1. |
-| A5 | Drivers use low-end Android phones with patchy data, and many prefer Hindi or a regional language to English. | Offline-first app, voice and icon-led UI, WhatsApp fallback. |
-| A6 | Starting scale: 50–500 trips a month, growing to 5,000+. | Sizing for architecture and team. |
+| A1 | **The client company running each install is the transporter of record**: it contracts with customers, issues the consignment note (LR/bilty) where one is issued, collects payment and pays suppliers. The software vendor carries no transport liability. | Makes the operator a Goods Transport Agency (GTA) under GST where it issues consignment notes, and a common carrier under the Carriage by Road Act. Tax and legal settings are per install. |
+| A2 | **Goods only.** Passenger transport (cabs, bike taxis) is not built. | Passenger aggregation needs a state aggregator licence and follows the Motor Vehicle Aggregator Guidelines 2025 (Compliance §3). The data model leaves room for it. |
+| A3 | **Bengaluru same-city first**, then other cities and intercity lanes, then all of India. Intercity full-truck-load support (release 0) stays. | City rules (entry windows, zones), Karnataka state law, and multi-city configuration as data. |
+| A4 | Customers are **businesses and individuals**; orders also arrive from **platforms through the API**. Which channels are open is an admin setting. | Consumer booking, online payment and cash collection are in scope from release 1. |
+| A5 | Drivers use low-end Android phones with patchy data, and many prefer Kannada, Hindi or another regional language to English. | Offline-first app, voice and icon-led UI, WhatsApp fallback. |
+| A6 | Scale per install: a pilot of 50–500 bookings a day and 50–300 drivers, designed to reach 50,000 bookings a day and 10,000 drivers online at once across cities. | Real-time dispatch and tracking must scale horizontally (TRD §16). |
+| A7 | **One install per client company, one codebase for all clients.** Clients differ by admin settings, branding and enabled adapters, never by forked code. | Upgrades must run safely across many installs; every client-specific need becomes a setting or an adapter. |
 
 ## 3. What existing software does
 
@@ -64,18 +82,23 @@ advances, deductions, TDS and GST correctly for each supplier type.
 
 ## 4. Users
 
+"Operator" is the client company that runs the install.
+
 | Persona | Who | Main jobs | Surface |
 |---|---|---|---|
-| Operations executive | Our dispatcher / traffic desk | Take orders, find vehicles, dispatch, chase exceptions | Web console |
-| Control tower | Our 24×7 monitoring desk | Watch live trips, respond to alerts and SOS | Web console |
-| Supply manager | Our onboarding team | Onboard and verify drivers, vehicles, agencies | Web console + field app |
-| Finance executive | Our accounts team | Advances, settlements, invoices, GST and TDS | Web console |
-| Compliance officer | Ours | Document validity, licences, audits, grievances | Web console |
-| Driver | Owner-driver or agency driver | Accept trip, navigate, upload documents and POD, see earnings | Android app, WhatsApp |
-| Agency / fleet owner | Supplier of vehicles and drivers | Receive indents, assign vehicle and driver, track payments | Web portal + app |
-| Customer | Shipper's logistics team | Book, track, download POD and invoices | Web portal, tracking link |
+| Operations executive | Operator's dispatcher / traffic desk | Take orders, watch auto-dispatch, assign by hand, hand orders to carriers, chase exceptions | Web console |
+| Control tower | Operator's 24×7 monitoring desk | Watch live trips, respond to alerts and SOS | Web console |
+| Supply manager | Operator's onboarding team | Onboard and verify drivers, vehicles, agencies | Web console + field app |
+| Finance executive | Operator's accounts team | Advances, settlements, cash collected by drivers, invoices, GST and TDS | Web console |
+| Compliance officer | Operator's | Document validity, licences, city rules, audits, grievances | Web console |
+| Driver | Owner-driver, salaried or agency driver | Go online, accept orders, navigate, collect cash, upload documents and POD, see earnings | Android app, WhatsApp |
+| Agency / fleet owner | Supplier of vehicles and drivers | Receive requests, assign vehicle and driver, track payments | Web portal + app |
+| Business customer | Shipper's logistics team | Book, track, download POD and invoices, pay on credit | Booking app, web portal, tracking link |
+| Individual customer | A person moving goods (shifting, purchases) | Book a vehicle, pay, track, rate | Booking app (web first) |
+| Platform | An e-commerce or marketplace system (first: the materials marketplace) | Get quotes, create and cancel orders, receive status webhooks | Platform API |
 | Consignee | Receiver at destination | Confirm delivery | Tracking link + OTP |
-| Admin | Ours | Users, roles, rate cards, configuration | Web console |
+| Admin | Operator's | Users, roles, channels, fares, dispatch policy, zones, carriers, branding | Web console |
+| Implementer | The software vendor | Install, configure and upgrade a client's install | Install kit, admin |
 
 ## 5. Functional requirements
 
@@ -242,6 +265,111 @@ Only after assumption A2 is revisited and licences are in hand.
 | ADM-3 | Masters: vehicle types, materials, locations and geofences, branches, charge heads, deduction reasons. | P0 |
 | ADM-4 | Multi-branch operations with branch-wise LR and invoice series. | P1 |
 
+### 5.14 Order channels
+
+| ID | Requirement | Pri |
+|---|---|---|
+| CHN-1 | Admin switches each channel on or off: staff console, platform API, customer booking, sheet upload. A closed channel refuses new orders with a clear message; existing orders carry on. | P0 |
+| CHN-2 | Every order records its channel; an API order also records the platform and the platform's own reference. Sending the same reference again returns the original order instead of creating a second one. | P0 |
+| CHN-3 | Platform API: quote, create, get, list and cancel orders. Each integrating platform has its own client with API keys (shown once, stored hashed, revocable, last use recorded) and is tied to the customer account that is billed. | P0 |
+| CHN-4 | Status webhooks to each platform: order and trip events, signed in the Standard Webhooks format, retried with back-off, with a delivery log and a manual redeliver action. | P0 |
+| CHN-5 | Per-channel rules: which service types and vehicle types may be booked, whether the price comes from the fare engine or the customer's contract rate card, and which payment modes are allowed. | P0 |
+| CHN-6 | Booking-form configuration: optional fields (helpers, floor number, goods photos), labels and help text. | P1 |
+| CHN-7 | Sheet (CSV) upload of many orders with row-level errors. | P1 |
+| CHN-8 | ONDC logistics as a channel, both inbound (orders from ONDC buyer apps) and outbound (booking ONDC logistics providers). | P2 |
+
+### 5.15 Service types and zones
+
+| ID | Requirement | Pri |
+|---|---|---|
+| SVC-1 | Each order has a service type: same-city on demand, same-city scheduled, intercity full truck load. Admin enables the types the operator sells. | P0 |
+| SVC-2 | Cities and serviceable zones (polygons). A same-city order whose pickup or drop is outside the zones is refused with a clear message. Adding a city is configuration, not code. | P0 |
+| SVC-3 | Vehicle catalogue: vehicle types offered (two-wheeler, three-wheeler, mini-truck, pickup, light and heavy trucks), photo, payload and body size, and the service types that use them. | P0 |
+| SVC-4 | Scheduled bookings with time slots and slot capacity per zone and vehicle type. | P1 |
+| SVC-5 | Multi-stop orders (one pickup, several drops) with a delivery code per stop (extends ORD-4). | P1 |
+
+### 5.16 Fares and driver earnings
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FARE-1 | Fare rules per city and vehicle type: base fare (with included km), per km, per minute of trip time, minimum fare, loading or unloading per helper, waiting per minute after free minutes, night surcharge window, tolls at actuals. All amounts in paise, effective-dated. | P0 |
+| FARE-2 | Quote with a line-by-line breakdown and an expiry; a booking made inside the expiry keeps the quoted fare. Waiting and tolls are added at trip end. | P0 |
+| FARE-3 | Contract customers keep lane rate cards (CUS-2); the channel rule (CHN-5) decides which pricing applies. | P0 |
+| FARE-4 | Driver earning rule per vehicle type: share of fare, or fixed plus per km; the operator's commission is recorded and flows into settlement. | P0 |
+| FARE-5 | Cancellation fee by stage (after a driver is assigned, after the driver has arrived). | P1 |
+| FARE-6 | Demand multiplier with an admin cap, off by default. | P1 |
+| FARE-7 | Coupons and discounts. | P2 |
+
+### 5.17 Dispatch to own drivers
+
+| ID | Requirement | Pri |
+|---|---|---|
+| DSP-1 | A driver goes online or offline in the app. While online, the app sends its position every few seconds; the latest position of every online driver is held in fast storage. | P0 |
+| DSP-2 | Auto-dispatch: find online, free, compliant drivers with the right vehicle type within a radius of the pickup; rank by distance (later road ETA, rating and acceptance rate); offer to one driver at a time with a timeout; on decline or timeout offer to the next; widen the radius in steps; when attempts run out, apply the fallback (DSP-3). | P0 |
+| DSP-3 | Dispatch policy in admin: automatic or manual; own drivers first then carriers, or carriers only; radius steps; offer timeout; maximum attempts; fallback (hand to staff, or book an enabled carrier). | P0 |
+| DSP-4 | The driver accepts or declines in the app. Accepting is atomic: when two drivers accept at once, exactly one gets the order. Closes SRC-2 for direct offers. | P0 |
+| DSP-5 | Live updates (driver position, status, offers) pushed to the customer, the console and the driver app without polling. | P0 |
+| DSP-6 | Customer rates the driver; acceptance and cancellation rates per driver; both feed ranking. | P1 |
+| DSP-7 | Scheduled orders grouped into routes with optimisation for time windows and capacity (extends RTE-7). | P1 |
+| DSP-8 | Driver shifts and incentive schemes. | P2 |
+
+### 5.18 Third-party carriers
+
+Checked 2 Dec 2026 (Compliance §0.5): Porter's business API covers **two-wheelers only**; Borzo has a
+public self-serve API; Shadowfax hyperlocal needs a contract; Shiprocket's courier API is public;
+Delhivery's same-city service has no public API; Dunzo has shut down; Uber Direct in Bengaluru is
+reachable only through ONDC. For mini-trucks and trucks — most construction-materials loads — **own
+drivers and agencies are the main supply**; carriers mainly cover small parcels and two-wheeler loads.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| CAR-1 | Carrier adapter interface: serviceability, quote, book, cancel, track, parse status webhook, proof of delivery. One adapter per carrier, enabled and configured (credentials, webhook secret) per install. The mock adapter used in tests is refused in production. | P0 |
+| CAR-2 | Adapters, each subject to the operator holding a business account with the carrier: Borzo and Porter (two-wheeler) first; then Shiprocket (parcels) and Shadowfax; ONDC logistics as CHN-8. | P0 Borzo and Porter, P1 others |
+| CAR-3 | A carrier booking is stored against the order with the carrier's reference or AWB, its cost and its status events. The carrier's cost is the hire price, so margin is visible. | P0 |
+| CAR-4 | Staff can hand any open order to a carrier; dispatch policy can do it automatically (DSP-3). | P0 |
+
+### 5.19 Customer booking
+
+| ID | Requirement | Pri |
+|---|---|---|
+| BKG-1 | A customer signs in with mobile OTP; a new number creates an individual customer record. Business customers are linked by staff to their company account. | P0 |
+| BKG-2 | Book: pickup and drop by map pin or address search, vehicle type (photo, capacity), goods type, helpers, now or later, fare shown, confirm. | P0 |
+| BKG-3 | Pay: cash to the driver; online (UPI and cards) through the operator's payment provider; credit for approved business customers. | P0 |
+| BKG-4 | Live tracking with driver name and photo, vehicle number and ETA; share the tracking link. Calling the driver through a masked number is P1. | P0 |
+| BKG-5 | Booking history and receipt or invoice download. | P0 |
+| BKG-6 | Cancel, with the fee from FARE-5 shown before confirming. | P0 |
+| BKG-7 | Branding per install: name, logo, colours, support phone, terms and privacy notice. | P0 |
+| BKG-8 | Native customer apps (Android, iOS); until then the booking web app is installable. | P2 |
+
+### 5.20 Cash and online payments
+
+| ID | Requirement | Pri |
+|---|---|---|
+| PAY-1 | Cash collected by a driver is recorded against the trip and becomes an amount the driver owes the operator. It is netted in settlement or deposited, with a cash-in-hand limit per driver that blocks new cash orders once reached. | P0 |
+| PAY-2 | Online payment through a licensed payment aggregator chosen by the operator (adapter); payment status from the provider's webhook, reconciled daily. The platform never holds customer money itself. | P0 |
+| PAY-3 | Refunds for cancelled prepaid orders through the provider. | P0 |
+| PAY-4 | Payouts to drivers and agencies through a payouts provider (with FIN-5 maker–checker). | P1 |
+
+### 5.21 Install per client
+
+| ID | Requirement | Pri |
+|---|---|---|
+| INS-1 | A new client's install is created with one documented procedure: domain, TLS, branding, first admin, provider credentials, city and fares. | P0 |
+| INS-2 | Versioned releases; upgrades apply migrations in place, take a backup first and have a documented rollback. | P0 |
+| INS-3 | A client's configuration (channels, fares, zones, dispatch policy, rules) can be exported and imported. | P1 |
+| INS-4 | An install reports its version, last backup and error rate to the vendor without sharing client data. | P2 |
+
+### 5.22 City and state rule packs
+
+| ID | Requirement | Pri |
+|---|---|---|
+| CTY-1 | City goods-vehicle entry restrictions as rules: time windows by vehicle weight and zone; dispatch refuses or warns for a trip that would breach them. Bengaluru first. | P0 |
+| CTY-2 | State gig-worker welfare fees computed per payout where a state law requires it, with the register the law asks for (Karnataka first; see Compliance §4). | P0 |
+| CTY-3 | State thresholds (for example the intra-state e-way bill value) per state in settings. | P0 |
+| TAX-1 | Tax mode per install and service type, chosen by the client's accountant: GTA with consignment note (reverse or forward charge, 5% or 18%), e-commerce-operator delivery service (5%, operator pays under s.9(5) for unregistered drivers), or plain vehicle hire (exempt). Invoices, receipts and cancellation fees follow the order's mode. GST definitions changed on 1 Nov 2026 (Compliance §0.3). | P0 |
+| TAX-2 | TDS thresholds under the Income-tax Act 2025 (no TDS up to ₹30,000 per payment and ₹1 lakh a year per payee) and section numbers on statements. | P0 |
+| GIG-1 | Platform-worker register: e-Shram UAN and state worker ID per driver; daily joiner and exit export; monthly engagement export; 14-day notice before deactivation; grievance tickets (Compliance §0.1). | P0 |
+
 ## 6. Key journeys
 
 **J1 — Order to cash (happy path)**
@@ -272,6 +400,25 @@ Driver raises breakdown → control tower gets an alert → ops sources a replac
 nearby → goods transshipped with photos → e-way bill Part B updated → customer
 notified with new ETA → costs split by policy at settlement.
 
+**J5 — Platform order, same city (materials marketplace)**
+1. A seller's order is ready on the marketplace; the marketplace asks for a quote, then creates an
+   order through the API with its own reference.
+2. Auto-dispatch offers the order to the nearest free, compliant mini-truck driver; the driver accepts.
+3. The marketplace receives signed webhooks (driver assigned, arrived, picked up, delivered) with the
+   tracking link, and shows them to its buyer.
+4. The buyer gives the delivery code at the drop; POD is recorded; the marketplace is billed on its account.
+
+**J6 — Individual customer books a vehicle**
+1. Customer signs in with OTP, sets pickup and drop, picks a mini-truck, sees the fare, chooses cash.
+2. The nearest driver accepts; the customer sees driver, vehicle and live position.
+3. Driver loads, drives, unloads; customer gives the delivery code; driver records the cash collected.
+4. The cash sits on the driver's balance and is netted at settlement.
+
+**J7 — No own driver free: carrier fallback**
+1. Auto-dispatch runs out of attempts.
+2. Policy says "book a carrier": an enabled carrier adapter quotes and books; the carrier's reference and
+   cost are stored; status arrives by the carrier's webhook and reaches the customer as if the operator ran it.
+
 ## 7. Non-functional requirements
 
 | Area | Requirement |
@@ -300,11 +447,11 @@ notified with new ETA → costs split by policy at settlement.
 | Driver app monthly active rate among active drivers | n/a | Over 70% |
 | Repeat rate of direct drivers (2+ trips a month) | Measure in phase 0 | +20% |
 
-## 9. Out of scope for release 1
+## 9. Out of scope
 
 - Passenger vehicles of any kind
 - Part-load, hub operations and warehouse management
-- Consumer (B2C) booking and online payment checkout
+- Several client companies sharing one install (each client gets its own install, A7)
 - Our own lending to drivers (advances against trips only; any credit product would go
   through a licensed partner)
 - In-house GPS hardware; we integrate third-party devices
@@ -319,8 +466,8 @@ notified with new ETA → costs split by policy at settlement.
 | R3 | Tracking gaps where there is no device and the driver's phone is off. | SIM-based location as third source; pay incentive tied to tracking coverage. |
 | R4 | Regulations differ by state and change often. | Rules table (CMP-1) owned by a named compliance officer; quarterly legal review. |
 | R5 | Advance and cash leakage. | Prefer fuel card and FASTag over cash; maker–checker; per-trip advance caps. |
-| Q1 | Is assumption A1 right — do we issue the LR, or do we want a marketplace model for some loads? | Decide before phase 1; it changes tax and liability. |
-| Q2 | Which lanes and vehicle types first? | Pick 3–5 lanes with existing volume for the pilot. |
+| Q1 | Answered 2 Dec 2026: the client operating each install is the transporter of record (A1). Open per client: whether it issues consignment notes on same-city trips (GTA) or sells plain vehicle hire, which changes GST (Compliance §2.2). | Decide per client at install. |
+| Q2 | Answered 2 Dec 2026: Bengaluru same-city goods first, mini-truck to truck, for the materials marketplace. Open: pilot zones and vehicle mix. | Pick with the first client. |
 | Q3 | Do we already have GST registration, a common-carrier registration and customer contracts in the operating entity's name? | Confirm in phase 0. |
 | Q4 | Who supplies GPS devices for direct drivers — us, on rent, or the owner? | Commercial decision; affects RTE-3. |
-| Q5 | When does the passenger line start, and in which states? | Decide by end of phase 2 so licensing can start. |
+| Q5 | Answered 2 Dec 2026: no passenger line (A2). | — |

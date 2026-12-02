@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Version | 0.2 |
-| Date | 30 Nov 2026 |
-| Change | 0.2: hosting changed to a self-managed VM; section 15 records what the first build actually uses |
+| Version | 0.3 |
+| Date | 2 Dec 2026 |
+| Change | 0.3: section 16, the platform design for PRD 0.2 (one install per client, order channels, dispatch, carriers, Bengaluru first). 0.2: hosting changed to a self-managed VM; section 15 records what the first build actually uses |
 | Related | [PRD](PRD.md) · [Compliance](COMPLIANCE.md) · [Plan](PLAN.md) |
 
 ## 1. Goals and constraints
@@ -381,3 +381,157 @@ slice of it. Differences are deliberate simplifications, each reversible:
 | Versions | — | TypeScript 5.9, NestJS 11, Prisma 6 pinned (newer majors exist) | Stability first; upgrade as a separate tested task |
 
 Current status of every requirement is in `docs/PROGRESS.md`.
+
+## 16. Platform design for release 1 (2 Dec 2026)
+
+PRD 0.2 widens the product from an intercity back office to a delivery platform: one install per
+client company, orders from configurable channels, own drivers plus agencies plus carriers, Bengaluru
+same-city first. This section is the design for that; sections 1–15 still hold where not replaced.
+
+### 16.1 Deployment model
+
+- **One install per client company** (PRD A7). No `tenant_id`, no row-level tenancy. Each install has its
+  own database, Redis, object storage, domain and provider credentials. Client data never shares a
+  database with another client's.
+- **One codebase and release line for every install.** Client differences live in the `Setting` table,
+  in enabled adapters and in branding assets, never in forked code. A client-specific need becomes a
+  setting, a rule row or an adapter.
+- **Two hosting shapes from the same images:** the single-VM Docker Compose stack (pilot, small clients)
+  and a scaled shape (section 16.8) for clients past roughly 2,000 bookings a day.
+- Releases are versioned (semver tags). Upgrading an install = backup, apply migrations, roll the
+  containers. Migrations stay backward-compatible for one release so a rollback of the code is safe.
+
+### 16.2 Order model
+
+`Order` stays the unit a customer or platform asks for; `Trip` stays the unit a vehicle runs. Added:
+
+| Field / entity | Purpose |
+|---|---|
+| `Order.channel` | `CONSOLE`, `API`, `BOOKING`, `UPLOAD` (PRD CHN-2) |
+| `Order.serviceType` | `INTERCITY_FTL` (release 0 default), `CITY_ON_DEMAND`, `CITY_SCHEDULED` (SVC-1) |
+| `Order.apiClientId`, `Order.externalRef` | The platform and its own reference; unique together, so a repeat create is idempotent |
+| `Order.paymentMode` | `CREDIT` (billed to account, release 0 behaviour), `CASH`, `ONLINE` |
+| `ApiClient`, `ApiKey` | An integrating platform, tied to a customer `Party`; keys stored as SHA-256 hashes with a visible prefix; scopes; revocation; last use |
+| `WebhookEndpoint` | Per API client: URL, signing secret (encrypted at rest), subscribed event types, active flag |
+| `OutboxEvent` | Domain events written in the same transaction as the change that caused them |
+| `WebhookDelivery` | One row per event × endpoint: attempts, next attempt, last status, response code |
+| `City`, `Zone` | Cities and serviceable polygons (16.5) |
+| `FareRule` | Per city × vehicle type, effective-dated (16.6) |
+| `DriverPresence` | Online/offline history; the live position lives in Redis (16.4) |
+| `DispatchAttempt` | Each offer made by auto-dispatch: driver, distance, sent, expires, outcome |
+| `CarrierAccount`, `CarrierBooking`, `CarrierEvent` | Enabled carriers per install, bookings against orders, normalised status events (16.7) |
+| `Payment`, `CashCollection` | Online payments via the provider, and cash a driver collected (PRD PAY-1, PAY-2) |
+
+Same-city orders reuse the trip state machine with the same states; a same-city trip simply passes
+through them in minutes. Consignment-note issue becomes a per-service-type setting, because an
+operator may sell same-city vehicle hire without a consignment note (Compliance §2.2).
+
+### 16.3 Events, outbox and webhooks
+
+- Every state change that the outside world cares about writes an `OutboxEvent` row **inside the same
+  database transaction** (`order.created`, `order.cancelled`, `trip.assigned`, `trip.status_changed`,
+  `trip.delivered`, `trip.location` is *not* an event — positions go over the real-time channel).
+- A worker claims due rows with `SELECT … FOR UPDATE SKIP LOCKED`, fans each event out to subscribed
+  `WebhookEndpoint`s as `WebhookDelivery` rows, and sends them. Retries back off exponentially
+  (about 30 s to 24 h, 12 attempts); after that the delivery is marked failed and an alert is raised.
+  Staff can redeliver from the console.
+- Signing follows the **Standard Webhooks** specification (`webhook-id`, `webhook-timestamp`,
+  `webhook-signature: v1,<base64 HMAC-SHA256>`), the same format the Ecom app already verifies for
+  carrier tracking, so the materials marketplace and Ecom can consume us without new verification code.
+- Payloads carry IDs and the platform's `externalRef`, never customer price to a party that should not
+  see it, and never personal data beyond what the receiving platform supplied.
+- Release 1 runs the worker in-process on a short interval, guarded by a database lock so that several
+  API replicas do not double-send. It moves to a BullMQ worker container in the scaled shape.
+
+### 16.4 Live positions and real-time updates
+
+- Online drivers post positions every 5–10 s (configurable). The latest position per driver goes to a
+  Redis geo set per city and vehicle type (`GEOADD`); `GEOSEARCH` by radius answers "nearest free
+  drivers" in milliseconds. A driver whose position is older than the presence timeout drops out.
+- Positions during a trip are also batched into `LocationPoint` (history, already built). PostGIS is
+  added for zones and corridor checks (16.5); TimescaleDB or partitioning comes when history passes
+  tens of millions of rows.
+- Real-time to browsers and apps uses **Server-Sent Events** for customer tracking and the console
+  (one-way, works through nginx and corporate proxies) and **WebSocket** for the driver app (offers need
+  a quick round trip). Fan-out between API replicas goes through Redis pub/sub, so any replica can serve
+  any connection.
+- The driver app must report location in the background with the screen off. The current web driver
+  view cannot (browser limit), so a native Android app (React Native/Expo, background location,
+  offline queue) is a release 1 task, not a later one.
+
+### 16.5 Cities and zones
+
+- `City` holds the city code, state code, timezone and default map centre. `Zone` holds a polygon
+  (PostGIS `geometry(Polygon, 4326)`), a name and flags (serviceable, restricted).
+- Serviceability = pickup and drop each inside a serviceable zone of the same city (`ST_Contains`).
+- City entry restrictions (PRD CTY-1) are compliance rules with parameters (vehicle weight band, time
+  windows, zone), evaluated by the existing rules engine at dispatch time.
+
+### 16.6 Fares
+
+- A pure function `quoteFare(rule, distanceKm, durationMin, helpers, at)` returns lines and a total in
+  paise; it lives in `src/domain` with unit tests like the rest of the money code.
+- Distance and duration come from the routing adapter (16.9); until a provider is connected, the
+  existing straight-line × 1.3 estimate is used and the quote is marked "estimated".
+- A quote is stored with an expiry (default 10 minutes); an order created with a valid quote ID keeps
+  that price. Waiting and tolls are added as trip charges at the end, as today.
+- Driver earnings come from a per-vehicle-type earning rule; the operator's commission is the
+  difference, posted to the ledger at settlement.
+
+### 16.7 Dispatch engine and carriers
+
+- **Auto-dispatch** is a state machine per order: `SEARCHING → OFFERED(driver, expiresAt) → ACCEPTED`
+  or back to `SEARCHING` on decline or timeout, with radius steps and an attempt limit from settings;
+  on exhaustion, the fallback (staff queue or carrier) runs. Offer timeouts are driven by a delayed job,
+  not by a client timer.
+- Candidate filter: online, not on an active trip, right vehicle type, vehicle and driver pass the
+  compliance gate (same pure functions as release 0), cash-in-hand under the limit for cash orders,
+  inside the city entry rules for the planned time. Rank by distance first; ETA, rating and acceptance
+  rate are added in P1.
+- **Accepting is a guarded update** (`UPDATE … WHERE status = 'OFFERED' AND driver = $me`), so exactly one
+  acceptance wins, with a concurrency test like the existing ones.
+- **Carrier adapters** implement `serviceability`, `quote`, `book`, `cancel`, `track`, `verifyWebhook`,
+  `parseWebhook`, `proofOfDelivery`. Each carrier's status vocabulary maps onto the trip states. An
+  inbound carrier webhook is verified, stored as a `CarrierEvent`, and moved through `TripsService.move`
+  like any other status change, so customers and platforms see one consistent stream.
+
+### 16.8 Scaling path (Bengaluru, then India)
+
+| Stage | Load per install | Shape |
+|---|---|---|
+| Pilot | up to ~2,000 bookings/day, ~300 online drivers | One VM, Docker Compose (today's stack), API with in-process jobs |
+| City scale | up to ~20,000 bookings/day, ~3,000 online drivers | Managed Postgres with PostGIS and point-in-time recovery; Redis; object storage; 2+ API replicas behind a load balancer; separate worker and real-time containers |
+| Multi-city | 50,000+ bookings/day, 10,000+ online drivers | Kubernetes or a managed container service; location ingest as its own service writing to Redis and a queue; read replica for reports; Redis geo sets partitioned by city |
+
+What makes that path cheap: stateless API containers (sessions in tokens and Redis), every background
+job idempotent and lock-guarded, real-time fan-out through Redis, no in-memory state that a second
+replica would not see, and cities as data.
+
+### 16.9 Maps and routing
+
+- Behind a `RoutingProvider` interface: `route(points, vehicle)`, `matrix(origins, destinations)`,
+  `geocode`, `autocomplete`.
+- Checked 2 Dec 2026: **Mappls is the only provider with confirmed truck routing in India**; Google's
+  truck routing is not offered for India; Ola Maps has no truck profile. Default: Mappls for routing,
+  with Google or Ola as optional geocoding and autocomplete. Final choice after the lane comparison (T1).
+- Self-hosted OSRM or Valhalla on OpenStreetMap data becomes worthwhile when matrix calls for dispatch
+  ranking get expensive.
+
+### 16.10 Integration with the materials marketplace and Ecom
+
+- The materials marketplace already defines a `LogisticsProvider` port (serviceability, rate, book,
+  cancel, track, verify/parse webhook, proof of delivery). Release 1 ships an adapter for it in that
+  repository that calls this platform's API, so the marketplace books us like any carrier.
+- The Ecom app's `DeliveryProvider` port and its signed carrier-tracking endpoint can take the same
+  approach later.
+- Neither app needs our internals: they see the public API, the webhook events and the tracking link.
+
+### 16.11 Security additions
+
+- API keys: random 32 bytes, shown once, stored hashed; prefix kept for identification; per-key rate
+  limits; revocation takes effect immediately.
+- Webhook signing secrets and carrier credentials are encrypted at rest with the existing data key.
+- Customers (role `CUSTOMER`) see only their own orders and trips; platform clients see only orders
+  they created. Both are enforced in the query layer with tests, as for drivers and suppliers today.
+- Location data: collected only while a driver is online or on a trip; DPDP Rule 8(3) one-year log
+  retention and the CERT-In 180-day in-India log rule shape the retention jobs (Compliance §5).

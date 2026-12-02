@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 0.1 |
-| Researched | 30 Nov 2026 |
+| Version | 0.2 |
+| Researched | 30 Nov 2026; status check for release 1 on 2 Dec 2026 (section 0) |
 | Related | [PRD](PRD.md) · [TRD](TRD.md) · [Plan](PLAN.md) |
 
 **Read this first.** This is a working map for product and engineering, not legal
@@ -15,13 +15,99 @@ from a primary source.
 
 Each section lists the rule, what it means for us, and what the product must do.
 
+## 0. Status check for release 1 — 2 Dec 2026
+
+Checked on the web on 2 Dec 2026 for PRD 0.2 (Bengaluru same-city goods, own drivers, customer and
+platform bookings, carriers). **Where this section and sections 1–8 disagree, this section is newer.**
+Status words: **Live** = in force today; **Notified, not yet effective** = law made, start date ahead;
+**On hold / Draft / Proposed** = not binding; **Unknown** = could not confirm. "(news)" or
+"(commentary)" means the source was not the notification itself; those rows need a lawyer or chartered
+accountant to confirm against the Gazette before go-live. None of this is legal advice.
+
+### 0.1 Labour and gig workers
+
+| Item | Position | Date | Status | Source | Product action |
+|---|---|---|---|---|---|
+| Code on Social Security, 2020 | All four labour codes in force; gig and platform worker sections (ss.113–114) in force; "Logistic services" is entry 3 of the Seventh Schedule, so a goods-delivery operator with platform drivers is an aggregator | 21 Nov 2025 (S.O. 5319(E)) | Live | [labour.gov.in](https://labour.gov.in/sites/default/files/e-_noti-ss_0.pdf), [Act text](https://www.indiacode.nic.in/bitstream/123456789/16823/1/aA2020-36.pdf) | Worker register per driver |
+| Social Security (Central) Rules, 2026 | Aggregators register on aggregator.eshram.gov.in; existing workers' data by API within 45 days (fell due about 21 Jun 2026); new joiners and exits daily; engagement details monthly; UAN for each worker | 8 May 2026 (G.S.R. 344(E)) | Live | [PRS copy](https://prsindia.org/files/bills_acts/bills_parliament/2026/Social_Security_(Central)_Rules_2026.pdf), [news on deadline](https://www.scconline.com/blog/post/2026/06/02/eshram-deadline-aggregators-june-21-gig-workers/) | Store e-Shram UAN per driver; daily joiner/exit export; monthly engagement export (CTY-2 task) |
+| Central aggregator contribution (1–2% of turnover, capped at 5% of payouts) | Band is in the Code; **no rate or start date notified** yet; return forms exist (Form XX by 30 Jun, Form XXI by 31 Oct) | — | Notified, not yet effective (commentary) | [TaxGuru](https://taxguru.in/corporate-law/gig-worker-levy-unanswered-tax-questions-section-114-kicks.html) | Keep as a disabled setting until notified |
+| Karnataka Platform-based Gig Workers (Social Security and Welfare) Act, 2025 | Act 72 of 2025; rules 19 Nov 2025; Board 27 Jan 2026. **Welfare fee 1% of each payout to the worker, paid by the aggregator, not deducted from the worker**; tips and incentives excluded; logistics caps per payout: two-wheeler ₹0.50, three-wheeler ₹0.75, LCV ₹1.00, HCV ₹1.50; paid quarterly; offset for fees paid to the Centre. Also: register with the Board, upload worker database within 45 days, unique worker ID, weekly pay, 14 days' notice before deactivation or contract change, internal dispute committee, Kannada/English human support, panic button | Act in force 30 May 2025; fee from 13 Feb 2026 | **Live, under challenge**: Karnataka High Court refused a stay on 3 Jul 2026 (petitioners deposit the fee with the court); outcome after the 14 Aug 2026 hearing Unknown | [Act](https://www.indiacode.nic.in/bitstream/123456789/22201/1/72_of_2025_%28e%29.pdf), [fee (commentary)](https://www.scconline.com/blog/post/2026/02/18/karnataka-government-notifies-gig-workers-welfare-fee-mandatory/), [court (news)](https://www.barandbench.com/news/gig-workers-act-karnataka-hc-grants-interim-protection-to-iamai-swiggy-zomato-others-but-orders-deposit-of-welfare-fee) | Fee per payout by vehicle class with caps, quarterly register; 14-day deactivation notice; grievance tickets; SOS already built (CTY-2) |
+| OSH Code, 2020 and Central Rules, 2026 | Motor Transport Workers Act 1961 repealed; general limits 8 h/day, 48 h/week for covered undertakings (10+ workers); **no driver-specific driving or rest limits found** | 21 Nov 2025; rules 8 May 2026 | Live (driver limits Unknown) | [labour.gov.in](https://labour.gov.in/sites/default/files/e-noti-osh-1.pdf) | Driving-hours limits stay configurable (RTE-8), defaults unchanged |
+
+### 0.2 Motor vehicles, permits and city rules
+
+| Item | Position | Date | Status | Source | Product action |
+|---|---|---|---|---|---|
+| Permit exemption by weight | MV Act s.66(3)(i): no permit for goods vehicles up to **3,000 kg** gross weight (not 3,500) | Long-standing | Live | MV Act | Permit rule skips vehicles ≤ 3,000 kg GVW |
+| Permit exemption for clean fuels | Battery, methanol, ethanol and hydrogen goods and passenger transport vehicles exempt from permits for 7 years **if fitted with AIS-140 tracking**; replaces S.O. 5333(E) of 2018 | Gazette 7 Jul 2026 (S.O. 3679(E), number per commentary) | Live | [eGazette](https://egazette.gov.in/WriteReadData/2026/274252.pdf) | Permit rule skips these fuels only when `gpsAis140` is true |
+| Motor Vehicle Aggregator Guidelines, 2025 | Framed for passengers (aggregator = connects passenger and driver); adoption by states patchy; Karnataka's KODTTA Rules 2016 are passenger-only | 1 Jul 2025 | Live as guidance; **does not reach goods** (Medium confidence) | [MoRTH PDF](https://morth.gov.in/sites/default/files/circulars_document/MV-Aggregators-Guidelines-2025%20-%20English%20and%20Hindi.pdf) | None for goods; no goods-aggregator licence found in Karnataka |
+| Carriage by Road Act 2007 / Rules 2011 | Common-carrier registration mandatory (Form 1; net worth ₹5 lakh, ₹20 lakh higher-risk); liability 10× freight for total loss, not above declared value (Rule 12(1)); Jan Vishwas Act 2026 amended the Act from 15 Jul 2026 (content unconfirmed) | Rules 28 Feb 2011; amendment 15 Jul 2026 | Live | [Rules text (secondary)](https://www.legitquest.com/act/carriage-by-road-rules-2011/8E26) | Declared value and liability terms on orders where consignment notes are issued |
+| Fitness at automated testing stations | Transport vehicles tested at ATS from 1 Apr 2025, phased by state (276 ATS in 20 states, Jul 2026) | 1 Apr 2025 (G.S.R. 709(E)) | Live, phased | [Lok Sabha answer](https://sansad.in/getFile/lsapps/loksabhaquestions/annex/188/AU818_yTcotQ.pdf) | No change; fitness expiry already gated |
+| AIS-140 tracking | Mandatory for hazardous-goods vehicles (CMVR r.129); national-permit carriers through permit conditions; haulage tractors from 1 Oct 2026 is only a draft | 2022; draft 18 Jul 2025 | Live (hazardous) / Draft (tractors) | [MoRTH G.S.R. 617(E)](https://morth.gov.in/sites/default/files/notifications_document/6GSR%20617(E)%203rd%20august%202022%20VLT%20for%20dangerous%20hazardous%20goods%20vehicle.pdf) | Existing rule-table approach holds |
+| FASTag | Annual pass (from 15 Aug 2025) is for non-commercial vehicles only; goods vehicles excluded | 15 Aug 2025 | Live | [NHAI](https://nhai.gov.in/nhai/sites/default/files/2026-01/NHAI_Press_Release-01-01-2026-Eng.pdf) | None |
+| LMV licence up to 7,500 kg | Supreme Court, Bajaj Allianz v. Rambha Devi; no later legislative change found | 6 Nov 2024 | Live (case law) | [Judgment](https://api.sci.gov.in/supremecourt/2017/29686/29686_2017_1_1501_57018_Judgement_06-Nov-2024.pdf) | Licence-class check unchanged |
+| Bengaluru goods-vehicle entry | Heavy goods vehicles barred city-wide Mon–Fri and Sun 7–11 am and 4–10 pm; Saturdays 10 am–2:30 pm and 4:30–9 pm (from 3 Aug 2024). Trial from 4 Sep 2026: **all goods vehicles, light ones included,** barred 6 am–10 pm on the Electronic City and Airport Road elevated corridors; peak-hour bans on BGS flyover (goods autos) and Peenya (heavy and medium); heavy vehicles barred all day on the Silk Board double-decker. A 7 am–10 pm heavy-vehicle ban was proposed in Sep 2026. **Weight thresholds and any LCV exemption: Unknown** | 2014; 3 Aug 2024; 4 Sep 2026 | Live (news); 7–10 pm ban Proposed | [Business Today (news)](https://www.businesstoday.in/india/story/bengaluru-traffic-restrictions-from-september-4-two-wheelers-autos-and-goods-vehicles-face-curbs-on-key-flyovers-552360-2026-08-31) | City rule pack with editable windows, weight bands and corridors; ship values marked "verify" (CTY-1) |
+| Two-wheeler goods delivery on private plates | Karnataka High Court (23 Jan 2026) allowed bike taxis with transport registration and permits; Supreme Court dismissed the State's appeal (about 20 Nov 2026). **No ruling allows hire-or-reward goods delivery on white-plate bikes** | 2026 | Unknown for goods | [Business Standard (news)](https://www.business-standard.com/india-news/sc-upholds-karnataka-hc-ruling-allowing-bike-taxis-dismisses-appeal-126112000924_1.html) | Default rule requires a transport (yellow/black plate) registration for every vehicle, two-wheelers included |
+| Karnataka EV road tax | 100% EV road-tax exemption ended by the Karnataka Motor Vehicles Taxation (Amendment) Act 2026; electric two-wheelers stay exempt; electric goods vehicles Unknown | 10 Apr 2026 | Live (news) | [StudyCafe (news)](https://studycafe.in/karnataka-govt-ends-100-tax-exemption-on-evs-in-state-effective-april-2026-read-notification-416437.html) | Road-tax document required unless a rule exempts the class |
+| Local registrations | Trade licence through the Greater Bengaluru Authority (renewals from 1 Feb each year); shops and establishments registration; Karnataka Labour Welfare Fund ₹50 + ₹100 per employee per year (due 15 Jan) | Various | Live (commentary) | [K S & K](https://ksandk.com/newsletter/karnataka-labour-welfare-fund-amendment-act-2025/) | Company-level; in the go-live checklist (Plan §0.3) |
+
+### 0.3 GST, e-way bill and income tax
+
+| Item | Position | Date | Status | Source | Product action |
+|---|---|---|---|---|---|
+| GST on GTA | 5% without input tax credit or 18% with it (12% withdrawn). Reverse charge by default for registered and corporate recipients; forward charge only by Annexure V (window 1 Jan–31 Mar before the year; rolls over until Annexure VI) | 22 Sep 2025 (15/2025-CT(R)) | Live | [CBIC 06/2026-CT(R) copy](https://cdn.taxo.online/wp-content/uploads/2026/10/notfctn_06_CTR_En-1.pdf) | Already a setting; add the 18% option |
+| **GST definitions changed from 1 Nov 2026** | GTA = "provides service in relation to transport of goods by road and issues a consignment note". GTA service to an unregistered person stays exempt **except** for goods supplied through an e-commerce operator. Road transport without a consignment note stays exempt, but the carve-out for local delivery was removed. **"Delivery services" supplied through an e-commerce operator are taxed at 5% without credit, and the operator pays under section 9(5) when the driver is not required to register** (09/2026-CT(R)); commentary says 9(5) does not cover GTA services | 1 Nov 2026 (06, 07, 09/2026-CT(R), dated 27 Oct 2026) | Live | [06/2026](https://cdn.taxo.online/wp-content/uploads/2026/10/notfctn_06_CTR_En-1.pdf), [07/2026](https://cdn.taxo.online/wp-content/uploads/2026/10/notfctn_07_CTR_En-1.pdf), [09/2026](https://cdn.taxo.online/wp-content/uploads/2026/10/notfctn_09_CTR_En-1.pdf) | **Tax mode per install and service type**: GTA (reverse or forward charge), e-commerce-operator delivery service (5%, 9(5)), or plain vehicle hire (exempt). Chartered accountant picks per client |
+| GST TCS on e-commerce operators (s.52) | 0.5% on net supplies through the operator, not on supplies the operator itself pays under 9(5) | 10 Jul 2024 (15/2024-CT) | Live | — | Only if a client runs as a marketplace for third-party suppliers |
+| Hiring a goods vehicle to a GTA | Still exempt (entry 22(b) of 12/2017); renting an EV for goods with charging included: 5% (restricted credit) or 18% | 1 Nov 2026 for the EV entry | Live | as above | Supplier GST default stays exempt |
+| E-invoicing | Above ₹5 crore turnover; **GTA services exempt**; 30-day reporting limit for turnover ≥ ₹10 crore; extended to reverse-charge purchases from unregistered persons from 1 Jan 2027 (04/2026-CT) | 1 Aug 2023; 1 Jan 2027 | Live; 04/2026 notified, not yet effective | [GSTN advisories](https://www.mahagst.gov.in/public/uploads/gstnadvisory/) | E-invoice adapter only for non-GTA income lines (P1) |
+| E-way bill | ₹50,000 threshold; 200 km per day; source document at most 180 days old; extensions end 360 days after generation; two-factor login mandatory. **Ship-to GSTIN mandate, voluntary closure and API changes were put on hold** (GSTN Advisory 668, 29 Jul 2026; no new date). Karnataka intra-state e-way bills above ₹50,000 since 1 Apr 2018; no intra-city exemption found | 1 Jan 2025; 1 Apr 2025; on hold since 29 Jul 2026 | Live; ship-to On hold | [EY alert](https://www.ey.com/en_in/technical/alerts-hub/2026/07/gstn-keeps-proposed-e-way-bill-enhancements-on-hold-until-further-notice), [Karnataka (commentary)](https://taxheal.com/karnataka-intra-state-eway-bill-from-01-04-2018-notification.html) | Karnataka threshold ₹50,000 in state settings; same-city trips also need the e-way bill check |
+| Income-tax Act, 2025 | In force 1 Apr 2026. TDS on contractors now s.393(1) Table Sl.6(i): 1% individual/HUF, 2% others, **no TDS up to ₹30,000 per payment and ₹1 lakh a year**; nil for a transporter with ≤ 10 goods carriages giving PAN and declaration (s.393(4) Sl.8); e-commerce operator TDS 0.1% (s.393(1) Sl.8(v)); MSME payment rule s.37(2)(g); no-PAN rate s.397 (20% reported); cash disallowance successor reported as s.35 with ₹35,000 for goods carriages (clause Unknown) | 1 Apr 2026 | Live | [Taxmann](https://www.taxmann.com/post/blog/section-393-income-tax-act-2025-tds) | Add per-payment and annual TDS thresholds (closes a Known gap); section numbers in settlement statements |
+| Cancellation charges | Same rate as the main supply; exempt when the main supply is exempt (Circular 178/10/2022) | 3 Aug 2022 | Live | — | Cancellation fee takes the order's tax mode |
+
+### 0.4 Data, messaging and payments
+
+| Item | Position | Date | Status | Source | Product action |
+|---|---|---|---|---|---|
+| DPDP Rules, 2025 | Board provisions immediately; consent-manager registration from 13 Nov 2026; **core duties from 13 May 2027**. Breach: tell the Board and affected people without delay, full report within 72 hours. **Rule 8(3): keep personal data, traffic data and processing logs for at least one year** (all data fiduciaries). A Jan 2026 proposal to shorten the timeline has **not** been gazetted | 13 Nov 2025; 13 Nov 2026; 13 May 2027 | Board and consent managers Live; core duties Notified, not yet effective | [Bar & Bench](https://www.barandbench.com/view-point/meity-notifies-final-digital-personal-data-protection-rules-2025), [Khaitan](https://www.khaitanco.com/sites/default/files/2025-11/ERGO%20-%20Digital%20Personal%20%20Data%20Protection%20Rules%20-%2015%20November%202025.pdf) | Consent per purpose (built); retention jobs keep logs ≥ 1 year; breach runbook |
+| CERT-In Directions, 2022 | 6-hour incident report; 180 days of logs in India; clock sync | 28 Apr 2022 | Live | [cert-in.org.in](https://www.cert-in.org.in) | Unchanged |
+| TRAI commercial SMS | URLs, APKs and call-back numbers must be whitelisted; TCCCPR Third Amendment 2026 notified 18 Sep 2026 (sender categories, AI spam detection, tougher penalties; OTP clauses unread) | 1 Oct 2024; about 18 Oct 2026 | Live | [TRAI](https://www.trai.gov.in/sites/default/files/2026-09/Regulation_18092026.pdf) | Tracking-link domain must be whitelisted with the SMS vendor |
+| WhatsApp Business pricing | Per-message since 1 Jul 2025; utility messages inside the service window charged again from 1 Oct 2026; **INR billing must be set up by 31 Dec 2026 or messages stop on 1 Jan 2027** | 1 Jul 2025; 1 Oct 2026 | Live | [Meta](https://developers.facebook.com/docs/whatsapp/pricing) | Client action in the go-live checklist |
+| RBI Payment Aggregator Directions | A payment aggregator collects for merchants; a business collecting its own revenue is the aggregator's merchant. **Cash on delivery is exempt.** A payment aggregator may not run a marketplace in the same entity | 15 Sep 2025 (updated 11 Nov 2026) | Live | [RBI](https://rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12896) | Use a licensed aggregator; never pool customer money; driver balance stays a ledger, not a wallet |
+| ULIP / Vahan / Sarathi | Access by approved use case at goulip.in; MoRTH audit of ULIP users in 2026 after misuse; NIC says direct sharing of transport records with private entities ended 1 Oct 2026 | Aug 2025 policy; 1 Oct 2026 | **Restricted** for new private users (Unknown for ULIP itself) | [goulip.in](https://goulip.in), [MoRTH policy](https://morth.nic.in/sites/default/files/circulars_document/Data-Sharing-policy-20082025-merged.pdf) | Manual verification stays the default; DigiLocker pulls and a KYC aggregator as the automated route |
+
+### 0.5 Carriers and maps (availability, not law)
+
+| Provider | Position on 2 Dec 2026 | Product action |
+|---|---|---|
+| Porter | Business API exists for **two-wheelers only**; enterprise account | Adapter L18, two-wheeler only |
+| Borzo | Public self-serve API (quote, create, callbacks; cash on delivery offered) | First carrier adapter (L9) |
+| Shadowfax hyperlocal | API under contract | P1 |
+| Shiprocket | Courier API public; Shiprocket Quick endpoints not published | P1 for parcels |
+| Delhivery same-city | No public API found | — |
+| Dunzo | Shut down (offline Jan 2025, insolvency Aug 2025) | — |
+| Uber Direct | Live in Bengaluru since Dec 2025 **through ONDC only** | Via ONDC (CHN-8) |
+| ONDC logistics | Live; 50+ same-city logistics providers | P2 channel |
+| Mappls | Truck routing profile available | Default routing provider (L17) |
+| Google Maps Platform | Truck routing not offered for India | Geocoding/autocomplete only |
+| Ola Maps | No truck profile; 100k free calls per API per month from 1 Sep 2026 | Optional geocoding |
+
+### 0.6 Questions for the client's lawyer and chartered accountant
+
+1. Tax mode for same-city bookings: GTA with consignment notes, e-commerce-operator delivery service under s.9(5), or plain vehicle hire — and for platform orders of goods sold through an e-commerce operator (07/2026 change).
+2. Is the client an "aggregator" under the Code on Social Security and the Karnataka Act for its owner-drivers, and did the June 2026 e-Shram deadline already bind it? How do the Karnataka fee and a future central levy offset?
+3. Karnataka welfare fee while the High Court case is pending: pay the State or deposit? Outcome of the 14 Aug 2026 hearing.
+4. The actual Bengaluru Traffic Police orders with weight thresholds and any LCV exemption.
+5. Whether handing loads to other carriers makes the client an agent needing a licence under MV Act s.93.
+6. Whether goods delivery on private-plate two-wheelers is allowed at all.
+7. Annexure V choice (5% or 18%) for FY 2027-28, due by 31 Mar 2027.
+
 ## 1. Vehicle and driver — Motor Vehicles Act, 1988 and Central Motor Vehicles Rules, 1989
 
 | Rule | What it requires | Product behaviour |
 |---|---|---|
 | Registration certificate (RC) | Vehicle registered as a transport vehicle (yellow plate) for commercial use. Private (white-plate) vehicles cannot carry goods or passengers for hire. | Fetch from Vahan at onboarding; block non-transport registrations. |
 | Fitness certificate | Mandatory for transport vehicles; renewed every 2 years while the vehicle is under 8 years old, then every year. Testing is moving to automated testing stations. ⚠ verify current schedule | Store expiry; block dispatch if it lapses before trip end. |
-| Permit | Goods carriage permit; **National Permit** for interstate goods movement. Some categories are exempt (light goods vehicles under 3,000 kg gross weight; battery-electric and some alternative-fuel vehicles). ⚠ verify exemptions | Store permit type, states covered and expiry; check the route's states against the permit. |
+| Permit | Goods carriage permit; **National Permit** for interstate goods movement. Exempt: goods vehicles up to 3,000 kg gross weight (s.66(3)(i)); battery, methanol, ethanol and hydrogen vehicles for 7 years from Jul 2026 if fitted with AIS-140 (see §0.2) | Store permit type, states covered and expiry; check the route's states against the permit. |
 | Insurance | Third-party cover is mandatory. | Store policy and expiry; block if expired. |
 | Pollution certificate (PUC) | Valid certificate must be held. | Store expiry; block if expired. |
 | Road tax | State tax paid and current. | Store validity; warn or block by state rule. |
@@ -89,7 +175,7 @@ reconciliation (PRD FIN-3).
 | Transporter enrolment | Transporters need a transporter ID on the e-way bill portal (GSTIN-based if registered). | Company-level registration. |
 | Part B | Vehicle number must be entered before movement and updated on every vehicle change or transshipment. | API update through a GSP or ULIP (PRD TRP-3, TRP-8). |
 | Validity | One day for every 200 km (one day per 20 km for over-dimensional cargo). Extension is possible within a short window around expiry. | Compute expiry from distance; alert well before expiry; prompt extension. |
-| 2026 changes | Ship-to GSTIN mandatory on bill-to/ship-to transactions from 15 June 2026; a voluntary closure facility; API changes from 1 August 2026. | Use the current API version; validate ship-to GSTIN. |
+| 2026 changes | Ship-to GSTIN mandate, voluntary closure and API changes were announced for 15 June then 1 August 2026, then **put on hold** (GSTN Advisory 668, 29 Jul 2026; see §0.3). | Track the advisory; validate ship-to GSTIN when it returns. |
 | Penalty | Goods and vehicle can be detained, with penalties up to 200% of the tax. | Dispatch blocked without a valid e-way bill where required. |
 
 ### 2.4 Income tax
