@@ -76,7 +76,9 @@ Serviceability and quotes return `403 CHANNEL_CLOSED` while the API channel is o
 returns `{vehicleType, vehicleName, pricePaise, currency, city, transitDays, serviceType}`. Without `vehicleType`, the
 smallest vehicle type that can carry the weight **and** has a rate on your rate card is quoted. Refusals:
 `422 NOT_SERVICEABLE` (a PIN code outside the area), `NO_RATE`, `DISTANCE_REQUIRED` (the rate is per km),
-`OVER_CAPACITY`, `BAD_VEHICLE_TYPE`. Book with the quoted `vehicleType`; the order is priced from the same rate card.
+`OVER_CAPACITY`, `BAD_VEHICLE_TYPE`. Book with the quoted `vehicleType`; the order is priced from the same rate card. An order whose two PIN codes are inside the
+service area is priced on the area's city whatever its address calls the locality; the address's own city text is
+kept at the end of the address.
 
 ## Events and proof of delivery
 

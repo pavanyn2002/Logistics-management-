@@ -135,6 +135,8 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 8 | Gate | Dependency audit flagged two high-severity advisories in libraries used by the database migration tool | The tool pins old versions | Patched versions pinned in the root `package.json` `overrides`; the audit step of the gate |
 | 9 | Review of L1 | A made-up but well-formed API key header gave each request its own rate-limit bucket, so rotating fake keys escaped the per-address limit | The limiter trusted the key's shape before the key was verified | `ratelimit.e2e` "counts made-up API keys by address"; per-key limit now applied after verification ("limits each verified platform key on its own") |
 | 10 | Review of L1 | A platform kept reading and cancelling orders after its customer was suspended or erased | The key check looked at the key and client, not the customer | `platform.e2e` "cuts off a platform when its customer is suspended or erased"; erasure also deactivates the customer's API clients |
+| 11 | Review of L1b | A quote and its order could be priced on different lanes: the quote used the service-area city, the order the address's own city text ("Bangalore", a suburb), so booking failed with `NO_RATE` or took another price | Lane rates are by city name; the order did not use the area's city | `platform.e2e` "prices an order inside the service area on the area city, as its quote" |
+| 12 | Review of L1b | Two cancels of one platform order at once: the loser got `409 NOT_CANCELLABLE` | Both read the order open before either cancelled it | Covered by the re-read after a failed cancel in `PlatformOrdersService.cancel` (no concurrent test) |
 
 ## Gate history
 
@@ -145,3 +147,4 @@ One line per run of `npm run verify` at the end of a task.
 | 30 Nov 2026 | after `28528c3` | PASSED, 14 of 14 steps | API: 51 unit + 62 end-to-end tests. Web: 36 unit tests + browser journey (15 steps). Audit clean. Also run by hand: full container stack with the browser journey through nginx. |
 | 2 Dec 2026 | L1 (on `80d9bbf`) | PASSED, 14 of 14 steps | API: 63 unit + 86 end-to-end tests (24 new: `platform.e2e`, `ratelimit.e2e`). Web: 36 unit tests + browser journey. Audit clean. Gate run on Windows with dev databases on ports 55432/56379 and Playwright from `NODE_PATH`; smoke-step cleanup fixed for Windows. |
 | 2 Dec 2026 | L1b (on `2fa25ef`) | PASSED, 14 of 14 steps | API: 6 new unit tests (`service-area.spec`) and 6 new end-to-end tests (`platform.e2e` adapter-support group). Web unchanged; browser journey passed. Audit clean. |
+| 2 Dec 2026 | L1b review fixes (on `b4edaf7`) | PASSED, 14 of 14 steps | Bug log rows 11–12; 1 new end-to-end test. Materials adapter contract test rerun against this build: passed. |

@@ -324,7 +324,7 @@ export class PlatformOrdersService {
 
     try {
       await this.orders.create(
-        { ...fields, customerId: client.customerId },
+        { ...(await this.inServiceArea(fields)), customerId: client.customerId },
         { channel: OrderChannel.API, createdById: client.clientId, apiClientId: client.clientId, externalRef, externalRequestHash: hash },
       );
     } catch (err) {
@@ -360,8 +360,34 @@ export class PlatformOrdersService {
     if (!row) throw notFound('Order');
     // Cancelling twice is fine: a retry after a lost response must not fail.
     if (row.status === 'CANCELLED') return this.view(row);
-    await this.orders.cancel(row.id);
+    try {
+      await this.orders.cancel(row.id);
+    } catch (err) {
+      // Two cancels raced: the loser finds the order already cancelled.
+      const now = await this.findRow(client.clientId, externalRef);
+      if (now?.status !== 'CANCELLED') throw err;
+    }
     return this.get(client, externalRef);
+  }
+
+  /**
+   * Inside the interim single-city service area, the lane is that city whatever the address calls
+   * its locality ("Bangalore", a suburb under a served prefix), so the order is priced on the same
+   * lane as its quote. The address's own city text is kept at the end of the address.
+   */
+  private async inServiceArea<T extends { pickupPincode?: string; dropPincode?: string; pickupCity: string; dropCity: string; pickupAddress: string; dropAddress: string }>(fields: T): Promise<T> {
+    const area = (await this.settings.get()).serviceArea;
+    if (!fields.pickupPincode || !fields.dropPincode) return fields;
+    if (!servesPincode(area, fields.pickupPincode) || !servesPincode(area, fields.dropPincode)) return fields;
+    const withCity = (address: string, city: string) =>
+      city.trim().toLowerCase() === area.city.toLowerCase() ? address : `${address}, ${city.trim()}`.slice(0, 300);
+    return {
+      ...fields,
+      pickupCity: area.city,
+      dropCity: area.city,
+      pickupAddress: withCity(fields.pickupAddress, fields.pickupCity),
+      dropAddress: withCity(fields.dropAddress, fields.dropCity),
+    };
   }
 
   private replay(row: PlatformOrderRow, hash: string) {

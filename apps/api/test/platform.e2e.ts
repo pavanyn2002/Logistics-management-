@@ -319,6 +319,18 @@ describe('platform API', () => {
       await P(key).post('/platform/orders', orderBody('PIN-2', { pickupPincode: '056005' })).expect(400);
     });
 
+    it('prices an order inside the service area on the area city, as its quote, whatever the address calls it', async () => {
+      const { key } = await platform();
+      const quoted = (await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', weightKg: 900 }).expect(200)).body;
+      const body = orderBody('CITY-1', { pickupCity: 'Bangalore', dropCity: 'Whitefield', pickupPincode: '560058', dropPincode: '560066' });
+      const res = await P(key).post('/platform/orders', body).expect(201);
+      expect(res.body.pricePaise).toBe(quoted.pricePaise);
+      expect(res.body.pickup).toMatchObject({ city: 'Bengaluru', address: 'Peenya 2nd Stage, Bangalore' });
+      expect(res.body.drop).toMatchObject({ city: 'Bengaluru', address: 'Whitefield, Whitefield' });
+      // The same request again is still a replay: the reference's fingerprint is of what was sent.
+      await P(key).post('/platform/orders', body).expect(200);
+    });
+
     it('lists status events and serves the proof of delivery with its photo', async () => {
       const a = await platform('Platform A');
       const b = await platform('Platform B');
