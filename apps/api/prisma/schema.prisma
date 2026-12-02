@@ -308,12 +308,14 @@ model Order {
   pickupAddress       String
   pickupCity          String
   pickupState         String
+  pickupPincode       String?
   pickupLat           Float?
   pickupLng           Float?
   dropName            String
   dropAddress         String
   dropCity            String
   dropState           String
+  dropPincode         String?
   dropLat             Float?
   dropLng             Float?
   consigneePhone      String?

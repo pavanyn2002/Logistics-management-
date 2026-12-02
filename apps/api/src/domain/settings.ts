@@ -15,6 +15,11 @@ export interface AppSettings {
   channels: { consoleEnabled: boolean; apiEnabled: boolean; bookingEnabled: boolean; uploadEnabled: boolean };
   /** Which service types this install sells (PRD SVC-1). */
   serviceTypes: { intercityFtl: boolean; cityOnDemand: boolean; cityScheduled: boolean };
+  /**
+   * Interim single-city service area for PIN-code quotes from platforms, until cities and zones (task L3) replace it.
+   * A PIN code is served when it starts with one of the prefixes (for example 560 for Bengaluru). Empty = nowhere.
+   */
+  serviceArea: { city: string; stateCode: string; pincodePrefixes: number[]; transitDays: number };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -29,4 +34,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifications: { milestones: true, expiryReminders: true },
   channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
   serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
+  serviceArea: { city: '', stateCode: '', pincodePrefixes: [], transitDays: 1 },
 };

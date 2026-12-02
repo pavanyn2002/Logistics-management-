@@ -4,6 +4,8 @@ import { PrismaService } from '../common/prisma.service';
 import { DEFAULT_RULES } from '../domain/compliance';
 
 const VEHICLE_TYPES = [
+  { code: 'TWO_WHEELER', name: 'Two-wheeler', payloadKg: 20 },
+  { code: 'THREE_WHEELER', name: 'Three-wheeler goods carrier', payloadKg: 500 },
   { code: 'TATA_ACE', name: 'Tata Ace / mini truck', payloadKg: 750 },
   { code: 'PICKUP_8FT', name: 'Pickup 8 ft', payloadKg: 1500 },
   { code: 'LCV_14FT', name: 'LCV 14 ft', payloadKg: 4000 },

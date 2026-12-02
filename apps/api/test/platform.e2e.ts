@@ -248,6 +248,119 @@ describe('platform API', () => {
     });
   });
 
+  describe('adapter support: serviceability, quotes, events, proof of delivery', () => {
+    const blr = { city: 'Bengaluru', stateCode: '29', pincodePrefixes: [560], transitDays: 1 };
+    const setArea = (value: object) => ctx.api(admin.token).put('/settings/serviceArea', { value }).expect(200);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+
+    beforeAll(async () => {
+      await setChannels({ apiEnabled: true });
+      await setArea(blr);
+    });
+
+    /** A platform order with a trip driven to delivery and a POD photo verified by staff. */
+    async function deliveredThroughPlatform(key: string, ref: string) {
+      const placed = (await P(key).post('/platform/orders', orderBody(ref)).expect(201)).body;
+      const owner = await world.ownerDriver();
+      const vehicle = await world.vehicle(owner.id);
+      const trip = (await ctx.api(admin.token).post(`/orders/${placed.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 2_000_00 }).expect(201)).body.trip;
+      const D = ctx.api(await ctx.tokenForParty(owner.id));
+      for (const to of ['AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED']) await D.post(`/trips/${trip.id}/transition`, { to }).expect(201);
+      const up = await D.upload(`/files?tripId=${trip.id}`, png, 'pod.png');
+      expect(up.status).toBe(201);
+      await D.post(`/trips/${trip.id}/pod`, { receiverName: 'Suresh', fileIds: [up.body.id] }).expect(201);
+      await ctx.api(admin.token).post(`/trips/${trip.id}/pod/verify`, { approve: true }).expect(201);
+      return { trip, fileId: up.body.id as string };
+    }
+
+    it('answers serviceability by PIN code, and only while the API channel is open', async () => {
+      const { key } = await platform();
+      const ok = (await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066').expect(200)).body;
+      expect(ok).toEqual({ serviceable: true, city: 'Bengaluru', transitDays: 1 });
+      const out = (await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=400001').expect(200)).body;
+      expect(out).toEqual({ serviceable: false, city: null, transitDays: null });
+      await P(key).get('/platform/serviceability?pickupPincode=56005&dropPincode=560066').expect(400);
+      expect((await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066&serviceType=CITY_ON_DEMAND').expect(422)).body.code).toBe('SERVICE_TYPE_DISABLED');
+
+      await setChannels({ apiEnabled: false });
+      expect((await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066').expect(403)).body.code).toBe('CHANNEL_CLOSED');
+      await setChannels({ apiEnabled: true });
+    });
+
+    it('quotes the smallest vehicle that can carry the weight and has a rate on the card', async () => {
+      const { customer, key } = await platform();
+      await ctx.api(admin.token).post('/lane-rates', { customerId: customer.id, originCity: 'Bengaluru', destCity: 'Bengaluru', vehicleType: 'THREE_WHEELER', basis: 'PER_TRIP', ratePaise: 450_00, validFrom: inDays(-10) }).expect(201);
+      const body = { pickupPincode: '560058', dropPincode: '560066' };
+
+      const small = (await P(key).post('/platform/quotes', { ...body, weightKg: 300 }).expect(200)).body;
+      expect(small).toMatchObject({ vehicleType: 'THREE_WHEELER', pricePaise: 450_00, currency: 'INR', city: 'Bengaluru', transitDays: 1 });
+      // Too heavy for a three-wheeler: no rate for the next sizes up until the 22 ft truck.
+      const big = (await P(key).post('/platform/quotes', { ...body, weightKg: 900 }).expect(200)).body;
+      expect(big).toMatchObject({ vehicleType: 'TRUCK_22FT', pricePaise: 2_500_00 });
+
+      expect((await P(key).post('/platform/quotes', { ...body, weightKg: 300, vehicleType: 'TATA_ACE' }).expect(422)).body.code).toBe('NO_RATE');
+      expect((await P(key).post('/platform/quotes', { ...body, weightKg: 900, vehicleType: 'THREE_WHEELER' }).expect(422)).body.code).toBe('OVER_CAPACITY');
+      expect((await P(key).post('/platform/quotes', { ...body, weightKg: 300, vehicleType: 'HOVERCRAFT' }).expect(422)).body.code).toBe('BAD_VEHICLE_TYPE');
+      expect((await P(key).post('/platform/quotes', { ...body, dropPincode: '400001', weightKg: 300 }).expect(422)).body.code).toBe('NOT_SERVICEABLE');
+    });
+
+    it('refuses quotes when the service area is not set up', async () => {
+      const { key } = await platform();
+      await setArea({ pincodePrefixes: [] });
+      expect((await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', weightKg: 300 }).expect(422)).body.code).toBe('NOT_SERVICEABLE');
+      await setArea(blr);
+    });
+
+    it('stores and returns PIN codes on platform orders', async () => {
+      const { key } = await platform();
+      const res = await P(key).post('/platform/orders', orderBody('PIN-1', { pickupPincode: '560058', dropPincode: '560066' })).expect(201);
+      expect(res.body.pickup.pincode).toBe('560058');
+      expect(res.body.drop.pincode).toBe('560066');
+      await P(key).post('/platform/orders', orderBody('PIN-2', { pickupPincode: '056005' })).expect(400);
+    });
+
+    it('lists status events and serves the proof of delivery with its photo', async () => {
+      const a = await platform('Platform A');
+      const b = await platform('Platform B');
+      await P(a.key).post('/platform/orders', orderBody('EV-early')).expect(201);
+      expect((await P(a.key).get('/platform/orders/EV-early/pod').expect(404)).body.code).toBe('POD_NOT_AVAILABLE');
+
+      const { fileId } = await deliveredThroughPlatform(a.key, 'EV-1');
+      const events = (await P(a.key).get('/platform/orders/EV-1/events').expect(200)).body.items;
+      const milestones = events.map((e: { milestone: string }) => e.milestone);
+      expect(milestones[0]).toBe('created');
+      for (const m of ['picked_up', 'in_transit', 'at_drop', 'delivered']) expect(milestones).toContain(m);
+      expect(milestones.indexOf('picked_up')).toBeLessThan(milestones.indexOf('delivered'));
+      expect(JSON.stringify(events)).not.toMatch(/"(actorId|driverId|lat|lng|note)"/);
+
+      const pod = (await P(a.key).get('/platform/orders/EV-1/pod').expect(200)).body;
+      expect(pod).toMatchObject({ status: 'VERIFIED', receiverName: 'Suresh', otpVerified: false });
+      expect(pod.files).toEqual([{ id: fileId, mime: 'image/png', size: png.length, path: `/platform/orders/EV-1/pod/files/${fileId}` }]);
+      expect(pod).not.toHaveProperty('remarks');
+
+      const file = await P(a.key).get(`/platform/orders/EV-1/pod/files/${fileId}`).expect(200);
+      expect(file.headers['content-type']).toBe('image/png');
+      expect(file.headers['x-content-type-options']).toBe('nosniff');
+
+      // Another platform cannot read it; a file outside the POD is not served even to the owner.
+      await P(b.key).get('/platform/orders/EV-1/events').expect(404);
+      await P(b.key).get('/platform/orders/EV-1/pod').expect(404);
+      await P(b.key).get(`/platform/orders/EV-1/pod/files/${fileId}`).expect(404);
+      await P(a.key).get('/platform/orders/EV-1/pod/files/00000000-0000-4000-8000-000000000000').expect(404);
+      await P(a.key).get('/platform/orders/EV-1/pod/files/not-a-uuid').expect(400);
+    });
+
+    it('cancels twice without failing and records the cancellation as an event', async () => {
+      const { key } = await platform();
+      await P(key).post('/platform/orders', orderBody('CX-1')).expect(201);
+      await P(key).post('/platform/orders/CX-1/cancel').expect(201);
+      const again = await P(key).post('/platform/orders/CX-1/cancel').expect(201);
+      expect(again.body.status).toBe('CANCELLED');
+      const events = (await P(key).get('/platform/orders/CX-1/events').expect(200)).body.items;
+      expect(events.map((e: { kind: string }) => e.kind)).toEqual(['ORDER_CREATED', 'ORDER_CANCELLED']);
+    });
+  });
+
   describe('console channel', () => {
     it('marks staff orders as console orders and can be switched off', async () => {
       const customer = await world.customer();

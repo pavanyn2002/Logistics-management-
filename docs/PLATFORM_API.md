@@ -27,7 +27,12 @@ A staff login token does not work on these routes, and an API key does not work 
 | `POST /platform/orders` | Create an order. `201` when created; `200` with `Idempotent-Replayed: true` when the same request was already accepted. |
 | `GET /platform/orders?status=&page=&pageSize=` | Your orders, newest first: `{items, total}`. |
 | `GET /platform/orders/:externalRef` | One order, with its trip status and tracking link once a vehicle is assigned. |
-| `POST /platform/orders/:externalRef/cancel` | Cancel while no vehicle is assigned; `409 NOT_CANCELLABLE` afterwards. |
+| `POST /platform/orders/:externalRef/cancel` | Cancel while no vehicle is assigned; `409 NOT_CANCELLABLE` afterwards. Cancelling an order already cancelled returns it again, so retries are safe. |
+| `GET /platform/orders/:externalRef/events` | Status history, oldest first (see below). Poll it until status webhooks arrive. |
+| `GET /platform/orders/:externalRef/pod` | Proof of delivery once the driver submits it; `404 POD_NOT_AVAILABLE` before. |
+| `GET /platform/orders/:externalRef/pod/files/:fileId` | A POD photo or scan listed in that proof of delivery. |
+| `GET /platform/serviceability?pickupPincode=&dropPincode=` | `{serviceable, city, transitDays}`. |
+| `POST /platform/quotes` | A price from your rate card before you book (see below). |
 
 ### Create body
 
@@ -36,6 +41,7 @@ A staff login token does not work on these routes, and an API key does not work 
 | `externalRef` | yes | Your order or shipment id. 1–100 characters: letters, digits, `.` `_` `:` `-`. Unique per API client. |
 | `pickupName`, `pickupAddress`, `pickupCity`, `pickupState` | yes | State is the two-digit GST state code (Karnataka `29`). |
 | `dropName`, `dropAddress`, `dropCity`, `dropState` | yes | |
+| `pickupPincode`, `dropPincode` | no | Six-digit PIN codes. |
 | `pickupLat`, `pickupLng`, `dropLat`, `dropLng` | no | Decimal degrees. Used to estimate distance when `distanceKm` is absent. |
 | `consigneePhone` | no | Receiver's mobile; gets the delivery code. |
 | `material`, `weightKg`, `vehicleType` | yes | `vehicleType` is a code from the operator's catalogue. |
@@ -59,6 +65,30 @@ Order id and number, your reference, status, service type, your price, pickup an
 vehicle is assigned — the trip number, trip status, consignment note number and a tracking link that stops working
 when the trip closes. The hire price, supplier, driver and vehicle details are never returned.
 
+## Service area and quotes
+
+Until city zones arrive (task L3), an install serves one city, set by the admin in `serviceArea`:
+`{city, stateCode, pincodePrefixes, transitDays}`, for example `{"city": "Bengaluru", "stateCode": "29",
+"pincodePrefixes": [560], "transitDays": 1}`. A PIN code is served when it starts with one of the prefixes.
+Serviceability and quotes return `403 CHANNEL_CLOSED` while the API channel is off, like order creation.
+
+`POST /platform/quotes` takes `{pickupPincode, dropPincode, weightKg, vehicleType?, distanceKm?, serviceType?}` and
+returns `{vehicleType, vehicleName, pricePaise, currency, city, transitDays, serviceType}`. Without `vehicleType`, the
+smallest vehicle type that can carry the weight **and** has a rate on your rate card is quoted. Refusals:
+`422 NOT_SERVICEABLE` (a PIN code outside the area), `NO_RATE`, `DISTANCE_REQUIRED` (the rate is per km),
+`OVER_CAPACITY`, `BAD_VEHICLE_TYPE`. Book with the quoted `vehicleType`; the order is priced from the same rate card.
+
+## Events and proof of delivery
+
+`GET …/events` returns `{items: [{at, kind, milestone, tripNo, tripStatus}]}`. `kind` is `ORDER_CREATED`,
+`TRIP_STATUS` or `ORDER_CANCELLED`. `milestone` is carrier-neutral: `created`, `assigned`, `at_pickup`, `picked_up`,
+`in_transit`, `at_drop`, `delivered`, `cancelled`, or `info` for internal steps (settlement, closing). If a trip is
+cancelled and the order reassigned, the events of both trips appear, each with its trip number.
+
+`GET …/pod` returns `{tripNo, status, receiverName, otpVerified, shortageNote, submittedAt, verifiedAt, files}`, where
+`status` is `SUBMITTED`, `VERIFIED` (checked by the operator's staff) or `REJECTED` (the driver must resubmit), and
+each file has `{id, mime, size, path}`. Fetch a file with the same key at its `path`.
+
 ## Errors
 
 Every error is JSON: `{code, message, details?}`.
@@ -68,9 +98,9 @@ Every error is JSON: `{code, message, details?}`.
 | 400 | `BAD_REQUEST` / validation | Body or parameters invalid; unknown fields are rejected. |
 | 401 | `API_KEY_INVALID` | Missing, malformed, unknown or revoked key, or the client is deactivated. |
 | 403 | `CHANNEL_CLOSED` | The operator has switched the API channel off. |
-| 404 | `NOT_FOUND` | No order with that reference for your client. |
+| 404 | `NOT_FOUND`, `POD_NOT_AVAILABLE` | No order with that reference for your client, or no proof of delivery yet. |
 | 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE` | See above. |
-| 422 | `SERVICE_TYPE_DISABLED`, `NO_RATE`, `OVER_CAPACITY`, … | A business rule refused the order; the message says which. |
+| 422 | `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `NO_RATE`, `OVER_CAPACITY`, … | A business rule refused the order; the message says which. |
 | 429 | `RATE_LIMITED` | 300 requests a minute per key (the operator can change `RATE_LIMIT_PLATFORM_PER_MIN`), and the install's per-address limit on top; `Retry-After` says when to try again. |
 
 Settings are cached for up to 15 seconds in each API process, so switching the API channel off (or on) takes effect

@@ -72,6 +72,7 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | CHN-2 | Channel, platform and external reference on every order; idempotent create | Done | `platform.e2e` "returns the same order when a request is repeated", "refuses a different order that reuses a reference", "creates exactly one order when the same request arrives twice at once" |
 | CHN-3 | Platform API with per-client hashed keys | Done | `platform.e2e` clients-and-keys and authentication groups (11 tests); `docs/PLATFORM_API.md`. No admin screen yet (L11). |
 | CHN-5 | Per-channel rules | Not started | Comes with the fare engine (L4); today every channel prices from the customer's rate card. |
+| CHN-3b | What a marketplace adapter needs (task L1b): serviceability and quotes by PIN code, status events, proof of delivery, safe repeated cancel | Done | `platform.e2e` "adapter support" group (6 tests); `service-area.spec`; `docs/PLATFORM_API.md`. The service area is one city set in `serviceArea` until zones (L3). |
 | SVC-1 | Service type on each order, enabled per install | Partial | `platform.e2e` "refuses a service type the install does not sell"; `channels.spec`. The type is recorded and gated; same-city flows (zones, fares, dispatch) are L3–L8. |
 
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
@@ -90,8 +91,10 @@ are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-t
 7. **L8 — Real-time channel** (DSP-5, BKG-4).
 8. **L9 — Carrier adapters: framework, mock, Borzo** (CAR-1, CAR-3, CAR-4).
 9. **L10 — Customer booking web app with branding**; **L11 — console screens for the above**; **L19 — install kit**.
-10. Tasks that wait for an account or decision: L12 driver app (Play Console), L13 materials adapter (owner's go-ahead for that repository),
-    L14 Karnataka rule pack (lawyer), L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter.
+10. **L13 — materials marketplace adapter, in a fork of that repository** (go-ahead given 2 Dec 2026; L1b supplied the API it needs).
+11. Tasks that wait for an account or decision: L12 driver app (Play Console), L14 Karnataka rule pack (lawyer),
+    L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter. Status webhooks (L2) are built but each platform's URL
+    is configured only once the client confirms it with the business (owner, 2 Dec 2026).
 
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 
@@ -140,3 +143,4 @@ One line per run of `npm run verify` at the end of a task.
 |---|---|---|---|
 | 30 Nov 2026 | after `28528c3` | PASSED, 14 of 14 steps | API: 51 unit + 62 end-to-end tests. Web: 36 unit tests + browser journey (15 steps). Audit clean. Also run by hand: full container stack with the browser journey through nginx. |
 | 2 Dec 2026 | L1 (on `80d9bbf`) | PASSED, 14 of 14 steps | API: 63 unit + 86 end-to-end tests (24 new: `platform.e2e`, `ratelimit.e2e`). Web: 36 unit tests + browser journey. Audit clean. Gate run on Windows with dev databases on ports 55432/56379 and Playwright from `NODE_PATH`; smoke-step cleanup fixed for Windows. |
+| 2 Dec 2026 | L1b (on `2fa25ef`) | PASSED, 14 of 14 steps | API: 6 new unit tests (`service-area.spec`) and 6 new end-to-end tests (`platform.e2e` adapter-support group). Web unchanged; browser journey passed. Audit clean. |

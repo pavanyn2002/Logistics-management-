@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
-import { OrderChannel, OrderStatus, Prisma, Role } from '@prisma/client';
-import { IsBoolean, IsEnum, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { OrderChannel, OrderStatus, Prisma, Role, ServiceType } from '@prisma/client';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import * as path from 'node:path';
 import type { Response } from 'express';
 import { generateApiKey } from '../common/api-keys';
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles } from '../common/auth';
@@ -9,8 +11,11 @@ import { DomainError, conflict, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
-import { requestHash } from '../domain/channels';
+import { orderIntakeRefusal, requestHash } from '../domain/channels';
+import { lanePricePaise } from '../domain/money';
+import { PINCODE, PlatformMilestone, milestoneFor, servesPincode } from '../domain/service-area';
 import { OrderFieldsDto, OrdersService } from './orders';
+import { SettingsService } from './settings';
 
 /** A client may hold a few live keys at once so it can rotate without downtime. */
 const MAX_ACTIVE_KEYS_PER_CLIENT = 5;
@@ -46,12 +51,29 @@ class ExternalRefParam {
   @Matches(EXTERNAL_REF) ref: string;
 }
 
+class PodFileParam extends ExternalRefParam {
+  @IsUUID() fileId: string;
+}
+
+class ServiceabilityQuery {
+  @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode: string;
+  @Matches(PINCODE, { message: 'dropPincode must be a six-digit PIN code' }) dropPincode: string;
+  @IsOptional() @IsEnum(ServiceType) serviceType?: ServiceType;
+}
+
+class QuoteRequestDto extends ServiceabilityQuery {
+  @Type(() => Number) @IsInt() @Min(1) @Max(80000) weightKg: number;
+  /** Leave empty to get the smallest vehicle type that can carry the weight and has a rate. */
+  @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(6000) distanceKm?: number;
+}
+
 // ---------- what a platform is shown ----------
 
 const PLATFORM_ORDER_SELECT = {
   id: true, orderNo: true, externalRef: true, status: true, serviceType: true, pricePaise: true,
-  pickupName: true, pickupAddress: true, pickupCity: true, pickupState: true, pickupLat: true, pickupLng: true,
-  dropName: true, dropAddress: true, dropCity: true, dropState: true, dropLat: true, dropLng: true,
+  pickupName: true, pickupAddress: true, pickupCity: true, pickupState: true, pickupPincode: true, pickupLat: true, pickupLng: true,
+  dropName: true, dropAddress: true, dropCity: true, dropState: true, dropPincode: true, dropLat: true, dropLng: true,
   material: true, weightKg: true, packages: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
   externalRequestHash: true, createdAt: true, updatedAt: true,
   trips: {
@@ -63,6 +85,16 @@ const PLATFORM_ORDER_SELECT = {
 
 type PlatformOrderRow = Prisma.OrderGetPayload<{ select: typeof PLATFORM_ORDER_SELECT }>;
 
+export interface PlatformPlace { name: string; address: string; city: string; state: string; pincode: string | null; lat: number | null; lng: number | null }
+
+export interface PlatformEvent {
+  at: Date;
+  kind: 'ORDER_CREATED' | 'TRIP_STATUS' | 'ORDER_CANCELLED';
+  milestone: PlatformMilestone | 'created';
+  tripNo: string | null;
+  tripStatus: string | null;
+}
+
 export interface PlatformOrderView {
   id: string;
   orderNo: string;
@@ -70,8 +102,8 @@ export interface PlatformOrderView {
   status: OrderStatus;
   serviceType: string;
   pricePaise: number;
-  pickup: { name: string; address: string; city: string; state: string; lat: number | null; lng: number | null };
-  drop: { name: string; address: string; city: string; state: string; lat: number | null; lng: number | null };
+  pickup: PlatformPlace;
+  drop: PlatformPlace;
   material: string;
   weightKg: number;
   packages: number | null;
@@ -92,8 +124,8 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
   const trackingLive = t && t.status !== 'CANCELLED' && (!t.trackingExpiresAt || t.trackingExpiresAt > now);
   return {
     id: o.id, orderNo: o.orderNo, externalRef: o.externalRef, status: o.status, serviceType: o.serviceType, pricePaise: o.pricePaise,
-    pickup: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, state: o.pickupState, lat: o.pickupLat, lng: o.pickupLng },
-    drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, lat: o.dropLat, lng: o.dropLng },
+    pickup: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, state: o.pickupState, pincode: o.pickupPincode, lat: o.pickupLat, lng: o.pickupLng },
+    drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, pincode: o.dropPincode, lat: o.dropLat, lng: o.dropLng },
     material: o.material, weightKg: o.weightKg, packages: o.packages, vehicleType: o.vehicleType,
     reportingAt: o.reportingAt, expectedDeliveryAt: o.expectedDeliveryAt,
     trip: t ? { tripNo: t.tripNo, status: t.status, lrNumber: t.lrNumber, trackingUrl: trackingLive && publicBaseUrl ? `${publicBaseUrl}/track/${t.trackingToken}` : null } : null,
@@ -166,8 +198,118 @@ export class PlatformOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly orders: OrdersService,
+    private readonly settings: SettingsService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
+
+  /** Whether the install takes orders between two PIN codes. Refused with 403 while the API channel is closed. */
+  async serviceability(q: ServiceabilityQuery) {
+    const area = await this.openArea(q.serviceType);
+    const serviceable = servesPincode(area, q.pickupPincode) && servesPincode(area, q.dropPincode);
+    return { serviceable, city: serviceable ? area.city : null, transitDays: serviceable ? area.transitDays : null };
+  }
+
+  /**
+   * A price from the client's rate card for a trip inside the service area. Without a vehicle type, the smallest
+   * type that can carry the weight and has a rate wins. Lane rates are by city; inside the interim single-city area
+   * both ends are that city.
+   */
+  async quote(client: ApiClientPrincipal, dto: QuoteRequestDto) {
+    const area = await this.openArea(dto.serviceType);
+    if (!servesPincode(area, dto.pickupPincode) || !servesPincode(area, dto.dropPincode)) {
+      throw new DomainError('NOT_SERVICEABLE', 'Pickup or drop PIN code is outside the service area', 422);
+    }
+    const types = await this.candidateTypes(dto.weightKg, dto.vehicleType);
+    const now = new Date();
+    let needsDistance = false;
+    for (const t of types) {
+      const rate = await this.orders.findRate(client.customerId, area.city, area.city, t.code, now);
+      if (!rate) continue;
+      const pricePaise = lanePricePaise(rate.basis, rate.ratePaise, dto.weightKg, dto.distanceKm ?? null);
+      if (pricePaise == null) {
+        needsDistance = true;
+        continue;
+      }
+      return {
+        vehicleType: t.code, vehicleName: t.name, pricePaise, currency: 'INR' as const,
+        city: area.city, transitDays: area.transitDays, serviceType: dto.serviceType ?? ServiceType.INTERCITY_FTL,
+      };
+    }
+    if (needsDistance) throw new DomainError('DISTANCE_REQUIRED', 'The matching rate is priced per km; send distanceKm');
+    throw new DomainError('NO_RATE', 'No rate on your rate card for this weight in this city');
+  }
+
+  /** Status history, oldest first: the order's creation, each trip status change, and its cancellation. */
+  async events(client: ApiClientPrincipal, externalRef: string): Promise<{ items: PlatformEvent[] }> {
+    const row = await this.findRow(client.clientId, externalRef);
+    if (!row) throw notFound('Order');
+    const tripEvents = await this.prisma.tripEvent.findMany({
+      where: { type: 'STATE_CHANGE', trip: { orderId: row.id } },
+      select: { createdAt: true, toStatus: true, trip: { select: { tripNo: true } } },
+      orderBy: { createdAt: 'asc' },
+      take: 500,
+    });
+    const items: PlatformEvent[] = [
+      { at: row.createdAt, kind: 'ORDER_CREATED', milestone: 'created', tripNo: null, tripStatus: null },
+      ...tripEvents.map((e): PlatformEvent => ({ at: e.createdAt, kind: 'TRIP_STATUS', milestone: milestoneFor(e.toStatus), tripNo: e.trip.tripNo, tripStatus: e.toStatus })),
+    ];
+    // An order is cancelled only while no trip runs, so its last update is the cancellation.
+    if (row.status === 'CANCELLED') items.push({ at: row.updatedAt, kind: 'ORDER_CANCELLED', milestone: 'cancelled', tripNo: null, tripStatus: null });
+    return { items };
+  }
+
+  /** Proof of delivery for the order's latest trip that has one. Remarks and staff notes stay internal. */
+  async pod(client: ApiClientPrincipal, externalRef: string) {
+    const pod = await this.findPod(client, externalRef);
+    const files = pod.fileIds.length
+      ? await this.prisma.storedFile.findMany({ where: { id: { in: pod.fileIds } }, select: { id: true, mime: true, size: true } })
+      : [];
+    return {
+      tripNo: pod.trip.tripNo,
+      status: pod.verifiedAt ? 'VERIFIED' : pod.rejectedNote ? 'REJECTED' : 'SUBMITTED',
+      receiverName: pod.receiverName, otpVerified: pod.otpVerified, shortageNote: pod.shortageNote,
+      submittedAt: pod.submittedAt, verifiedAt: pod.verifiedAt,
+      files: files.map((f) => ({ ...f, path: `/platform/orders/${encodeURIComponent(externalRef)}/pod/files/${f.id}` })),
+    };
+  }
+
+  /** A POD photo or scan, only if it belongs to this order's proof of delivery. */
+  async podFile(client: ApiClientPrincipal, externalRef: string, fileId: string) {
+    const pod = await this.findPod(client, externalRef);
+    if (!pod.fileIds.includes(fileId)) throw notFound('File');
+    const file = await this.prisma.storedFile.findUnique({ where: { id: fileId } });
+    if (!file) throw notFound('File');
+    return { id: file.id, mime: file.mime, absolutePath: path.resolve(this.config.storageDir, file.path) };
+  }
+
+  private async candidateTypes(weightKg: number, vehicleType?: string) {
+    if (!vehicleType) {
+      return this.prisma.vehicleType.findMany({ where: { payloadKg: { gte: weightKg } }, orderBy: [{ payloadKg: 'asc' }, { code: 'asc' }] });
+    }
+    const t = await this.prisma.vehicleType.findUnique({ where: { code: vehicleType } });
+    if (!t) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${vehicleType}"`);
+    if (weightKg > t.payloadKg) throw new DomainError('OVER_CAPACITY', `${weightKg} kg is more than a ${t.name} can carry (${t.payloadKg} kg)`);
+    return [t];
+  }
+
+  private async findPod(client: ApiClientPrincipal, externalRef: string) {
+    const row = await this.findRow(client.clientId, externalRef);
+    if (!row) throw notFound('Order');
+    const pod = await this.prisma.pod.findFirst({
+      where: { trip: { orderId: row.id } },
+      include: { trip: { select: { tripNo: true } } },
+      orderBy: { submittedAt: 'desc' },
+    });
+    if (!pod) throw new DomainError('POD_NOT_AVAILABLE', 'No proof of delivery has been submitted for this order yet', 404);
+    return pod;
+  }
+
+  private async openArea(serviceType?: ServiceType) {
+    const s = await this.settings.get();
+    const refusal = orderIntakeRefusal(s, OrderChannel.API, serviceType ?? ServiceType.INTERCITY_FTL);
+    if (refusal) throw new DomainError(refusal.code, refusal.message, refusal.code === 'CHANNEL_CLOSED' ? 403 : 422);
+    return s.serviceArea;
+  }
 
   /**
    * Idempotent by (client, externalRef): the same request again returns the original order;
@@ -216,6 +358,8 @@ export class PlatformOrdersService {
   async cancel(client: ApiClientPrincipal, externalRef: string) {
     const row = await this.findRow(client.clientId, externalRef);
     if (!row) throw notFound('Order');
+    // Cancelling twice is fine: a retry after a lost response must not fail.
+    if (row.status === 'CANCELLED') return this.view(row);
     await this.orders.cancel(row.id);
     return this.get(client, externalRef);
   }
@@ -300,5 +444,36 @@ export class PlatformOrdersController {
   @Post('orders/:ref/cancel')
   cancel(@Param() p: ExternalRefParam, @CurrentClient() client: ApiClientPrincipal) {
     return this.platform.cancel(client, p.ref);
+  }
+
+  @Get('serviceability')
+  serviceability(@Query() q: ServiceabilityQuery) {
+    return this.platform.serviceability(q);
+  }
+
+  @Post('quotes')
+  @HttpCode(200)
+  quote(@Body() dto: QuoteRequestDto, @CurrentClient() client: ApiClientPrincipal) {
+    return this.platform.quote(client, dto);
+  }
+
+  @Get('orders/:ref/events')
+  events(@Param() p: ExternalRefParam, @CurrentClient() client: ApiClientPrincipal) {
+    return this.platform.events(client, p.ref);
+  }
+
+  @Get('orders/:ref/pod')
+  pod(@Param() p: ExternalRefParam, @CurrentClient() client: ApiClientPrincipal) {
+    return this.platform.pod(client, p.ref);
+  }
+
+  @Get('orders/:ref/pod/files/:fileId')
+  async podFile(@Param() p: PodFileParam, @CurrentClient() client: ApiClientPrincipal, @Res() res: Response) {
+    const file = await this.platform.podFile(client, p.ref, p.fileId);
+    res.setHeader('Content-Type', file.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `inline; filename="${file.id}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.sendFile(file.absolutePath);
   }
 }

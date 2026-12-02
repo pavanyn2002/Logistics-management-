@@ -7,6 +7,7 @@ import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { orderIntakeRefusal } from '../domain/channels';
+import { PINCODE } from '../domain/service-area';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
 import { SettingsService } from './settings';
@@ -33,12 +34,14 @@ export class OrderFieldsDto {
   @IsString() @MinLength(2) @MaxLength(300) pickupAddress: string;
   @IsString() @MinLength(2) @MaxLength(80) pickupCity: string;
   @Matches(STATE) pickupState: string;
+  @IsOptional() @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode?: string;
   @IsOptional() @IsLatitude() pickupLat?: number;
   @IsOptional() @IsLongitude() pickupLng?: number;
   @IsString() @MinLength(2) @MaxLength(160) dropName: string;
   @IsString() @MinLength(2) @MaxLength(300) dropAddress: string;
   @IsString() @MinLength(2) @MaxLength(80) dropCity: string;
   @Matches(STATE) dropState: string;
+  @IsOptional() @Matches(PINCODE, { message: 'dropPincode must be a six-digit PIN code' }) dropPincode?: string;
   @IsOptional() @IsLatitude() dropLat?: number;
   @IsOptional() @IsLongitude() dropLng?: number;
   @IsOptional() @IsString() @Length(10, 15) consigneePhone?: string;
@@ -160,9 +163,9 @@ export class OrdersService {
         data: {
           orderNo, customerId: dto.customerId,
           pickupName: dto.pickupName, pickupAddress: dto.pickupAddress, pickupCity: dto.pickupCity.trim(), pickupState: dto.pickupState,
-          pickupLat: dto.pickupLat, pickupLng: dto.pickupLng,
+          pickupPincode: dto.pickupPincode, pickupLat: dto.pickupLat, pickupLng: dto.pickupLng,
           dropName: dto.dropName, dropAddress: dto.dropAddress, dropCity: dto.dropCity.trim(), dropState: dto.dropState,
-          dropLat: dto.dropLat, dropLng: dto.dropLng, consigneePhone,
+          dropPincode: dto.dropPincode, dropLat: dto.dropLat, dropLng: dto.dropLng, consigneePhone,
           material: dto.material, weightKg: dto.weightKg, packages: dto.packages, declaredValueRupees: dto.declaredValueRupees ?? 0,
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
