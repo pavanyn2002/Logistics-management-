@@ -14,7 +14,7 @@ export interface AppConfig {
   trustProxyHops: number;
   /** Public address of the web app, used to build tracking links in messages. */
   publicBaseUrl: string;
-  rateLimit: { globalPerMin: number; enabled: boolean };
+  rateLimit: { globalPerMin: number; platformPerKeyPerMin: number; enabled: boolean };
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -56,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     publicBaseUrl: (env.PUBLIC_BASE_URL ?? '').replace(/\/+$/, ''),
     rateLimit: {
       globalPerMin: Number(env.RATE_LIMIT_GLOBAL_PER_MIN ?? 600),
+      platformPerKeyPerMin: Number(env.RATE_LIMIT_PLATFORM_PER_MIN ?? 300),
       enabled: env.RATE_LIMIT_ENABLED !== 'false',
     },
   };

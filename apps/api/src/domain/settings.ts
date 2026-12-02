@@ -11,6 +11,10 @@ export interface AppSettings {
   /** Waiting time allowed at each end before detention becomes billable. Set these from your contracts. */
   detention: { freeHoursPickup: number; freeHoursDrop: number };
   notifications: { milestones: boolean; expiryReminders: boolean };
+  /** Which order channels accept new orders (PRD CHN-1). Booking and upload take effect when those channels are built. */
+  channels: { consoleEnabled: boolean; apiEnabled: boolean; bookingEnabled: boolean; uploadEnabled: boolean };
+  /** Which service types this install sells (PRD SVC-1). */
+  serviceTypes: { intercityFtl: boolean; cityOnDemand: boolean; cityScheduled: boolean };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -23,4 +27,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
+  channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
+  serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
 };

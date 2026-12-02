@@ -200,6 +200,8 @@ export class PartiesService {
       await tx.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
       await tx.user.updateMany({ where: { partyId: id }, data: { active: false, phone: null, email: null, name: 'Erased' } });
       await tx.consent.updateMany({ where: { partyId: id, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
+      // A platform that booked on this customer's account stops working too.
+      await tx.apiClient.updateMany({ where: { customerId: id }, data: { active: false } });
       const party = await tx.party.update({
         where: { id },
         data: {

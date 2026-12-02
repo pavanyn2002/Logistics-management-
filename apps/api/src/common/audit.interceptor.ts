@@ -1,10 +1,10 @@
 import { CallHandler, ExecutionContext, Injectable, Logger, NestInterceptor } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Observable, tap } from 'rxjs';
-import type { AuthUser } from './auth';
+import type { ApiClientPrincipal, AuthUser } from './auth';
 import { PrismaService } from './prisma.service';
 
-const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar']);
+const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret']);
 
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== 'object' || depth > 4) return value;
@@ -23,7 +23,7 @@ export class AuditInterceptor implements NestInterceptor {
   constructor(private readonly prisma: PrismaService) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const req = context.switchToHttp().getRequest<Request & { user?: AuthUser }>();
+    const req = context.switchToHttp().getRequest<Request & { user?: AuthUser; apiClient?: ApiClientPrincipal }>();
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next.handle();
     // High-volume telemetry is not an auditable business action.
     if (req.path.endsWith('/locations')) return next.handle();
@@ -32,8 +32,8 @@ export class AuditInterceptor implements NestInterceptor {
       this.prisma.auditLog
         .create({
           data: {
-            actorId: req.user?.id ?? null,
-            actorRole: req.user?.role ?? null,
+            actorId: req.user?.id ?? req.apiClient?.clientId ?? null,
+            actorRole: req.user?.role ?? (req.apiClient ? 'API_CLIENT' : null),
             method: req.method,
             path: req.path.slice(0, 300),
             statusCode,

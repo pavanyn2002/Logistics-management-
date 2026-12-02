@@ -20,6 +20,7 @@ It is self-hosted: one VM, Docker Compose, nginx in front.
 | [docs/COMPLIANCE.md](docs/COMPLIANCE.md) | Indian regulations that apply and what the product does about each |
 | [docs/PLAN.md](docs/PLAN.md) | Phases, timeline, team, registrations, risks |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Installing, securing, backing up and updating on your own VM |
+| [docs/PLATFORM_API.md](docs/PLATFORM_API.md) | How an e-commerce site or marketplace books through the API |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | What is built, what is not, known gaps, and the regression gate history |
 
 ## Try it

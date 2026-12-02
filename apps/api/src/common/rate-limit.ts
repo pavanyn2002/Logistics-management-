@@ -108,6 +108,8 @@ export class RateLimitGuard implements CanActivate {
 
     // Mobile networks put thousands of phones behind one address, so a logged-in caller is counted
     // by who they are; only anonymous traffic is counted by address.
+    // An API key is not trusted here (it is checked later, in AuthGuard), so key-bearing traffic is counted by
+    // address; the per-key platform limit is applied after the key is verified.
     const userId = this.verifiedUserId(req);
     const caller = userId ? `u:${userId}` : `ip:${ip}`;
 

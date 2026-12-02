@@ -64,6 +64,16 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | — | Self-hosted deployment | Partial | Both images built and the whole stack run in a sandbox: migrations, login, uploads on the read-only container, nginx over HTTP and HTTPS (self-signed), edge limits, backup and restore, and the browser journey through nginx. **Not yet run on a real VM**, and `enable-tls.sh` (Let's Encrypt) is untested because it needs a real domain. |
 | — | Web app: staff console, driver/supplier view, tracking page | Done | `apps/web/e2e/smoke.mjs` drives order-to-cash through the browser on every gate run; 36 unit tests. See Known gaps for what the screens do not cover. |
 
+### Release 1 (PRD 0.2 §5.14–5.22)
+
+| PRD ID | Requirement | Status | Proof / what is missing |
+|---|---|---|---|
+| CHN-1 | Channels switched on or off in admin | Partial | `platform.e2e` "refuses orders while the API channel is closed", "marks staff orders as console orders and can be switched off"; `channels.spec`. Console and API work; the booking and upload switches exist but those channels are not built yet (L5, CHN-7). No admin screen yet (L11). |
+| CHN-2 | Channel, platform and external reference on every order; idempotent create | Done | `platform.e2e` "returns the same order when a request is repeated", "refuses a different order that reuses a reference", "creates exactly one order when the same request arrives twice at once" |
+| CHN-3 | Platform API with per-client hashed keys | Done | `platform.e2e` clients-and-keys and authentication groups (11 tests); `docs/PLATFORM_API.md`. No admin screen yet (L11). |
+| CHN-5 | Per-channel rules | Not started | Comes with the fare engine (L4); today every channel prices from the customer's rate card. |
+| SVC-1 | Service type on each order, enabled per install | Partial | `platform.e2e` "refuses a service type the install does not sell"; `channels.spec`. The type is recorded and gated; same-city flows (zones, fares, dispatch) are L3–L8. |
+
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
 ## Next up
@@ -71,17 +81,16 @@ Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1, tasks L1–L19; the requirements
 are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-task skill.
 
-1. **L1 — Order channels, service types, platform API clients and idempotent order intake** (CHN-1, CHN-2, CHN-3, CHN-5, SVC-1).
-2. **L2 — Outbox and signed status webhooks** (CHN-4).
-3. **L3 — Cities, zones and vehicle catalogue** (SVC-2, SVC-3).
-4. **L4 — Fare engine and quotes** (FARE-1 to FARE-4).
-5. **L5 — Customer booking API, cash orders and driver cash-in-hand** (BKG-1, BKG-2, BKG-5, BKG-6, PAY-1).
-6. **L6 — Driver presence and live positions** (DSP-1).
-7. **L7 — Auto-dispatch and atomic driver acceptance** (DSP-2 to DSP-4; closes SRC-2).
-8. **L8 — Real-time channel** (DSP-5, BKG-4).
-9. **L9 — Carrier adapters: framework, mock, Borzo** (CAR-1, CAR-3, CAR-4).
-10. **L10 — Customer booking web app with branding**; **L11 — console screens for the above**; **L19 — install kit**.
-11. Tasks that wait for an account or decision: L12 driver app (Play Console), L13 materials adapter (owner's go-ahead for that repository),
+1. **L2 — Outbox and signed status webhooks** (CHN-4).
+2. **L3 — Cities, zones and vehicle catalogue** (SVC-2, SVC-3).
+3. **L4 — Fare engine and quotes** (FARE-1 to FARE-4).
+4. **L5 — Customer booking API, cash orders and driver cash-in-hand** (BKG-1, BKG-2, BKG-5, BKG-6, PAY-1).
+5. **L6 — Driver presence and live positions** (DSP-1).
+6. **L7 — Auto-dispatch and atomic driver acceptance** (DSP-2 to DSP-4; closes SRC-2).
+7. **L8 — Real-time channel** (DSP-5, BKG-4).
+8. **L9 — Carrier adapters: framework, mock, Borzo** (CAR-1, CAR-3, CAR-4).
+9. **L10 — Customer booking web app with branding**; **L11 — console screens for the above**; **L19 — install kit**.
+10. Tasks that wait for an account or decision: L12 driver app (Play Console), L13 materials adapter (owner's go-ahead for that repository),
     L14 Karnataka rule pack (lawyer), L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter.
 
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
@@ -120,6 +129,8 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 6 | Web build | A person logging in correctly several times was locked out | Successful logins counted towards the lockout | `auth.e2e` "does not count successful logins towards the lockout" |
 | 7 | Stack test | The install-to-home-screen manifest was served with the wrong content type | nginx had no type for `.webmanifest` | Checked by hand through nginx; no automated test |
 | 8 | Gate | Dependency audit flagged two high-severity advisories in libraries used by the database migration tool | The tool pins old versions | Patched versions pinned in the root `package.json` `overrides`; the audit step of the gate |
+| 9 | Review of L1 | A made-up but well-formed API key header gave each request its own rate-limit bucket, so rotating fake keys escaped the per-address limit | The limiter trusted the key's shape before the key was verified | `ratelimit.e2e` "counts made-up API keys by address"; per-key limit now applied after verification ("limits each verified platform key on its own") |
+| 10 | Review of L1 | A platform kept reading and cancelling orders after its customer was suspended or erased | The key check looked at the key and client, not the customer | `platform.e2e` "cuts off a platform when its customer is suspended or erased"; erasure also deactivates the customer's API clients |
 
 ## Gate history
 
@@ -128,3 +139,4 @@ One line per run of `npm run verify` at the end of a task.
 | Date | Commit | Result | Notes |
 |---|---|---|---|
 | 30 Nov 2026 | after `28528c3` | PASSED, 14 of 14 steps | API: 51 unit + 62 end-to-end tests. Web: 36 unit tests + browser journey (15 steps). Audit clean. Also run by hand: full container stack with the browser journey through nginx. |
+| 2 Dec 2026 | L1 (on `80d9bbf`) | PASSED, 14 of 14 steps | API: 63 unit + 86 end-to-end tests (24 new: `platform.e2e`, `ratelimit.e2e`). Web: 36 unit tests + browser journey. Audit clean. Gate run on Windows with dev databases on ports 55432/56379 and Playwright from `NODE_PATH`; smoke-step cleanup fixed for Windows. |

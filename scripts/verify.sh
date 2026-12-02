@@ -92,8 +92,19 @@ smoke() {
   fi
   kill "$api_pid" "$web_pid" 2>/dev/null
   pkill -P "$api_pid" 2>/dev/null; pkill -P "$web_pid" 2>/dev/null
+  stop_port 3100; stop_port 4174
   wait "$api_pid" "$web_pid" 2>/dev/null
   return $rc
+}
+
+# On Windows (Git Bash) killing the subshell leaves the node child running, holding the port and the Prisma
+# engine file, so the next gate run fails. Stop whatever still listens on the smoke ports. No-op elsewhere.
+stop_port() {
+  command -v taskkill >/dev/null 2>&1 || return 0
+  local pid
+  for pid in $(netstat -ano 2>/dev/null | awk -v p=":$1" '$2 ~ p"$" && $4 == "LISTENING" {print $5}' | sort -u); do
+    taskkill //F //PID "$pid" >/dev/null 2>&1
+  done
 }
 
 echo "Regression gate — $(git rev-parse --short HEAD 2>/dev/null || echo 'no commit') on $(git branch --show-current 2>/dev/null)"

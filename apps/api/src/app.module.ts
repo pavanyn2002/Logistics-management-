@@ -15,6 +15,7 @@ import { Notifier } from './modules/notify';
 import { AlertsController, AlertsService, ComplianceController, ReportsController } from './modules/ops';
 import { OrdersController, OrdersService } from './modules/orders';
 import { PartiesController, PartiesService } from './modules/parties';
+import { ApiClientsController, ApiClientsService, PlatformOrdersController, PlatformOrdersService } from './modules/platform';
 import { SeedService } from './modules/seed.service';
 import { SettingsController, SettingsService } from './modules/settings';
 import { SourcingController, SourcingService } from './modules/sourcing';
@@ -27,12 +28,13 @@ import { VehiclesController } from './modules/vehicles';
   controllers: [
     AuthController, UsersController, PartiesController, VehiclesController, FilesController, DocumentsController,
     OrdersController, SourcingController, TripsController, FinanceController, ComplianceController, AlertsController,
-    ReportsController, SettingsController,
+    ReportsController, SettingsController, ApiClientsController, PlatformOrdersController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
+    ApiClientsService, PlatformOrdersService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

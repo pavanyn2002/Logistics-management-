@@ -1,13 +1,15 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { OrderStatus, Prisma, RateBasis, Role } from '@prisma/client';
+import { OrderChannel, OrderStatus, Prisma, RateBasis, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { orderIntakeRefusal } from '../domain/channels';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
+import { SettingsService } from './settings';
 
 const STATE = /^[0-9]{2}$/;
 
@@ -25,8 +27,8 @@ class LaneRateQuery {
   @IsOptional() @IsUUID() customerId?: string;
 }
 
-class CreateOrderDto {
-  @IsUUID() customerId: string;
+/** Order fields every channel sends. The customer and price come from the channel (staff pick them; a platform is tied to one customer). */
+export class OrderFieldsDto {
   @IsString() @MinLength(2) @MaxLength(160) pickupName: string;
   @IsString() @MinLength(2) @MaxLength(300) pickupAddress: string;
   @IsString() @MinLength(2) @MaxLength(80) pickupCity: string;
@@ -50,12 +52,31 @@ class CreateOrderDto {
   @IsDateString() reportingAt: string;
   @IsOptional() @IsDateString() expectedDeliveryAt?: string;
   @IsOptional() @IsInt() @Min(1) @Max(6000) distanceKm?: number;
+  @IsOptional() @IsString() @MaxLength(500) notes?: string;
+  /** Defaults to intercity full truck load, the only type release 0 sold. */
+  @IsOptional() @IsEnum(ServiceType) serviceType?: ServiceType;
+}
+
+class CreateOrderDto extends OrderFieldsDto {
+  @IsUUID() customerId: string;
   /** Leave empty to price from the customer's lane rate card. */
   @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) pricePaise?: number;
-  @IsOptional() @IsString() @MaxLength(500) notes?: string;
+}
+
+export type NewOrderInput = OrderFieldsDto & { customerId: string; pricePaise?: number };
+
+/** Who is creating the order and through which channel (PRD CHN-2). */
+export interface OrderSource {
+  channel: OrderChannel;
+  /** Staff user id, or the API client id for API orders. */
+  createdById: string;
+  apiClientId?: string;
+  externalRef?: string;
+  externalRequestHash?: string;
 }
 class OrderQuery extends PageQuery {
   @IsOptional() @IsEnum(OrderStatus) status?: OrderStatus;
+  @IsOptional() @IsEnum(OrderChannel) channel?: OrderChannel;
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsString() @MaxLength(60) q?: string;
 }
@@ -70,7 +91,10 @@ class QuoteQuery {
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+  ) {}
 
   async findRate(customerId: string, originCity: string, destCity: string, vehicleType: string, at: Date) {
     return this.prisma.laneRate.findFirst({
@@ -91,7 +115,11 @@ export class OrdersService {
     return { found: true as const, rate, pricePaise: lanePricePaise(rate.basis, rate.ratePaise, q.weightKg, q.distanceKm ?? null) };
   }
 
-  async create(dto: CreateOrderDto, user: AuthUser) {
+  async create(dto: NewOrderInput, source: OrderSource) {
+    const serviceType = dto.serviceType ?? ServiceType.INTERCITY_FTL;
+    const refusal = orderIntakeRefusal(await this.settings.get(), source.channel, serviceType);
+    if (refusal) throw new DomainError(refusal.code, refusal.message, refusal.code === 'CHANNEL_CLOSED' ? 403 : 422);
+
     const [customer, type] = await Promise.all([
       this.prisma.party.findUnique({ where: { id: dto.customerId } }),
       this.prisma.vehicleType.findUnique({ where: { code: dto.vehicleType } }),
@@ -137,7 +165,9 @@ export class OrdersService {
           dropLat: dto.dropLat, dropLng: dto.dropLng, consigneePhone,
           material: dto.material, weightKg: dto.weightKg, packages: dto.packages, declaredValueRupees: dto.declaredValueRupees ?? 0,
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
-          reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes, createdById: user.id,
+          reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
+          channel: source.channel, serviceType, apiClientId: source.apiClientId, externalRef: source.externalRef,
+          externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
       });
     });
@@ -146,6 +176,7 @@ export class OrdersService {
   async list(q: OrderQuery) {
     const where: Prisma.OrderWhereInput = {
       ...(q.status ? { status: q.status } : {}),
+      ...(q.channel ? { channel: q.channel } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}),
       ...(q.q ? { OR: [{ orderNo: { contains: q.q, mode: 'insensitive' } }, { pickupCity: { contains: q.q, mode: 'insensitive' } }, { dropCity: { contains: q.q, mode: 'insensitive' } }] } : {}),
     };
@@ -218,7 +249,7 @@ export class OrdersController {
   @Post('orders')
   @Roles(Role.ADMIN, Role.OPS)
   create(@Body() dto: CreateOrderDto, @CurrentUser() user: AuthUser) {
-    return this.orders.create(dto, user);
+    return this.orders.create(dto, { channel: OrderChannel.CONSOLE, createdById: user.id });
   }
 
   @Get('orders')

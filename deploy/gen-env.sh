@@ -49,6 +49,8 @@ TRUST_PROXY_HOPS=1
 
 # Requests per minute allowed per logged-in user (or per address when not logged in).
 RATE_LIMIT_GLOBAL_PER_MIN=600
+# Requests a minute per platform API key (after the key is verified).
+RATE_LIMIT_PLATFORM_PER_MIN=300
 # One-time-code requests allowed per address per 10 minutes.
 RATE_LIMIT_OTP_PER_IP=30
 

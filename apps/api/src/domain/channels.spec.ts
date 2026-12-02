@@ -1,0 +1,80 @@
+import { apiKeyTag, generateApiKey, hashApiKey, looksLikeApiKey } from '../common/api-keys';
+import { canonicalJson, orderIntakeRefusal, requestHash } from './channels';
+import { DEFAULT_SETTINGS } from './settings';
+
+const base = { channels: DEFAULT_SETTINGS.channels, serviceTypes: DEFAULT_SETTINGS.serviceTypes };
+
+describe('order intake by channel and service type', () => {
+  it('keeps release 0 behaviour by default: console open, intercity open', () => {
+    expect(orderIntakeRefusal(base, 'CONSOLE', 'INTERCITY_FTL')).toBeNull();
+  });
+
+  it('starts with the API, booking and upload channels closed', () => {
+    for (const ch of ['API', 'BOOKING', 'UPLOAD']) {
+      expect(orderIntakeRefusal(base, ch, 'INTERCITY_FTL')?.code).toBe('CHANNEL_CLOSED');
+    }
+  });
+
+  it('refuses a closed console', () => {
+    const s = { ...base, channels: { ...base.channels, consoleEnabled: false } };
+    expect(orderIntakeRefusal(s, 'CONSOLE', 'INTERCITY_FTL')).toEqual({ code: 'CHANNEL_CLOSED', message: expect.stringContaining('staff console') });
+  });
+
+  it('refuses a service type the install does not sell, and allows it once enabled', () => {
+    const open = { ...base, channels: { ...base.channels, apiEnabled: true } };
+    expect(orderIntakeRefusal(open, 'API', 'CITY_ON_DEMAND')?.code).toBe('SERVICE_TYPE_DISABLED');
+    const sells = { ...open, serviceTypes: { ...open.serviceTypes, cityOnDemand: true } };
+    expect(orderIntakeRefusal(sells, 'API', 'CITY_ON_DEMAND')).toBeNull();
+  });
+
+  it('checks the channel before the service type', () => {
+    expect(orderIntakeRefusal(base, 'API', 'CITY_SCHEDULED')?.code).toBe('CHANNEL_CLOSED');
+  });
+
+  it('fails closed on unknown channels and service types', () => {
+    expect(orderIntakeRefusal(base, 'FAX', 'INTERCITY_FTL')?.code).toBe('CHANNEL_CLOSED');
+    expect(orderIntakeRefusal(base, 'CONSOLE', 'AIR')?.code).toBe('SERVICE_TYPE_DISABLED');
+  });
+
+  it('treats a non-boolean setting as closed', () => {
+    const s = { ...base, channels: { ...base.channels, apiEnabled: 'yes' as unknown as boolean } };
+    expect(orderIntakeRefusal(s, 'API', 'INTERCITY_FTL')?.code).toBe('CHANNEL_CLOSED');
+  });
+});
+
+describe('request fingerprint', () => {
+  it('ignores key order and undefined values', () => {
+    expect(canonicalJson({ b: 1, a: { d: [1, 2], c: undefined, e: 'x' } })).toBe('{"a":{"d":[1,2],"e":"x"},"b":1}');
+    expect(requestHash({ a: 1, b: 2 })).toBe(requestHash({ b: 2, a: 1, c: undefined }));
+  });
+
+  it('changes when any value changes', () => {
+    expect(requestHash({ weightKg: 900 })).not.toBe(requestHash({ weightKg: 901 }));
+    expect(requestHash({ a: [1, 2] })).not.toBe(requestHash({ a: [2, 1] }));
+  });
+});
+
+describe('API keys', () => {
+  it('generates distinct keys with the documented shape and stores only a hash', () => {
+    const a = generateApiKey();
+    const b = generateApiKey();
+    expect(a.key).toMatch(/^lms_[A-Za-z0-9]{8}_[A-Za-z0-9_-]{43}$/);
+    expect(a.key.startsWith(`lms_${a.prefix}_`)).toBe(true);
+    expect(a.key).not.toBe(b.key);
+    expect(a.hash).toBe(hashApiKey(a.key));
+    expect(a.hash).not.toContain(a.key.slice(13));
+  });
+
+  it('recognises only well-formed keys', () => {
+    expect(looksLikeApiKey(generateApiKey().key)).toBe(true);
+    for (const bad of ['', 'lms_short_x', 'Bearer abc', `lms_ABCDEFGH_${'a'.repeat(42)}`, `xyz_ABCDEFGH_${'a'.repeat(43)}`]) {
+      expect(looksLikeApiKey(bad)).toBe(false);
+    }
+  });
+
+  it('tags a key for rate limiting without revealing it', () => {
+    const k = generateApiKey().key;
+    expect(apiKeyTag(k)).toHaveLength(24);
+    expect(k).not.toContain(apiKeyTag(k));
+  });
+});

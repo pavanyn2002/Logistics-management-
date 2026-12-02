@@ -141,6 +141,7 @@ model Party {
   supplyTrips Trip[]       @relation("TripSupplier")
   settlements Settlement[]
   invoices    Invoice[]
+  apiClients  ApiClient[]
 
   @@index([phone])
   @@index([parentId])
@@ -275,6 +276,21 @@ model LaneRate {
   @@index([customerId, originCity, destCity, vehicleType])
 }
 
+/// Where an order came from (PRD CHN-2).
+enum OrderChannel {
+  CONSOLE
+  API
+  BOOKING
+  UPLOAD
+}
+
+/// What kind of movement the order is (PRD SVC-1).
+enum ServiceType {
+  INTERCITY_FTL
+  CITY_ON_DEMAND
+  CITY_SCHEDULED
+}
+
 enum OrderStatus {
   OPEN
   ASSIGNED
@@ -314,14 +330,59 @@ model Order {
   pricePaise          Int
   status              OrderStatus @default(OPEN)
   notes               String?
+  channel             OrderChannel @default(CONSOLE)
+  serviceType         ServiceType  @default(INTERCITY_FTL)
+  /// Set for orders created through the platform API; with externalRef it makes a repeated create idempotent.
+  apiClientId         String?
+  apiClient           ApiClient?   @relation(fields: [apiClientId], references: [id])
+  externalRef         String?
+  /// Hash of the request that created the order, to tell a true retry from a different order reusing a reference.
+  externalRequestHash String?
+  /// A staff user id, or the API client id when channel is API.
   createdById         String
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
   offers              Offer[]
   trips               Trip[]
 
+  @@unique([apiClientId, externalRef])
   @@index([customerId])
   @@index([status])
+  @@index([apiClientId, createdAt])
+}
+
+// ---------- platform integrations ----------
+
+/// A platform (e-commerce site, marketplace) that books orders through the API on behalf of one customer account.
+model ApiClient {
+  id          String   @id @default(uuid())
+  name        String
+  customerId  String
+  customer    Party    @relation(fields: [customerId], references: [id])
+  active      Boolean  @default(true)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  keys        ApiKey[]
+  orders      Order[]
+
+  @@index([customerId])
+}
+
+/// An API key. Only a SHA-256 hash is stored; the key itself is shown once when created.
+model ApiKey {
+  id          String    @id @default(uuid())
+  clientId    String
+  client      ApiClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  label       String
+  prefix      String    @unique
+  keyHash     String    @unique
+  createdById String
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+
+  @@index([clientId])
 }
 
 enum OfferStatus {

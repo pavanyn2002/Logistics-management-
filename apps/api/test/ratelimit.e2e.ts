@@ -1,3 +1,6 @@
+import { randomBytes } from 'crypto';
+import { generateApiKey } from '../src/common/api-keys';
+import { SettingsService } from '../src/modules/settings';
 import { Ctx, start } from './helpers';
 
 describe('rate limiting', () => {
@@ -6,12 +9,21 @@ describe('rate limiting', () => {
 
   beforeAll(async () => {
     process.env.RATE_LIMIT_GLOBAL_PER_MIN = '25';
+    process.env.RATE_LIMIT_PLATFORM_PER_MIN = '5';
     ctx = await start();
     admin = await ctx.staff('ADMIN');
   });
   afterAll(async () => {
     process.env.RATE_LIMIT_GLOBAL_PER_MIN = '100000';
+    delete process.env.RATE_LIMIT_PLATFORM_PER_MIN;
     await ctx.close();
+  });
+
+  it('counts made-up API keys by address, so rotating fake keys does not escape the limit', async () => {
+    const fake = () => `lms_AAAAAAAA_${randomBytes(32).toString('base64url')}`;
+    const res = await Promise.all(Array.from({ length: 30 }, () => ctx.api().get('/platform/orders').set('X-Forwarded-For', '10.7.7.7').set('X-Api-Key', fake())));
+    expect(res.filter((r) => r.status === 401)).toHaveLength(25);
+    expect(res.filter((r) => r.status === 429)).toHaveLength(5);
   });
 
   it('throttles anonymous traffic per address and tells the client when to retry', async () => {
@@ -60,5 +72,19 @@ describe('rate limiting', () => {
     const spoof = (fake: string) => ctx.api().get('/public/track/nope').set('X-Forwarded-For', `${fake}, 10.9.9.9`);
     const res = await Promise.all(Array.from({ length: 30 }, (_, i) => spoof(`1.2.3.${i}`)));
     expect(res.filter((r) => r.status === 429)).toHaveLength(5);
+  });
+  // Last in the file: it builds its data straight in the database so it spends none of the low global limit.
+  it('limits each verified platform key on its own', async () => {
+    await ctx.prisma.setting.upsert({ where: { key: 'channels' }, create: { key: 'channels', value: { apiEnabled: true } }, update: { value: { apiEnabled: true } } });
+    ctx.app.get(SettingsService).clearCache();
+    const customer = await ctx.prisma.party.create({ data: { kind: 'ORG', roles: ['CUSTOMER'], name: 'Busy platform customer', status: 'ACTIVE' } });
+    const client = await ctx.prisma.apiClient.create({ data: { name: 'Busy platform', customerId: customer.id, createdById: admin.id } });
+    const k = generateApiKey();
+    await ctx.prisma.apiKey.create({ data: { clientId: client.id, label: 'k', prefix: k.prefix, keyHash: k.hash, createdById: admin.id } });
+    const res = await Promise.all(Array.from({ length: 8 }, (_, i) => ctx.api().get('/platform/orders').set('X-Forwarded-For', `10.8.0.${i + 1}`).set('X-Api-Key', k.key)));
+    expect(res.filter((r) => r.status === 200)).toHaveLength(5);
+    const limited = res.filter((r) => r.status === 429);
+    expect(limited).toHaveLength(3);
+    expect(Number(limited[0].headers['retry-after'])).toBeGreaterThan(0);
   });
 });
