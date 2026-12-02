@@ -8,10 +8,13 @@ cd "$(dirname "$0")/.."
 FAST=0
 [ "${1:-}" = "--fast" ] && FAST=1
 
-export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgresql://lms:lms@127.0.0.1:5432/lms_test}"
-export TEST_REDIS_URL="${TEST_REDIS_URL:-redis://127.0.0.1:6379/15}"
-SMOKE_DB="${SMOKE_DATABASE_URL:-postgresql://lms:lms@127.0.0.1:5432/lms_smoke}"
-SHADOW_DB="${SHADOW_DATABASE_URL:-postgresql://lms:lms@127.0.0.1:5432/lms_shadow}"
+# Ports of the local dev databases (deploy/docker-compose.dev.yml). Override when 5432/6379 are taken.
+PG_PORT="${LMS_PG_PORT:-5432}"
+REDIS_PORT="${LMS_REDIS_PORT:-6379}"
+export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgresql://lms:lms@127.0.0.1:$PG_PORT/lms_test}"
+export TEST_REDIS_URL="${TEST_REDIS_URL:-redis://127.0.0.1:$REDIS_PORT/15}"
+SMOKE_DB="${SMOKE_DATABASE_URL:-postgresql://lms:lms@127.0.0.1:$PG_PORT/lms_smoke}"
+SHADOW_DB="${SHADOW_DATABASE_URL:-postgresql://lms:lms@127.0.0.1:$PG_PORT/lms_shadow}"
 
 declare -a NAMES=() RESULTS=()
 FAILED=0
@@ -39,7 +42,7 @@ need_services() {
   node -e "
     const net=require('net');
     const check=(port)=>new Promise((res,rej)=>{const s=net.connect(port,'127.0.0.1');s.on('connect',()=>{s.end();res()});s.on('error',rej);setTimeout(()=>rej(new Error('timeout')),2000)});
-    Promise.all([check(5432),check(6379)]).catch(()=>{console.error('Postgres (5432) and Redis (6379) must be running locally.\nStart them with:  docker compose -f deploy/docker-compose.dev.yml up -d');process.exit(1)});
+    Promise.all([check($PG_PORT),check($REDIS_PORT)]).catch(()=>{console.error('Postgres ($PG_PORT) and Redis ($REDIS_PORT) must be running locally.\nStart them with:  docker compose -f deploy/docker-compose.dev.yml up -d');process.exit(1)});
   "
 }
 
@@ -71,7 +74,7 @@ smoke() {
   ensure_db "$SMOKE_DB" || return 1
   local api_log="$LOG_DIR/smoke-api.log" web_log="$LOG_DIR/smoke-web.log" rc=0
   (cd apps/api && DATABASE_URL="$SMOKE_DB" npx prisma migrate deploy) || return 1
-  ( cd apps/api && NODE_ENV=development PORT=3100 DATABASE_URL="$SMOKE_DB" REDIS_URL="redis://127.0.0.1:6379/14" \
+  ( cd apps/api && NODE_ENV=development PORT=3100 DATABASE_URL="$SMOKE_DB" REDIS_URL="redis://127.0.0.1:$REDIS_PORT/14" \
       JWT_SECRET="smoke-secret-smoke-secret-smoke-secret-12" DATA_ENCRYPTION_KEY="$(node -e "console.log(Buffer.alloc(32,9).toString('base64'))")" \
       STORAGE_DIR="$LOG_DIR/storage" OTP_DEV_ECHO=true ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='ChangeMe!12345' \
       RATE_LIMIT_GLOBAL_PER_MIN=100000 RATE_LIMIT_OTP_PER_IP=100000 node dist/main.js >"$api_log" 2>&1 ) &

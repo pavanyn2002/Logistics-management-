@@ -1,13 +1,14 @@
 # Local development databases only.  Usage:  docker compose -f deploy/docker-compose.dev.yml up -d
-# Matches apps/api/.env.example and the test defaults.
+# Matches apps/api/.env.example and the test defaults. Set LMS_PG_PORT / LMS_REDIS_PORT
+# (and the same for scripts/verify.sh) when 5432 or 6379 is already taken on your machine.
 name: lms-dev
 services:
   postgres:
     image: postgres:16-alpine
     environment: { POSTGRES_USER: lms, POSTGRES_PASSWORD: lms, POSTGRES_DB: lms_dev }
-    ports: ["127.0.0.1:5432:5432"]
+    ports: ["127.0.0.1:${LMS_PG_PORT:-5432}:5432"]
     volumes:
       - ./dev-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
   redis:
     image: redis:7-alpine
-    ports: ["127.0.0.1:6379:6379"]
+    ports: ["127.0.0.1:${LMS_REDIS_PORT:-6379}:6379"]
