@@ -34,7 +34,7 @@ client can open; the code is built and tested against a mock until then.
 | L10 | Customer booking web app with per-install branding | BKG-2 to BKG-7 | — |
 | L11 | Console screens: channels, API clients, webhook log, fares, zones, dispatch board | CHN, FARE, SVC, DSP | — |
 | L12 | Native Android driver app (React Native/Expo): background location, offers, trip flow, offline queue | DSP-1, DSP-4, RTE-3 | Play Console account |
-| L13 | Adapter for the materials marketplace's `LogisticsProvider` port, in a fork of that repository (owner, 2 Dec 2026: fork so the three products sell alone or bundled; see `docs/BUNDLE.md`). Polls events until webhooks (L2) are wired | CHN-3, CHN-4 | — (go-ahead given 2 Dec 2026) |
+| L13 | Adapter for the materials marketplace's `LogisticsProvider` port, in a fork of that repository (built 2 Dec 2026: `materials-commerce-platform-logistics`) (owner, 2 Dec 2026: fork so the three products sell alone or bundled; see `docs/BUNDLE.md`). Polls events until webhooks (L2) are wired | CHN-3, CHN-4 | — (go-ahead given 2 Dec 2026) |
 | L14 | Bengaluru and Karnataka rule pack: entry windows, gig-worker welfare fee per payout, state thresholds, platform-worker register | CTY-1 to CTY-3, GIG-1 | Lawyer's confirmation of the rule values |
 | L15 | SMS and WhatsApp provider adapter (drivers cannot log in on a production install without it) | CTL-3 | Account, DLT registration |
 | L16 | Online payments adapter with webhooks, refunds and daily reconciliation | PAY-2, PAY-3 | Payment aggregator account |
