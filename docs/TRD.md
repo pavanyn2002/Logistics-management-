@@ -545,6 +545,18 @@ one hour before the planned start.
   inbound carrier webhook is verified, stored as a `CarrierEvent`, and moved through `TripsService.move`
   like any other status change, so customers and platforms see one consistent stream.
 
+**As built (L7, 3 Dec 2026).** `Dispatch` is one row per order (status `SEARCHING`, `OFFERED`, `ASSIGNED`, `FAILED`,
+`STOPPED`; radius step, offers made, start, next run, outcome) and `DriverOffer` one row per driver asked (vehicle,
+distance, earning and its rule, expiry, status). The engine is a two-second timer reading the database: it expires
+offers, ends searches whose order closed, starts searches for open orders of the service types switched on (from
+`leadMinutes` before pickup, and again when a dispatched trip is cancelled), and advances due searches. An advance
+finds candidates without locks (`PresenceService.nearby`, leaving out drivers already asked or holding an offer, then
+the same vehicle, cash-limit and compliance checks as a manual assignment), then under the order's advisory lock
+(`dispatch:<orderId>`) checks the search has not moved and writes the offer to the first candidate whose
+`driver-offer:<id>` try-lock it gets and who holds no open offer. Accepting takes the order lock, flips the offer from
+`OFFERED` only while unexpired, and calls `SourcingService.assign` in the same transaction; a refusal there marks the
+offer `FAILED` with the reason and moves on. The fallback is the staff queue (`FAILED`); carriers join it with L9.
+
 ### 16.8 Scaling path (Bengaluru, then India)
 
 | Stage | Load per install | Shape |

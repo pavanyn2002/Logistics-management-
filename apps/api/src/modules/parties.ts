@@ -188,7 +188,7 @@ export class PartiesService {
   async exportData(id: string) {
     const party = await this.prisma.party.findUnique({ where: { id }, include: { documents: true, consents: true, vehicles: true } });
     if (!party) throw notFound('Party');
-    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence] = await Promise.all([
+    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence, driverOffers] = await Promise.all([
       this.prisma.trip.findMany({ where: { driverId: id }, select: { tripNo: true, status: true, plannedStartAt: true, plannedEndAt: true } }),
       this.prisma.trip.findMany({ where: { supplierId: id }, select: { tripNo: true, status: true, hirePricePaise: true } }),
       this.prisma.user.findMany({ where: { partyId: id }, select: { name: true, phone: true, email: true, role: true, active: true, createdAt: true } }),
@@ -203,8 +203,13 @@ export class PartiesService {
       this.prisma.cashCollection.findMany({ where: { driverId: id }, select: { amountPaise: true, outstandingPaise: true, collectedAt: true, trip: { select: { tripNo: true } } } }),
       this.prisma.cashDeposit.findMany({ where: { driverId: id }, select: { amountPaise: true, mode: true, reference: true, createdAt: true } }),
       this.prisma.driverPresence.findMany({ where: { driverId: id }, select: { vehicleType: true, onlineAt: true, offlineAt: true, offlineReason: true }, orderBy: { onlineAt: 'desc' }, take: 5000 }),
+      this.prisma.driverOffer.findMany({ where: { driverId: id }, select: { orderId: true, vehicleId: true, status: true, distanceM: true, earningPaise: true, offeredAt: true, respondedAt: true }, orderBy: { offeredAt: 'desc' }, take: 5000 }),
     ]);
-    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence };
+    // What an agency is paid stays with the agency: its drivers' offers carry no earning.
+    const offerVehicles = await this.prisma.vehicle.findMany({ where: { id: { in: [...new Set(driverOffers.map((o) => o.vehicleId))] } }, select: { id: true, ownerId: true } });
+    const ownerOf = new Map(offerVehicles.map((v) => [v.id, v.ownerId]));
+    const offers = driverOffers.map(({ vehicleId, ...o }) => ({ ...o, earningPaise: ownerOf.get(vehicleId) === id ? o.earningPaise : null }));
+    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence, driverOffers: offers };
   }
 
   /** Erasure request: blank personal details but keep the financial and transport records the law requires. */

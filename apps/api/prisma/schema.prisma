@@ -526,12 +526,86 @@ model Order {
   updatedAt           DateTime         @updatedAt
   offers              Offer[]
   trips               Trip[]
+  dispatch            Dispatch?
+  driverOffers        DriverOffer[]
 
   @@unique([apiClientId, externalRef])
   @@index([customerId])
   @@index([status])
   @@index([apiClientId, createdAt])
   @@index([cityId, createdAt])
+}
+
+// ---------- auto-dispatch (PRD DSP-2 to DSP-4; TRD 16.7) ----------
+
+enum DispatchStatus {
+  SEARCHING
+  OFFERED
+  ASSIGNED
+  FAILED
+  STOPPED
+}
+
+enum DriverOfferStatus {
+  OFFERED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  WITHDRAWN
+  /// Accepted, but the trip could not be created (the driver became busy, a document lapsed).
+  FAILED
+}
+
+/// The search for a driver for one order: offers one driver at a time, widening the radius, until one accepts.
+model Dispatch {
+  id          String         @id @default(uuid())
+  orderId     String         @unique
+  order       Order          @relation(fields: [orderId], references: [id])
+  status      DispatchStatus @default(SEARCHING)
+  /// Index into the dispatch.radiusStepsM setting.
+  radiusStep  Int            @default(0)
+  offersMade  Int            @default(0)
+  /// When this search (or its restart) began; offers before it do not count against it.
+  startedAt   DateTime       @default(now())
+  /// When the engine looks at a waiting search again.
+  nextRunAt   DateTime       @default(now())
+  endedAt     DateTime?
+  /// Why it ended: ACCEPTED, ASSIGNED_BY_STAFF, NO_DRIVER, MAX_OFFERS, NO_EARNING_RULE, NO_PICKUP_POSITION, ORDER_CLOSED or STOPPED.
+  outcome     String?
+  /// The staff user who started or restarted it; null when it started on its own.
+  startedById String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  offers      DriverOffer[]
+
+  @@index([status, nextRunAt])
+}
+
+/// One order offered to one online driver, to accept or decline before it expires.
+model DriverOffer {
+  id            String            @id @default(uuid())
+  dispatchId    String
+  dispatch      Dispatch          @relation(fields: [dispatchId], references: [id])
+  orderId       String
+  order         Order             @relation(fields: [orderId], references: [id])
+  driverId      String
+  vehicleId     String
+  /// From the driver's position to the pickup when offered.
+  distanceM     Int
+  /// What the trip pays the vehicle owner (the driver earning rule); the hire price when accepted.
+  earningPaise  Int
+  /// The earning rule that gave earningPaise; copied to the trip when accepted.
+  earningRuleId String?
+  status        DriverOfferStatus @default(OFFERED)
+  offeredAt     DateTime          @default(now())
+  expiresAt     DateTime
+  respondedAt   DateTime?
+  /// Why an accepted offer failed, or why it was withdrawn.
+  note          String?
+
+  @@index([dispatchId, offeredAt])
+  @@index([driverId, status])
+  @@index([status, expiresAt])
 }
 
 // ---------- platform integrations ----------

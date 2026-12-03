@@ -137,7 +137,8 @@ export class SourcingService {
   }
 
   /** The compliance gate. Creates the trip only if every blocking rule passes or an authorised person overrides. */
-  async assign(orderId: string, dto: AssignDto, user: AuthUser, tx?: Tx) {
+  /** `from` is for callers that priced the hire from an earning rule themselves (auto-dispatch offers). */
+  async assign(orderId: string, dto: AssignDto, user: AuthUser, tx?: Tx, from?: { earningRuleId: string | null }) {
     const settings = await this.settings.get();
     const run = async (db: Tx) => {
       const order = await db.order.findUnique({ where: { id: orderId } });
@@ -177,7 +178,7 @@ export class SourcingService {
         override = { byId: user.id, byName: user.name, reason: dto.overrideReason, at: new Date().toISOString(), failedRules: failed.map((f) => f.ruleCode) };
       }
 
-      const hire = dto.hirePricePaise != null ? { hirePricePaise: dto.hirePricePaise, earningRuleId: null } : await this.fares.hireFromEarningRule(order);
+      const hire = dto.hirePricePaise != null ? { hirePricePaise: dto.hirePricePaise, earningRuleId: from?.earningRuleId ?? null } : await this.fares.hireFromEarningRule(order);
 
       const claimed = await db.order.updateMany({ where: { id: orderId, status: 'OPEN' }, data: { status: 'ASSIGNED' } });
       if (claimed.count !== 1) throw new DomainError('ORDER_NOT_OPEN', 'Order was assigned by someone else', 409);

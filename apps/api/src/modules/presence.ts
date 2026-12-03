@@ -306,9 +306,10 @@ export class PresenceService {
   /**
    * Online, fresh drivers of the vehicle type within the radius of a point, nearest first, leaving out anyone whose
    * driver or vehicle is on an active trip (TRD 16.4). Dispatch filters further (compliance, cash limit). Looks further
-   * out when the nearest are all unusable; removes members whose live entry is gone or says otherwise.
+   * out when the nearest are all unusable; removes members whose live entry is gone or says otherwise. `exclude` leaves
+   * drivers out before the limit applies (dispatch: those already asked, or holding another offer).
    */
-  async nearby(q: { lat: number; lng: number; vehicleType: string; radiusM: number; limit?: number; cityId?: string | null }): Promise<NearbyDriver[]> {
+  async nearby(q: { lat: number; lng: number; vehicleType: string; radiusM: number; limit?: number; cityId?: string | null; exclude?: ReadonlySet<string> }): Promise<NearbyDriver[]> {
     const cityId = q.cityId ?? (await this.cityIdAt(q.lat, q.lng));
     if (!cityId) return [];
     const key = geoKey(cityId, q.vehicleType);
@@ -317,7 +318,7 @@ export class PresenceService {
     let count = limit * 3;
     for (;;) {
       const raw = (await this.r.geosearch(key, 'FROMLONLAT', q.lng, q.lat, 'BYRADIUS', q.radiusM, 'm', 'ASC', 'COUNT', count, 'WITHDIST')) as [string, string][];
-      const found = await this.freeAmong(raw, key, cityId, q.vehicleType, Date.now() - presence.timeoutSec * 1000);
+      const found = (await this.freeAmong(raw, key, cityId, q.vehicleType, Date.now() - presence.timeoutSec * 1000)).filter((x) => !q.exclude?.has(x.driverId));
       if (found.length >= limit || raw.length < count || count >= MAX_SCAN) return found.slice(0, limit);
       count = Math.min(count * 4, MAX_SCAN);
     }

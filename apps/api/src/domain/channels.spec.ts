@@ -136,6 +136,12 @@ describe('setting values', () => {
     expect(settingGroupProblem('presence', { pingIntervalSec: 10, timeoutSec: 60 })).toBeNull();
     expect(settingGroupProblem('presence', { pingIntervalSec: 120, timeoutSec: 60 })).toMatch(/twice/);
     expect(settingGroupProblem('fares', { quoteTtlMinutes: 1 })).toBeNull();
+    // Dispatch: radius steps grow, within bounds.
+    expect(settingGroupProblem('dispatch', DEFAULT_SETTINGS.dispatch)).toBeNull();
+    expect(settingGroupProblem('dispatch', { radiusStepsM: [] })).toMatch(/1 to 6/);
+    expect(settingGroupProblem('dispatch', { radiusStepsM: [4000, 2000] })).toMatch(/grow/);
+    expect(settingGroupProblem('dispatch', { radiusStepsM: [50, 2000] })).toMatch(/100 to 50,000/);
+    expect(settingGroupProblem('dispatch', { radiusStepsM: [1000.5] })).toMatch(/whole/);
     expect(settingValueProblem('cash', 'driverCashLimitPaise', -1)).toMatch(/at least 0/);
     expect(settingValueProblem('cash', 'driverCashLimitPaise', 0)).toBeNull();
   });

@@ -41,6 +41,21 @@ export interface AppSettings {
    * is not offered orders (PRD DSP-1).
    */
   presence: { pingIntervalSec: number; timeoutSec: number };
+  /** Auto-dispatch (PRD DSP-2, DSP-3). Off by default: staff assign by hand until a service type is switched on. */
+  dispatch: {
+    autoCityOnDemand: boolean;
+    autoCityScheduled: boolean;
+    /** How long before the pickup time the search starts. */
+    leadMinutes: number;
+    /** The search radius, widened step by step when nobody nearer can take the order. */
+    radiusStepsM: number[];
+    offerTimeoutSec: number;
+    maxOffers: number;
+    /** How long to keep searching before handing the order to staff. */
+    searchMinutes: number;
+    /** How long to wait before looking again when nobody is free. */
+    retrySec: number;
+  };
   /** How far from the pickup or drop point a driver may be when marking arrival before it is flagged. */
   tracking: { geofenceRadiusM: number };
   /** Waiting time allowed at each end before detention becomes billable. Set these from your contracts. */
@@ -68,6 +83,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00 },
   alerts: { documentExpiryDays: [30, 15, 7, 1], staleTrackingMinutes: 60 },
   presence: { pingIntervalSec: 10, timeoutSec: 60 },
+  dispatch: {
+    autoCityOnDemand: false, autoCityScheduled: false, leadMinutes: 45, radiusStepsM: [2000, 4000, 7000],
+    offerTimeoutSec: 30, maxOffers: 10, searchMinutes: 10, retrySec: 20,
+  },
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
@@ -96,6 +115,11 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'fares.citySpeedKmph': { min: 5, max: 80 },
   'presence.pingIntervalSec': { min: 3, max: 300 },
   'presence.timeoutSec': { min: 15, max: 3600 },
+  'dispatch.leadMinutes': { min: 5, max: 1440 },
+  'dispatch.offerTimeoutSec': { min: 10, max: 300 },
+  'dispatch.maxOffers': { min: 1, max: 100 },
+  'dispatch.searchMinutes': { min: 1, max: 240 },
+  'dispatch.retrySec': { min: 5, max: 300 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };
@@ -106,6 +130,12 @@ export function settingGroupProblem(group: string, values: Record<string, unknow
     const { pingIntervalSec, timeoutSec } = values as { pingIntervalSec: number; timeoutSec: number };
     // Leave room for one lost ping, or every driver is swept offline between two pings.
     if (timeoutSec < 2 * pingIntervalSec) return 'timeoutSec must be at least twice pingIntervalSec';
+  }
+  if (group === 'dispatch') {
+    const steps = values.radiusStepsM as number[];
+    if (steps.length < 1 || steps.length > 6) return 'radiusStepsM needs 1 to 6 steps';
+    if (steps.some((m) => !Number.isInteger(m) || m < 100 || m > 50_000)) return 'radiusStepsM steps are whole metres from 100 to 50,000';
+    if (steps.some((m, i) => i > 0 && m <= steps[i - 1])) return 'radiusStepsM must grow step by step';
   }
   return null;
 }

@@ -1,6 +1,6 @@
 # Driver API
 
-The calls the driver app makes beyond the trip flow (PRD DSP-1; task L6, 3 Dec 2026). The app itself is task L12.
+The calls the driver app makes beyond the trip flow (PRD DSP-1 to DSP-4; tasks L6 and L7, 3 Dec 2026). The app itself is task L12.
 All paths are under `/api/v1`. Errors use the usual body `{code, message, details?}`.
 
 Drivers sign in with the partner OTP (`POST /auth/otp/request`, `POST /auth/otp/verify`). An owner-driver's login has
@@ -27,6 +27,25 @@ the supplier role; an agency's own login (no driver role) cannot go online.
 - A driver silent for `presence.timeoutSec` seconds (60 by default) is taken offline. Coordinates must be numbers.
 - Limits: going online 30 times per 10 minutes, pings 60 per minute, per login.
 
+## Offers (PRD DSP-2 to DSP-4; task L7)
+
+When auto-dispatch is on, an online, free driver near a pickup is offered the order, one driver at a time.
+
+| Call | Answer |
+|---|---|
+| `GET /dispatch/offers` | The driver's open offers: `{id, expiresAt, distanceM, vehicleId, vehicleRegNo, earningPaise, order: {orderNo, serviceType, vehicleType, reportingAt, paymentMode, material, weightKg, packages, pickupAddress, pickupPincode, pickupLat, pickupLng, dropAddress, dropPincode, dropLat, dropLng}}` |
+| `POST /dispatch/offers/:id/accept` | `{tripId, tripNo}`: the trip is assigned to the driver and the offered vehicle. |
+| `POST /dispatch/offers/:id/decline` | `{declined: true}`; the next driver is asked at once. |
+
+- An offer lasts `dispatch.offerTimeoutSec` seconds (30 by default). Accepting after that, or after it was withdrawn
+  (the order was cancelled, assigned by staff, or the search stopped), gives `409 OFFER_CLOSED`.
+- Accepting runs the same checks as a staff assignment. If one fails (the driver is now on another trip, a document
+  lapsed, staff assigned the order a moment earlier), the answer is `409 OFFER_FAILED` with `details.reason`, and the
+  order goes to the next driver.
+- `earningPaise` is what the trip pays (the driver earning rule). An agency's driver sees `null`: the pay goes to the
+  agency. The customer's price, names and phone numbers are never in an offer.
+- Another driver's offer answers `404`. Accept and decline are limited to 30 a minute per login.
+
 ## For staff
 
 | Call | Who | What |
@@ -37,6 +56,24 @@ the supplier role; an agency's own login (no driver role) cannot go online.
 
 Suspending a driver takes them offline; suspending an agency takes its drivers offline and keeps them out of its
 vehicles; erasing a driver removes their live position. The online history (times only) is in the party export.
+
+Auto-dispatch:
+
+| Call | Who | What |
+|---|---|---|
+| `GET /dispatch?status=` | admin, operations | Searches, newest first (`SEARCHING`, `OFFERED`, `ASSIGNED`, `FAILED`, `STOPPED`). |
+| `GET /orders/:id/dispatch` | admin, operations | One order's search with every offer and the driver's name. |
+| `POST /orders/:id/dispatch/start` | admin, operations | Starts a search for an open order with a pickup position, or restarts one that ended (`409 DISPATCH_RUNNING` while one runs). |
+| `POST /orders/:id/dispatch/stop` | admin, operations | Stops a running search and withdraws its offer. |
+
+A search ends `FAILED` with `outcome` `NO_DRIVER` (search time over), `MAX_OFFERS`, `NO_EARNING_RULE` or
+`NO_PICKUP_POSITION`; the order stays open for staff to assign by hand. It ends `ASSIGNED` (`ACCEPTED` or
+`ASSIGNED_BY_STAFF`) or `STOPPED` (`STOPPED`, `ORDER_CLOSED`).
+
+Settings (`PUT /settings/dispatch`): `autoCityOnDemand`, `autoCityScheduled` (both off by default), `leadMinutes`
+(search starts this long before pickup, 45), `radiusStepsM` (1–6 growing steps of 100–50,000 m; `[2000, 4000, 7000]`),
+`offerTimeoutSec` (30), `maxOffers` (10), `searchMinutes` (10), `retrySec` (20, the wait before looking again when
+nobody is free).
 
 Settings (`PUT /settings/presence`): `pingIntervalSec` 3–300, `timeoutSec` 15–3600, and the timeout must be at least
 twice the interval.
