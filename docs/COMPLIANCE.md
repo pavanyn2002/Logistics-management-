@@ -91,6 +91,19 @@ accountant to confirm against the Gazette before go-live. None of this is legal 
 | Google Maps Platform | Truck routing not offered for India | Geocoding/autocomplete only |
 | Ola Maps | No truck profile; 100k free calls per API per month from 1 Sep 2026 | Optional geocoding |
 
+### 0.5a Added 3 Dec 2026: consumer rules, gig-worker duties and carriage
+
+Research on 3 Dec 2026, read against PRD 0.3. ⚠ Each item is for the client's lawyer before go-live.
+
+| Item | What it requires | Source | Product action |
+|---|---|---|---|
+| Consumer Protection (E-Commerce) Rules, 2020, r.4 | Legal name, address and customer-care contact shown; a grievance officer named with contact; complaints acknowledged within 48 hours and resolved within a month; **no cancellation charge on consumers unless the entity bears a similar charge when it cancels** (r.4(8)); no pre-ticked consent for add-ons; refunds in reasonable time | [Rule text (secondary copy)](https://www.legitquest.com/act/consumer-protection-e-commerce-rules-2020/91C8) | BKG-10, CTL-6, FARE-5 |
+| Guidelines for Prevention and Regulation of Dark Patterns, 2023 | 13 banned patterns (false urgency, basket sneaking, drip pricing, forced action and others); the consumer authority's 5 Jun 2025 advisory asked platforms, ride-hailing included, to self-audit and declare; notices issued over "advance tip" prompts | [Business Standard](https://www.business-standard.com/industry/news/ccpa-dark-patterns-advisory-online-platforms-125060800474_1.html), [Deccan Herald](https://www.deccanherald.com/business/companies/ccpa-issues-notice-to-uber-over-advance-tips-for-faster-service-3551391) (news) | BKG-10 release check; any tip or surge (FARE-6) feature reviewed first |
+| Karnataka Platform-based Gig Workers Act, 2025 — duties beyond the fee | s.12 contract states the right to refuse tasks, 14 days' notice of changes; s.13 information on automated parameters in Kannada or English, guarded against discrimination; s.14 listed deactivation grounds, written reasons, natural justice; s.15 pay at least weekly with reasons for deductions; s.16 adequate rest; ss.17–18 grievance information and a human contact; s.21 transaction reports to the State system; s.22 internal dispute committee, action report within 14 days, then the Board | [Act text (PRS)](https://prsindia.org/files/bills_acts/acts_states/karnataka/2025/Act72of2025KA.pdf) | GIG-2, RTE-8; DSP-6 acceptance-rate ranking held back until the lawyer confirms |
+| Carriage by Road Act, 2007 — consignor's choice of risk | Liability capped (ten times the freight) unless a higher value is declared at a higher risk rate; the consignor should see the cap before booking (see §2.1) | [Porter's insurance FAQ](https://porter.in/insurance-faq) (an operator's statement, not the Rules) | BKG-12, SAF-6 |
+| DPDP Rules, 2025 — further duties | Verifiable parental consent for children (Rule 10); nomination (s.14); a published grievance response time | [Rule 10 text](https://www.dpdpa.com/dpdparules/rule10.html); ⚠ the rest unverified | CMP-9 |
+| Income-tax Act, 2025 — e-commerce operator TDS | 0.1% TDS by an e-commerce operator, relevant when the client delivers in that tax mode | ⚠ for the CA | TAX-3 |
+
 ### 0.6 Questions for the client's lawyer and chartered accountant
 
 1. Tax mode for same-city bookings: GTA with consignment notes, e-commerce-operator delivery service under s.9(5), or plain vehicle hire — and for platform orders of goods sold through an e-commerce operator (07/2026 change).
@@ -100,6 +113,8 @@ accountant to confirm against the Gazette before go-live. None of this is legal 
 5. Whether handing loads to other carriers makes the client an agent needing a licence under MV Act s.93.
 6. Whether goods delivery on private-plate two-wheelers is allowed at all.
 7. Annexure V choice (5% or 18%) for FY 2027-28, due by 31 Mar 2027.
+8. (3 Dec 2026) Wording of the driver terms, deactivation grounds and the automated-decision notice under the Karnataka Act (ss.12–14), and whether acceptance rate may affect dispatch ranking at all.
+9. (3 Dec 2026) Cancellation fee and the matching credit under r.4(8), the liability cap and declared-value wording, and the restricted-goods list.
 
 ## 1. Vehicle and driver — Motor Vehicles Act, 1988 and Central Motor Vehicles Rules, 1989
 

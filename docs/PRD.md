@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 0.2 |
-| Date | 2 Dec 2026 |
+| Version | 0.3 |
+| Date | 3 Dec 2026 (0.3: release 1 additions from a comparison with similar products and a review of consumer, gig-worker and carriage rules; rows marked "(0.3)") |
 | Status | Direction set by the owner on 2 Dec 2026 (section 2). Release 0 (intercity back office) is built; release 1 is the Bengaluru same-city pilot. |
 | Change | 0.2: one install per client company; orders from configurable channels (platforms, customer booking, staff); own drivers, agencies and third-party carriers; Bengaluru same-city goods first. New sections 5.14–5.21. |
 | Related | [TRD](TRD.md) · [Compliance](COMPLIANCE.md) · [Plan](PLAN.md) · [Progress](PROGRESS.md) |
@@ -118,6 +118,7 @@ Priority: **P0** = release 1 (MVP), **P1** = release 2, **P2** = release 3 or la
 | ONB-8 | Background and police verification through a vendor; court-record check. Required for passenger drivers. | P1 |
 | ONB-9 | Supplier scorecard: on-time rate, damage claims, document hygiene, cancellations. Feeds assignment ranking. | P1 |
 | ONB-10 | Bulk onboarding by spreadsheet for agencies with large fleets. | P1 |
+| ONB-11 | (0.3) Selfie check when a driver goes online and at random, with a person reviewing before any block; duplicate driver accounts found by licence, bank account or face. | P1 |
 
 ### 5.2 Customers, contracts and rates
 
@@ -170,6 +171,11 @@ This is the core of the "direct or agency" model.
 | TRP-8 | Breakdown, accident and transshipment workflow: replace vehicle, new LR annexure, e-way bill Part B update, customer notice. | P1 |
 | TRP-9 | In-trip expense claims from the driver with photo proof: loading labour, repairs, police and RTO, parking. | P1 |
 | TRP-10 | Shareable tracking link for customer and consignee, no login needed, expiring at trip close. | P0 |
+| TRP-11 | (0.3) **Pickup handover code**: the sender gives the driver a code at pickup; loading cannot be marked without it except by a logged staff override. | P0 |
+| TRP-12 | (0.3) **Arrival check** (extends TRP-5): arrival is accepted only within a set distance of the site (default 200 m) and with a position under 90 seconds old; otherwise refused unless staff override it. Positions from mock-location or tampered devices are flagged and not trusted. | P0 |
+| TRP-13 | (0.3) Preset messages between the driver and the customer or consignee on a live trip ("I'm outside", "Gate 2"), in each person's language; no phone numbers exchanged. | P0 |
+| TRP-14 | (0.3) Failed delivery: receiver not available after the waiting time, so the goods are held or returned to the pickup, with a return charge from the fare rules and the customer told. | P1 |
+| TRP-15 | (0.3) Change the drop after booking: the fare is recalculated and shown for acceptance, and the driver is told. | P1 |
 
 ### 5.6 Routes and tracking
 
@@ -182,7 +188,7 @@ This is the core of the "direct or agency" model.
 | RTE-5 | Alerts: route deviation, long stoppage, night halt in a risky zone, over-speed, harsh events, device tamper, e-way bill about to expire, likely late delivery. | P0 core set |
 | RTE-6 | Planned halts: suggest fuel stations, rest stops and safe parking on the route. | P2 |
 | RTE-7 | Multi-stop sequence optimisation with time windows and capacity. | P2 |
-| RTE-8 | Driving-hours monitor: warn when continuous or daily driving passes the configured limit; suggest rest; record for audit. | P1 |
+| RTE-8 | Driving-hours monitor: warn when continuous or daily driving passes the configured limit; suggest rest; record for audit. The Karnataka gig-worker Act 2025 (s.16) asks for adequate rest; this becomes P0 once the State prescribes the standard. | P1 |
 
 ### 5.7 Trip finance
 
@@ -215,6 +221,7 @@ Detailed rules are in [COMPLIANCE.md](COMPLIANCE.md). The product requirements:
 | CMP-6 | Traffic challan lookup per vehicle, with attribution to the trip and driver. | P2 |
 | CMP-7 | Privacy: consent capture in the driver's language, purpose-wise; location tracking only during an active trip unless separately consented; data-subject requests (access, correction, erasure, grievance). | P0 |
 | CMP-8 | Gig and platform worker records needed for social-security contribution returns and e-Shram reporting. | P1 |
+| CMP-9 | (0.3) DPDP extras: an age declaration for individual customers and verifiable parental consent for minors (Rule 10), nomination of another person (s.14), and a published grievance response time. ⚠ verify; core duties apply from May 2027. | P1 |
 
 ### 5.9 Safety and driver welfare
 
@@ -225,6 +232,7 @@ Detailed rules are in [COMPLIANCE.md](COMPLIANCE.md). The product requirements:
 | SAF-3 | Driver score from over-speeding, harsh braking, night driving and rest compliance; used for coaching and incentives. | P2 |
 | SAF-4 | Insurance tracking for driver and goods (transit insurance by customer or by us). | P1 |
 | SAF-5 | Grievance channel for drivers with ticket tracking and resolution time limits. | P1 |
+| SAF-6 | (0.3) Customer damage and loss claims: intake with photos and POD notes, the liability cap from the declared value and risk chosen (BKG-12), settlement, and a certificate of facts for the customer's insurer. | P1 |
 
 ### 5.10 Control tower and notifications
 
@@ -234,6 +242,9 @@ Detailed rules are in [COMPLIANCE.md](COMPLIANCE.md). The product requirements:
 | CTL-2 | Exception queue with owner, due time and escalation. | P0 |
 | CTL-3 | Notifications by push, WhatsApp, SMS and IVR call, in the recipient's language. | P0 (push, WhatsApp, SMS), P1 (IVR) |
 | CTL-4 | Customer milestone notifications: vehicle placed, dispatched, delayed, delivered. | P0 |
+| CTL-5 | (0.3) **Masked calling**: customer or consignee and driver call each other through a voice provider's virtual number, only while the trip is live; calls are logged (who, when, how long), not recorded unless the client switches recording on with notice. | P0 |
+| CTL-6 | (0.3) **Customer help per booking**: tickets for fare disputes, damage, driver misconduct and lost items, acknowledged within 48 hours and resolved within a month, with the grievance officer shown (Consumer Protection (E-Commerce) Rules 2020, r.4). | P0 |
+| CTL-7 | (0.3) **Languages**: English, Hindi and Kannada for customer and driver messages, the booking app, the driver app and consent text; each person's preferred language is kept. More languages are added as translation files. | P0 |
 
 ### 5.11 Analytics
 
@@ -264,6 +275,7 @@ Only after assumption A2 is revisited and licences are in hand.
 | ADM-2 | Full audit log of who did what and when, exportable. | P0 |
 | ADM-3 | Masters: vehicle types, materials, locations and geofences, branches, charge heads, deduction reasons. | P0 |
 | ADM-4 | Multi-branch operations with branch-wise LR and invoice series. | P1 |
+| ADM-5 | (0.3) Demo mode on a non-production install: simulated drivers go online, accept offers and move, for sales demos and staff training. Refused in production. | P1 |
 
 ### 5.14 Order channels
 
@@ -296,9 +308,10 @@ Only after assumption A2 is revisited and licences are in hand.
 | FARE-2 | Quote with a line-by-line breakdown and an expiry; a booking made inside the expiry keeps the quoted fare. Waiting and tolls are added at trip end. | P0 |
 | FARE-3 | Contract customers keep lane rate cards (CUS-2); the channel rule (CHN-5) decides which pricing applies. | P0 |
 | FARE-4 | Driver earning rule per vehicle type: share of fare, or fixed plus per km; the operator's commission is recorded and flows into settlement. | P0 |
-| FARE-5 | Cancellation fee by stage (after a driver is assigned, after the driver has arrived). | P1 |
+| FARE-5 | Cancellation fee by stage (after a driver is assigned, after the driver has arrived). (0.3) A fee may be charged only if the customer gets a matching credit when the operator or its driver cancels after confirmation (Consumer Protection (E-Commerce) Rules 2020, r.4(8)). Raised to P0 because BKG-6 needs it. | P0 |
 | FARE-6 | Demand multiplier with an admin cap, off by default. | P1 |
 | FARE-7 | Coupons and discounts. | P2 |
+| FARE-8 | (0.3) Parking and other pass-through charges paid by the driver, added to the fare with a receipt photo and shown to the customer. | P1 |
 
 ### 5.17 Dispatch to own drivers
 
@@ -309,9 +322,10 @@ Only after assumption A2 is revisited and licences are in hand.
 | DSP-3 | Dispatch policy in admin: automatic or manual; own drivers first then carriers, or carriers only; radius steps; offer timeout; maximum attempts; fallback (hand to staff, or book an enabled carrier). | P0 |
 | DSP-4 | The driver accepts or declines in the app. Accepting is atomic: when two drivers accept at once, exactly one gets the order. Closes SRC-2 for direct offers. | P0 |
 | DSP-5 | Live updates (driver position, status, offers) pushed to the customer, the console and the driver app without polling. | P0 |
-| DSP-6 | Customer rates the driver; acceptance and cancellation rates per driver; both feed ranking. | P1 |
+| DSP-6 | Customer rates the driver; acceptance and cancellation rates per driver; both feed ranking. (0.3) ⚠ The Karnataka gig-worker Act 2025 gives drivers the right to refuse tasks (s.12) and guards automated decisions against unfair treatment (s.13): declines must not lower ranking until the client's lawyer confirms how acceptance rate may be used. | P1 |
 | DSP-7 | Scheduled orders grouped into routes with optimisation for time windows and capacity (extends RTE-7). | P1 |
 | DSP-8 | Driver shifts and incentive schemes. | P2 |
+| DSP-9 | (0.3) Queued next job: a driver finishing a drop is offered a nearby next job before becoming free, so the empty run back is shorter. | P1 |
 
 ### 5.18 Third-party carriers
 
@@ -335,11 +349,17 @@ drivers and agencies are the main supply**; carriers mainly cover small parcels 
 | BKG-1 | A customer signs in with mobile OTP; a new number creates an individual customer record. Business customers are linked by staff to their company account. | P0 |
 | BKG-2 | Book: pickup and drop by map pin or address search, vehicle type (photo, capacity), goods type, helpers, now or later, fare shown, confirm. | P0 |
 | BKG-3 | Pay: cash to the driver; online (UPI and cards) through the operator's payment provider; credit for approved business customers. | P0 |
-| BKG-4 | Live tracking with driver name and photo, vehicle number and ETA; share the tracking link. Calling the driver through a masked number is P1. | P0 |
+| BKG-4 | Live tracking with driver name and photo, vehicle number and ETA; share the tracking link. Calling the driver through a masked number is CTL-5 (0.3: raised to P0). | P0 |
 | BKG-5 | Booking history and receipt or invoice download. | P0 |
 | BKG-6 | Cancel, with the fee from FARE-5 shown before confirming. | P0 |
 | BKG-7 | Branding per install: name, logo, colours, support phone, terms and privacy notice. | P0 |
 | BKG-8 | Native customer apps (Android, iOS); until then the booking web app is installable. | P2 |
+| BKG-9 | (0.3) Duplicate-booking guard: a warning before a second live booking by the same customer for the same pickup and drop. | P0 |
+| BKG-10 | (0.3) **Consumer rules in the booking app**: the operator's legal name, address, customer-care contact and grievance officer shown; cancellation, refund and fee terms shown before booking; no pre-ticked add-ons (goods cover, tips); a check against the Dark Patterns Guidelines 2023 on every release that changes the booking flow, kept as a record (Consumer Protection (E-Commerce) Rules 2020, r.4). | P0 |
+| BKG-11 | (0.3) Restricted goods: the customer accepts the list of goods the operator does not carry, and the goods type is checked against it at booking. | P0 |
+| BKG-12 | (0.3) Declared value and risk: the customer declares the goods value, sees the carrier's liability cap (Carriage by Road Act: ten times the freight unless a higher value is declared at a higher risk rate, ⚠ verify) and may buy optional goods cover through an insurer partner, never pre-selected. | P0 in GTA mode, P1 otherwise |
+| BKG-13 | (0.3) Cash on delivery of the goods' value for sellers: the driver collects it at the drop and it is paid on to the sender, with reconciliation. | P1 |
+| BKG-14 | (0.3) The receiver pays the fare at the drop, in cash or by UPI. | P1 |
 
 ### 5.20 Cash and online payments
 
@@ -368,7 +388,9 @@ drivers and agencies are the main supply**; carriers mainly cover small parcels 
 | CTY-3 | State thresholds (for example the intra-state e-way bill value) per state in settings. | P0 |
 | TAX-1 | Tax mode per install and service type, chosen by the client's accountant: GTA with consignment note (reverse or forward charge, 5% or 18%), e-commerce-operator delivery service (5%, operator pays under s.9(5) for unregistered drivers), or plain vehicle hire (exempt). Invoices, receipts and cancellation fees follow the order's mode. GST definitions changed on 1 Nov 2026 (Compliance §0.3). | P0 |
 | TAX-2 | TDS thresholds under the Income-tax Act 2025 (no TDS up to ₹30,000 per payment and ₹1 lakh a year per payee) and section numbers on statements. | P0 |
+| TAX-3 | (0.3) TDS as an e-commerce operator (0.1%) when the client runs same-city delivery in that tax mode. ⚠ for the CA. | P1 |
 | GIG-1 | Platform-worker register: e-Shram UAN and state worker ID per driver; daily joiner and exit export; monthly engagement export; 14-day notice before deactivation; grievance tickets (Compliance §0.1). | P0 |
+| GIG-2 | (0.3) **Karnataka gig-worker Act 2025 duties** (Compliance §0.1, ⚠ wording for the client's lawyer): versioned driver terms that state the right to refuse tasks, with 14 days' notice of changes and each driver's acceptance kept (s.12); a published explanation, in Kannada and English, of the automated decisions on dispatch, fares, earnings and ratings (s.13); deactivation only on listed grounds, with written reasons and an appeal, immediate suspension only for harm to people (s.14); payouts at least weekly with every deduction explained (s.15); a named person drivers can reach, and an internal dispute committee with a written action report within 14 days and a link to the Board (ss.17, 18, 22); transaction reports to the State's verification system, or quarterly returns until it runs (s.21). | P0 |
 
 ## 6. Key journeys
 

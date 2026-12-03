@@ -103,15 +103,27 @@ Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
 ## Next up
 
-Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1, tasks L1–L19; the requirements
-are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-task skill.
+Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1; the requirements are PRD 0.3 sections
+5.14–5.22 plus the rows marked "(0.3)" (added 3 Dec 2026 after comparing similar products and reviewing consumer,
+gig-worker and carriage rules; sources in `docs/COMPLIANCE.md` §0.5a). In this order; each is one task for the
+ship-task skill (owner, 3 Dec 2026):
 
-1. **L2 — Outbox and signed status webhooks** (CHN-4).
-9. **L10 — Customer booking web app with branding**; **L11 — console screens for the above**; **L19 — install kit**.
-10. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch `feat/logistics-platform-adapter` (2 Dec 2026): 22 unit tests, and an end-to-end contract test that passed against a running install of this platform at `a7b8de3`. Left: switch it to webhooks once L2 is configured for the marketplace. See `docs/BUNDLE.md`.
-11. Tasks that wait for an account or decision: L12 driver app (Play Console), L14 Karnataka rule pack (lawyer),
-    L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter. Status webhooks (L2) are not built yet: they wait until
-    the client confirms them with the businesses (owner, 2 Dec 2026); platforms poll for status meanwhile.
+1. **L15 — SMS, WhatsApp and push**, against a test provider first (CTL-3); then **L15b — masked calling** against a
+   test voice provider (CTL-5).
+2. **L20 — Languages**: English, Hindi, Kannada (CTL-7, CMP-7).
+3. **L21 — Trip safeguards**: pickup code, refusing arrival check, preset messages, failed delivery, drop change
+   (TRP-11 to TRP-15).
+4. **L22 — Booking rules**: cancellation fee with the matching operator-cancel credit, duplicate guard, restricted
+   goods, declared value and liability cap, consumer-rule details (FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12).
+5. **L23 — Customer help desk and damage claims** (CTL-6, SAF-6).
+6. **L24 — Karnataka gig-worker duties** (GIG-2), with placeholder wording until the lawyer confirms it.
+7. **L11 — console screens** for all of the above, **L10 — customer booking web app**, **L19 — install kit**.
+8. **L16 payments, L17 Mappls, L18 Porter** against test providers; then **L25 queued next job** and **L26 demo mode**.
+9. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
+   `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured. See `docs/BUNDLE.md`.
+10. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
+    businesses, owner, 2 Dec 2026; platforms poll meanwhile), **L12** driver app (Play Console), **L14** Karnataka rule
+    pack (lawyer), and the live checks of Borzo and the other providers.
 
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 

@@ -36,14 +36,27 @@ client can open; the code is built and tested against a mock until then.
 | L12 | Native Android driver app (React Native/Expo): background location, offers, trip flow, offline queue | DSP-1, DSP-4, RTE-3 | Play Console account |
 | L13 | Adapter for the materials marketplace's `LogisticsProvider` port, in a fork of that repository (built 2 Dec 2026: `materials-commerce-platform-logistics`) (owner, 2 Dec 2026: fork so the three products sell alone or bundled; see `docs/BUNDLE.md`). Polls events until webhooks (L2) are wired | CHN-3, CHN-4 | — (go-ahead given 2 Dec 2026) |
 | L14 | Bengaluru and Karnataka rule pack: entry windows, gig-worker welfare fee per payout, state thresholds, platform-worker register | CTY-1 to CTY-3, GIG-1 | Lawyer's confirmation of the rule values |
-| L15 | SMS and WhatsApp provider adapter (drivers cannot log in on a production install without it) | CTL-3 | Account, DLT registration |
+| L15 | SMS and WhatsApp provider adapter (drivers cannot log in on a production install without it), and push notifications; built and tested against a test provider first | CTL-3 | Account, DLT registration (the test provider needs none) |
+| L15b | (3 Dec 2026) Masked calling through a voice provider's virtual numbers, built and tested against a test provider | CTL-5, BKG-4 | Voice provider account (the test provider needs none) |
 | L16 | Online payments adapter with webhooks, refunds and daily reconciliation | PAY-2, PAY-3 | Payment aggregator account |
 | L17 | Mappls routing and geocoding adapter; live map in console and booking app | RTE-1, CTL-1 | Account |
 | L18 | Porter adapter (two-wheeler only, enterprise account) | CAR-2 | Account |
 | L19 | Install kit, versioned releases, upgrade and rollback procedure | INS-1, INS-2 | — |
+| L20 | (3 Dec 2026) Languages: English, Hindi and Kannada for messages, consent text and every screen; translation files per language | CTL-7, CMP-7 | Translations checked by a native speaker |
+| L21 | (3 Dec 2026) Trip safeguards: pickup handover code, arrival check that refuses (distance and position age, mock-location flag), preset driver–customer messages, failed delivery and return, drop change (server side; screens come with L10, L11 and L12) | TRP-11 to TRP-15 | — |
+| L22 | (3 Dec 2026) Booking rules: cancellation fee by stage with the matching credit when the operator cancels, duplicate-booking guard, restricted goods, declared value and liability cap, business and grievance-officer details, no pre-ticked add-ons, parking and pass-through charges | FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12 | Client's terms and liability wording (lawyer) |
+| L23 | (3 Dec 2026) Customer help desk: tickets per booking with the 48-hour and one-month clocks, damage and loss claims | CTL-6, SAF-6 | — |
+| L24 | (3 Dec 2026) Karnataka gig-worker duties: versioned driver terms and acceptance, automated-decision notice, deactivation grounds and appeal, payout cycle and deduction reasons, dispute committee tickets, State transaction report (pairs with L14) | GIG-2, RTE-8 | Lawyer's wording; built with placeholder text until then |
+| L25 | (3 Dec 2026) Queued next job in dispatch | DSP-9 | Pilot data first |
+| L26 | (3 Dec 2026) Demo mode with simulated drivers | ADM-5 | — |
 
-L1–L11 and L19 need no outside account and are built first. L12–L18 start as soon as their account or
-decision arrives.
+**Build order from 3 Dec 2026** (owner, 3 Dec 2026): L15, L15b, L20, L21, L22, L23, L24, then L11 (screens for all of
+the above), L10, L19, then L16, L17 and L18 against test providers, then L25 and L26. L2 stays on hold (owner,
+2 Dec 2026). After the pilot: BKG-13 and BKG-14 (cash on delivery, receiver pays), ONB-11 (selfie and duplicate
+checks), CMP-9 (DPDP extras, before May 2027), TAX-3, instant payouts with PAY-4, and SVC-5 (multi-stop).
+
+L1–L11, L19 and L20–L26 need no outside account. L15, L15b and L16–L18 are built against test providers first and
+switched to the real provider when its account arrives; L12 and L14 wait for their account or decision.
 
 ### 0.2 Release 1 exit criteria
 
