@@ -654,3 +654,21 @@ over 2 minutes (push ones are closed as failed), and purges rows past `retention
 forward only. Web push goes through `web-push` with the install's VAPID keys, only to the browser push services'
 hosts; a gone browser (404/410) is forgotten. Settings group `messaging`; routes and contracts in
 `docs/MESSAGING.md`.
+
+### 16.13 Masked calling (L15b)
+
+**As built (L15b, 3 Dec 2026).** `VoiceAccount` (one per adapter code, one enabled: sealed config with the virtual
+number, sealed callback secret) and `Call` (trip, direction `BRIDGE` or `INBOUND`, who called whom as
+`DRIVER`/`CUSTOMER`/`CONSIGNEE`, both numbers, status `REQUESTED` → `RINGING` → `IN_PROGRESS` → `COMPLETED`,
+`NO_ANSWER`, `BUSY`, `FAILED`, or `REFUSED` for an inbound caller not on a live trip; provider id unique per
+provider, recorded flag, recording link, length, answered and ended times). CHECK constraints: a recording link
+only on a recorded call, no negative length, and a trip on every call but a refused one.
+
+Rules are pure functions in `src/domain/calls.ts`: calls from `ASSIGNED` to `UNLOADED`; an inbound driver reaches
+the customer until loading and the consignee after, everyone else reaches the driver; reports move forward only.
+Adapters implement `VoiceProvider` (`src/voice/types.ts`): the test provider (refused in production) and `webhook`,
+a generic HTTPS voice gateway (`docs/VOICE.md` §3). Inbound callers are matched by number against the live trips'
+driver, consignee, customer and active booking logins, most recently updated trip first. The tracking page shows the
+virtual number while the trip is in progress. Settings group `voice`; the call log is purged hourly past
+`retentionDays`.
+

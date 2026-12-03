@@ -75,6 +75,8 @@ export interface AppSettings {
    * to `maxAttempts`. The message log is kept for `retentionDays` (it holds phone numbers).
    */
   messaging: { whatsappFirst: boolean; codesOverWhatsapp: boolean; maxAttempts: number; retryMinutes: number[]; retentionDays: number; push: boolean };
+  /** Masked calling (L15b). Recording stays off unless the client switches it on and tells callers (a notice is played). */
+  voice: { recording: boolean; maxCallMinutes: number; retentionDays: number };
   /** Which order channels accept new orders (PRD CHN-1). Booking and upload take effect when those channels are built. */
   channels: { consoleEnabled: boolean; apiEnabled: boolean; bookingEnabled: boolean; uploadEnabled: boolean };
   /** Which service types this install sells (PRD SVC-1). */
@@ -106,6 +108,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
   messaging: { whatsappFirst: false, codesOverWhatsapp: false, maxAttempts: 3, retryMinutes: [1, 5, 15], retentionDays: 90, push: true },
+  voice: { recording: false, maxCallMinutes: 15, retentionDays: 180 },
   channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
   serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
 };
@@ -138,6 +141,8 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'dispatch.retrySec': { min: 5, max: 300 },
   'messaging.maxAttempts': { min: 1, max: 10 },
   'messaging.retentionDays': { min: 7, max: 3650 },
+  'voice.maxCallMinutes': { min: 1, max: 60 },
+  'voice.retentionDays': { min: 7, max: 3650 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };

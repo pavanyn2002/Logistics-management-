@@ -29,7 +29,8 @@ export class AuditInterceptor implements NestInterceptor {
     if (req.path.endsWith('/locations')) return next.handle();
     // Carrier status callbacks are stored with their booking (CarrierEvent), and carry the carrier's rider details.
     // (Setting up the messaging provider called "webhook", PUT messaging/providers/webhook, is audited.)
-    if (/\/(carriers|messaging)\/(?!providers\/)[a-z0-9-]+\/webhook$/.test(req.path)) return next.handle();
+    // Voice callbacks are kept as Call rows.
+    if (/\/(carriers|messaging|voice)\/(?!providers\/)[a-z0-9-]+\/(webhook|connect)$/.test(req.path)) return next.handle();
 
     const write = (statusCode: number) => {
       this.prisma.auditLog

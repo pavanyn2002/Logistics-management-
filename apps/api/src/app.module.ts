@@ -17,6 +17,7 @@ import { StreamController, StreamService } from './modules/stream';
 import { CarriersController, CarriersService } from './modules/carriers';
 import { MessagingController, MessagingService } from './modules/messaging';
 import { PushController, PushService } from './modules/push';
+import { VoiceController, VoiceService } from './modules/voice';
 import { RealtimeService } from './common/realtime.service';
 import { CitiesController, CitiesService } from './modules/cities';
 import { DocumentsController, FilesController } from './modules/documents';
@@ -48,12 +49,13 @@ import { VehiclesController } from './modules/vehicles';
     CarriersController,
     MessagingController,
     PushController,
+    VoiceController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

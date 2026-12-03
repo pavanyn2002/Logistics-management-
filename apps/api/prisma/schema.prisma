@@ -22,18 +22,18 @@ enum Role {
 }
 
 model User {
-  id            String         @id @default(uuid())
-  email         String?        @unique
-  phone         String?        @unique
-  name          String
-  passwordHash  String?
-  role          Role
-  partyId       String?
-  party         Party?         @relation(fields: [partyId], references: [id])
-  active        Boolean        @default(true)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  refreshTokens RefreshToken[]
+  id                String             @id @default(uuid())
+  email             String?            @unique
+  phone             String?            @unique
+  name              String
+  passwordHash      String?
+  role              Role
+  partyId           String?
+  party             Party?             @relation(fields: [partyId], references: [id])
+  active            Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  refreshTokens     RefreshToken[]
   pushSubscriptions PushSubscription[]
 
   @@index([partyId])
@@ -824,6 +824,7 @@ model Trip {
   invoice        Invoice?
   cashCollection CashCollection?
   carrierBooking CarrierBooking?
+  calls          Call[]
 
   @@index([orderId])
   @@index([status])
@@ -1225,4 +1226,71 @@ model PushSubscription {
   lastUsedAt DateTime?
 
   @@index([userId])
+}
+
+enum CallDirection {
+  /// The platform asked the provider to ring both phones (a call button in an app).
+  BRIDGE
+  /// Someone dialled the virtual number and the platform told the provider whom to connect.
+  INBOUND
+}
+
+enum CallParty {
+  DRIVER
+  CUSTOMER
+  CONSIGNEE
+}
+
+enum CallStatus {
+  REQUESTED
+  RINGING
+  IN_PROGRESS
+  COMPLETED
+  NO_ANSWER
+  BUSY
+  FAILED
+  /// An inbound caller who is not on a live trip; nobody was connected.
+  REFUSED
+}
+
+/// The masked-calling provider of this install (PRD CTL-5); at most one is switched on. Config and secret encrypted.
+model VoiceAccount {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  name             String
+  enabled          Boolean  @default(false)
+  configEnc        String
+  webhookSecretEnc String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// One masked call between a trip's driver and its customer or consignee: who, when, how long. Not recorded unless
+/// the install switches recording on.
+model Call {
+  id           String        @id @default(uuid())
+  tripId       String?
+  trip         Trip?         @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  direction    CallDirection
+  fromParty    CallParty?
+  toParty      CallParty?
+  /// 10-digit numbers as stored elsewhere; staff see them masked.
+  fromPhone    String
+  toPhone      String?
+  userId       String?
+  status       CallStatus    @default(REQUESTED)
+  providerCode String
+  providerRef  String?
+  recorded     Boolean       @default(false)
+  recordingUrl String?
+  durationSec  Int?
+  lastError    String?
+  createdAt    DateTime      @default(now())
+  answeredAt   DateTime?
+  endedAt      DateTime?
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([providerCode, providerRef])
+  @@index([tripId, createdAt])
+  @@index([createdAt])
 }

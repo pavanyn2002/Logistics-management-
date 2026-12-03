@@ -3,8 +3,9 @@ import { OrderChannel, OrderPaymentMode, OrderStatus, Prisma, Role, ServiceType,
 import { IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { PageQuery, normalisePhone, paging } from '../common/dto';
-import { DomainError, conflict, forbidden, notFound } from '../common/errors';
+import { DomainError, conflict, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { bookingAccount } from './booking-account';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { orderIntakeRefusal, taxModeFor } from '../domain/channels';
@@ -215,12 +216,7 @@ export class BookingService {
    * to a company account sees that account, without waiting for its access token to run out.
    */
   private async account(user: AuthUser) {
-    const row = await this.prisma.user.findUnique({ where: { id: user.id }, select: { active: true, role: true, partyId: true } });
-    if (!row || !row.active || row.role !== Role.CUSTOMER) throw this.invalid();
-    if (!row.partyId) throw forbidden();
-    const party = await this.prisma.party.findUnique({ where: { id: row.partyId } });
-    if (!party || !party.roles.includes('CUSTOMER')) throw forbidden();
-    return party;
+    return (await bookingAccount(this.prisma, user.id)).party;
   }
 
   async me(user: AuthUser) {

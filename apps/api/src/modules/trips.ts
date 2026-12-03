@@ -14,6 +14,7 @@ import { renderMessage } from '../messaging/templates';
 import { OtpService } from './auth';
 import { Notifier } from './notify';
 import { PushService } from './push';
+import { VoiceService } from './voice';
 import { SettingsService } from './settings';
 
 type Tx = Prisma.TransactionClient;
@@ -76,6 +77,7 @@ export class TripsService {
     private readonly otp: OtpService,
     private readonly notifier: Notifier,
     private readonly push: PushService,
+    private readonly voice: VoiceService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -437,6 +439,8 @@ export class TripsService {
       from: trip.order.pickupCity, to: trip.order.dropCity, expectedBy: trip.plannedEndAt,
       lastLocation: trip.lastLocationAt ? { lat: trip.lastLat, lng: trip.lastLng, at: trip.lastLocationAt } : null,
       milestones: trip.events,
+      // The consignee (who has this link) calls the driver through the virtual number while the trip is live.
+      callNumber: await this.voice.callNumberFor(trip),
     };
   }
 }
