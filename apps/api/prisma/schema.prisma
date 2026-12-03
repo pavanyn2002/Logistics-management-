@@ -147,31 +147,88 @@ model Party {
   @@index([parentId])
 }
 
+/// The vehicle catalogue (PRD SVC-3): what the install offers and for which service types.
 model VehicleType {
-  code      String @id
+  code         String        @id
+  name         String
+  payloadKg    Int
+  /// Load space inside, in millimetres; null where the operator has not entered it.
+  bodyLengthMm Int?
+  bodyWidthMm  Int?
+  bodyHeightMm Int?
+  /// A StoredFile shown in the booking app (an image).
+  photoFileId  String?
+  /// The service types this vehicle is offered for; new orders and quotes of other types do not use it.
+  serviceTypes ServiceType[] @default([INTERCITY_FTL, CITY_ON_DEMAND, CITY_SCHEDULED])
+  /// Withdrawn types stay for existing vehicles and orders but take no new orders.
+  active       Boolean       @default(true)
+  sortOrder    Int           @default(0)
+}
+
+enum ZoneKind {
+  SERVICEABLE
+  EXCLUDED
+}
+
+/// A city the install serves same-city (PRD SVC-2, TRD 16.5). Adding a city is data, not code.
+model City {
+  id                   String   @id @default(uuid())
+  /// Lowercase slug, e.g. "bengaluru"; stable in APIs and reports.
+  code                 String   @unique
+  /// The name lane rates and orders use, e.g. "Bengaluru".
+  name                 String   @unique
+  /// GST state code, e.g. "29" for Karnataka.
+  stateCode            String
+  timezone             String   @default("Asia/Kolkata")
+  centreLat            Float?
+  centreLng            Float?
+  /// Days a same-city scheduled order takes from pickup, as quoted to platforms.
+  scheduledTransitDays Int      @default(1)
+  active               Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  zones                Zone[]
+  orders               Order[]
+}
+
+/// Where a city is served: a polygon, a list of PIN codes, or both (see src/domain/zones.ts).
+model Zone {
+  id        String   @id @default(uuid())
+  cityId    String
+  city      City     @relation(fields: [cityId], references: [id])
   name      String
-  payloadKg Int
+  kind      ZoneKind @default(SERVICEABLE)
+  /// GeoJSON Polygon or MultiPolygon, coordinates [longitude, latitude].
+  geometry  Json?
+  /// PIN codes or 3 to 5 digit PIN code prefixes.
+  pincodes  String[] @default([])
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cityId, name])
+  @@index([cityId, active])
 }
 
 model Vehicle {
-  id            String       @id @default(uuid())
-  regNo         String       @unique
-  ownerId       String
-  owner         Party        @relation(fields: [ownerId], references: [id])
-  vehicleType   String
-  gvwKg         Int
-  payloadKg     Int
-  fuel          String?
-  hasGps        Boolean      @default(false)
-  gpsAis140     Boolean      @default(false)
-  fastagActive  Boolean      @default(false)
-  currentCity   String?
-  status        RecordStatus @default(PENDING)
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-  documents     Document[]
-  trips         Trip[]
-  offers        Offer[]
+  id           String       @id @default(uuid())
+  regNo        String       @unique
+  ownerId      String
+  owner        Party        @relation(fields: [ownerId], references: [id])
+  vehicleType  String
+  gvwKg        Int
+  payloadKg    Int
+  fuel         String?
+  hasGps       Boolean      @default(false)
+  gpsAis140    Boolean      @default(false)
+  fastagActive Boolean      @default(false)
+  currentCity  String?
+  status       RecordStatus @default(PENDING)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  documents    Document[]
+  trips        Trip[]
+  offers       Offer[]
 
   @@index([ownerId])
   @@index([vehicleType, status])
@@ -200,24 +257,24 @@ enum DocStatus {
 }
 
 model Document {
-  id             String    @id @default(uuid())
+  id             String      @id @default(uuid())
   partyId        String?
-  party          Party?    @relation(fields: [partyId], references: [id])
+  party          Party?      @relation(fields: [partyId], references: [id])
   vehicleId      String?
-  vehicle        Vehicle?  @relation(fields: [vehicleId], references: [id])
+  vehicle        Vehicle?    @relation(fields: [vehicleId], references: [id])
   type           DocType
   number         String?
   issuedOn       DateTime?
   expiresOn      DateTime?
-  status         DocStatus @default(UNVERIFIED)
+  status         DocStatus   @default(UNVERIFIED)
   meta           Json?
   fileId         String?
   file           StoredFile? @relation(fields: [fileId], references: [id])
   verifiedById   String?
   verifiedAt     DateTime?
   rejectedReason String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 
   @@index([partyId, type])
   @@index([vehicleId, type])
@@ -300,10 +357,10 @@ enum OrderStatus {
 }
 
 model Order {
-  id                  String      @id @default(uuid())
-  orderNo             String      @unique
+  id                  String       @id @default(uuid())
+  orderNo             String       @unique
   customerId          String
-  customer            Party       @relation(fields: [customerId], references: [id])
+  customer            Party        @relation(fields: [customerId], references: [id])
   pickupName          String
   pickupAddress       String
   pickupCity          String
@@ -322,18 +379,21 @@ model Order {
   material            String
   weightKg            Int
   packages            Int?
-  declaredValueRupees Int         @default(0)
-  isHazmat            Boolean     @default(false)
-  isOdc               Boolean     @default(false)
+  declaredValueRupees Int          @default(0)
+  isHazmat            Boolean      @default(false)
+  isOdc               Boolean      @default(false)
   vehicleType         String
   reportingAt         DateTime
   expectedDeliveryAt  DateTime?
   distanceKm          Int?
   pricePaise          Int
-  status              OrderStatus @default(OPEN)
+  status              OrderStatus  @default(OPEN)
   notes               String?
   channel             OrderChannel @default(CONSOLE)
   serviceType         ServiceType  @default(INTERCITY_FTL)
+  /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
+  cityId              String?
+  city                City?        @relation(fields: [cityId], references: [id])
   /// Set for orders created through the platform API; with externalRef it makes a repeated create idempotent.
   apiClientId         String?
   apiClient           ApiClient?   @relation(fields: [apiClientId], references: [id])
@@ -342,8 +402,8 @@ model Order {
   externalRequestHash String?
   /// A staff user id, or the API client id when channel is API.
   createdById         String
-  createdAt           DateTime    @default(now())
-  updatedAt           DateTime    @updatedAt
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
   offers              Offer[]
   trips               Trip[]
 
@@ -351,6 +411,7 @@ model Order {
   @@index([customerId])
   @@index([status])
   @@index([apiClientId, createdAt])
+  @@index([cityId, createdAt])
 }
 
 // ---------- platform integrations ----------

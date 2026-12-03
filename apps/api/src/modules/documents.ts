@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { AnyUser, AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
-import { DomainError, forbidden, notFound } from '../common/errors';
+import { DomainError, conflict, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
@@ -110,6 +110,10 @@ export class DocumentsController {
     }
     if (dto.issuedOn && dto.expiresOn && new Date(dto.expiresOn) < new Date(dto.issuedOn)) {
       throw new DomainError('BAD_DATES', 'Expiry date is before issue date', 400);
+    }
+    // A vehicle type's photo is served publicly: a document's scan must never be one.
+    if (dto.fileId && (await this.prisma.vehicleType.count({ where: { photoFileId: dto.fileId } })) > 0) {
+      throw conflict('FILE_IN_USE', 'That file is a vehicle catalogue photo; upload the document scan on its own');
     }
     return this.prisma.document.create({
       data: {

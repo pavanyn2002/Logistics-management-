@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import { OrderChannel, OrderStatus, Prisma, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import * as path from 'node:path';
 import type { Response } from 'express';
 import { generateApiKey } from '../common/api-keys';
@@ -13,7 +13,8 @@ import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { orderIntakeRefusal, requestHash } from '../domain/channels';
 import { lanePricePaise } from '../domain/money';
-import { PINCODE, PlatformMilestone, milestoneFor, servesPincode } from '../domain/service-area';
+import { PINCODE, PlatformMilestone, milestoneFor } from '../domain/service-area';
+import { CitiesService, ServedCity } from './cities';
 import { OrderFieldsDto, OrdersService } from './orders';
 import { SettingsService } from './settings';
 
@@ -58,7 +59,13 @@ class PodFileParam extends ExternalRefParam {
 class ServiceabilityQuery {
   @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode: string;
   @Matches(PINCODE, { message: 'dropPincode must be a six-digit PIN code' }) dropPincode: string;
-  @IsOptional() @IsEnum(ServiceType) serviceType?: ServiceType;
+  /** Coordinates, when the platform has them, are matched against zone shapes before PIN codes. */
+  @IsOptional() @Type(() => Number) @IsLatitude() pickupLat?: number;
+  @IsOptional() @Type(() => Number) @IsLongitude() pickupLng?: number;
+  @IsOptional() @Type(() => Number) @IsLatitude() dropLat?: number;
+  @IsOptional() @Type(() => Number) @IsLongitude() dropLng?: number;
+  /** The service the platform will book, as on the order: these endpoints answer for trips inside one city's zones. */
+  @IsEnum(ServiceType) serviceType: ServiceType;
 }
 
 class QuoteRequestDto extends ServiceabilityQuery {
@@ -135,6 +142,9 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
 
 // ---------- services ----------
 
+/** Same-city on-demand goes the same day; scheduled takes the city's transit days. */
+const transitDays = (city: ServedCity, serviceType: ServiceType) => (serviceType === ServiceType.CITY_ON_DEMAND ? 0 : city.scheduledTransitDays);
+
 @Injectable()
 export class ApiClientsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -199,31 +209,33 @@ export class PlatformOrdersService {
     private readonly prisma: PrismaService,
     private readonly orders: OrdersService,
     private readonly settings: SettingsService,
+    private readonly cities: CitiesService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
-  /** Whether the install takes orders between two PIN codes. Refused with 403 while the API channel is closed. */
+  /** Whether both ends are in one city's zones. Refused with 403 while the API channel is closed. */
   async serviceability(q: ServiceabilityQuery) {
-    const area = await this.openArea(q.serviceType);
-    const serviceable = servesPincode(area, q.pickupPincode) && servesPincode(area, q.dropPincode);
-    return { serviceable, city: serviceable ? area.city : null, transitDays: serviceable ? area.transitDays : null };
+    const serviceType = await this.openChannel(q.serviceType);
+    const served = await this.resolve(q);
+    if (!served.ok) return { serviceable: false, city: null, cityCode: null, transitDays: null, reason: served.message };
+    return { serviceable: true, city: served.city.name, cityCode: served.city.code, transitDays: transitDays(served.city, serviceType) };
   }
 
   /**
-   * A price from the client's rate card for a trip inside the service area. Without a vehicle type, the smallest
-   * type that can carry the weight and has a rate wins. Lane rates are by city; inside the interim single-city area
-   * both ends are that city.
+   * A price from the client's rate card for a trip inside one city's zones. Without a vehicle type, the smallest type
+   * offered for the service type that can carry the weight and has a rate wins. Lane rates are by city: both ends are
+   * the city's name, as the order will be.
    */
   async quote(client: ApiClientPrincipal, dto: QuoteRequestDto) {
-    const area = await this.openArea(dto.serviceType);
-    if (!servesPincode(area, dto.pickupPincode) || !servesPincode(area, dto.dropPincode)) {
-      throw new DomainError('NOT_SERVICEABLE', 'Pickup or drop PIN code is outside the service area', 422);
-    }
-    const types = await this.candidateTypes(dto.weightKg, dto.vehicleType);
+    const serviceType = await this.openChannel(dto.serviceType);
+    const served = await this.resolve(dto);
+    if (!served.ok) throw new DomainError('NOT_SERVICEABLE', served.message, 422);
+    const city = served.city;
+    const types = await this.candidateTypes(dto.weightKg, serviceType, dto.vehicleType);
     const now = new Date();
     let needsDistance = false;
     for (const t of types) {
-      const rate = await this.orders.findRate(client.customerId, area.city, area.city, t.code, now);
+      const rate = await this.orders.findRate(client.customerId, city.name, city.name, t.code, now);
       if (!rate) continue;
       const pricePaise = lanePricePaise(rate.basis, rate.ratePaise, dto.weightKg, dto.distanceKm ?? null);
       if (pricePaise == null) {
@@ -232,7 +244,7 @@ export class PlatformOrdersService {
       }
       return {
         vehicleType: t.code, vehicleName: t.name, pricePaise, currency: 'INR' as const,
-        city: area.city, transitDays: area.transitDays, serviceType: dto.serviceType ?? ServiceType.INTERCITY_FTL,
+        city: city.name, cityCode: city.code, transitDays: transitDays(city, serviceType), serviceType,
       };
     }
     if (needsDistance) throw new DomainError('DISTANCE_REQUIRED', 'The matching rate is priced per km; send distanceKm');
@@ -282,12 +294,16 @@ export class PlatformOrdersService {
     return { id: file.id, mime: file.mime, absolutePath: path.resolve(this.config.storageDir, file.path) };
   }
 
-  private async candidateTypes(weightKg: number, vehicleType?: string) {
+  private async candidateTypes(weightKg: number, serviceType: ServiceType, vehicleType?: string) {
     if (!vehicleType) {
-      return this.prisma.vehicleType.findMany({ where: { payloadKg: { gte: weightKg } }, orderBy: [{ payloadKg: 'asc' }, { code: 'asc' }] });
+      return this.prisma.vehicleType.findMany({
+        where: { payloadKg: { gte: weightKg }, active: true, serviceTypes: { has: serviceType } },
+        orderBy: [{ payloadKg: 'asc' }, { code: 'asc' }],
+      });
     }
     const t = await this.prisma.vehicleType.findUnique({ where: { code: vehicleType } });
     if (!t) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${vehicleType}"`);
+    if (!t.active || !t.serviceTypes.includes(serviceType)) throw new DomainError('VEHICLE_NOT_OFFERED', `A ${t.name} is not offered for this service type`);
     if (weightKg > t.payloadKg) throw new DomainError('OVER_CAPACITY', `${weightKg} kg is more than a ${t.name} can carry (${t.payloadKg} kg)`);
     return [t];
   }
@@ -304,11 +320,18 @@ export class PlatformOrdersService {
     return pod;
   }
 
-  private async openArea(serviceType?: ServiceType) {
-    const s = await this.settings.get();
-    const refusal = orderIntakeRefusal(s, OrderChannel.API, serviceType ?? ServiceType.INTERCITY_FTL);
+  /** The service type asked about, once the API channel and that service type are open. */
+  private async openChannel(serviceType: ServiceType) {
+    const refusal = orderIntakeRefusal(await this.settings.get(), OrderChannel.API, serviceType);
     if (refusal) throw new DomainError(refusal.code, refusal.message, refusal.code === 'CHANNEL_CLOSED' ? 403 : 422);
-    return s.serviceArea;
+    return serviceType;
+  }
+
+  private resolve(q: ServiceabilityQuery) {
+    return this.cities.resolveTrip(
+      { pincode: q.pickupPincode, lat: q.pickupLat, lng: q.pickupLng },
+      { pincode: q.dropPincode, lat: q.dropLat, lng: q.dropLng },
+    );
   }
 
   /**
@@ -316,6 +339,9 @@ export class PlatformOrdersService {
    * a different request with a reference already used is refused, so a platform bug cannot silently drop an order.
    */
   async create(client: ApiClientPrincipal, dto: PlatformOrderDto): Promise<{ order: PlatformOrderView; replayed: boolean }> {
+    // Required from a platform, as on quotes: a default could book another service than the one quoted. (Checked here:
+    // the shared order fields mark it optional for the console, and a subclass cannot undo that.)
+    if (!dto.serviceType) throw new DomainError('BAD_REQUEST', `serviceType is required: one of ${Object.values(ServiceType).join(', ')}`, 400);
     const { externalRef, ...fields } = dto;
     const hash = requestHash(fields);
 
@@ -324,7 +350,7 @@ export class PlatformOrdersService {
 
     try {
       await this.orders.create(
-        { ...(await this.inServiceArea(fields)), customerId: client.customerId },
+        { ...fields, customerId: client.customerId },
         { channel: OrderChannel.API, createdById: client.clientId, apiClientId: client.clientId, externalRef, externalRequestHash: hash },
       );
     } catch (err) {
@@ -368,26 +394,6 @@ export class PlatformOrdersService {
       if (now?.status !== 'CANCELLED') throw err;
     }
     return this.get(client, externalRef);
-  }
-
-  /**
-   * Inside the interim single-city service area, the lane is that city whatever the address calls
-   * its locality ("Bangalore", a suburb under a served prefix), so the order is priced on the same
-   * lane as its quote. The address's own city text is kept at the end of the address.
-   */
-  private async inServiceArea<T extends { pickupPincode?: string; dropPincode?: string; pickupCity: string; dropCity: string; pickupAddress: string; dropAddress: string }>(fields: T): Promise<T> {
-    const area = (await this.settings.get()).serviceArea;
-    if (!fields.pickupPincode || !fields.dropPincode) return fields;
-    if (!servesPincode(area, fields.pickupPincode) || !servesPincode(area, fields.dropPincode)) return fields;
-    const withCity = (address: string, city: string) =>
-      city.trim().toLowerCase() === area.city.toLowerCase() ? address : `${address}, ${city.trim()}`.slice(0, 300);
-    return {
-      ...fields,
-      pickupCity: area.city,
-      dropCity: area.city,
-      pickupAddress: withCity(fields.pickupAddress, fields.pickupCity),
-      dropAddress: withCity(fields.dropAddress, fields.dropCity),
-    };
   }
 
   private replay(row: PlatformOrderRow, hash: string) {

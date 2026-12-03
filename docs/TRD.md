@@ -461,9 +461,19 @@ operator may sell same-city vehicle hire without a consignment note (Compliance 
 
 ### 16.5 Cities and zones
 
-- `City` holds the city code, state code, timezone and default map centre. `Zone` holds a polygon
-  (PostGIS `geometry(Polygon, 4326)`), a name and flags (serviceable, restricted).
-- Serviceability = pickup and drop each inside a serviceable zone of the same city (`ST_Contains`).
+- `City` holds the city code, name (the lane name rates use), GST state code, timezone, map centre and
+  scheduled transit days. `Zone` holds a name, a kind (`SERVICEABLE` or `EXCLUDED`), a GeoJSON Polygon or
+  MultiPolygon and/or a list of PIN codes and prefixes. Built in task L3 (3 Dec 2026).
+- Serviceability = pickup and drop each inside a serviceable zone of the same city and outside its excluded zones.
+  A place with coordinates is matched against shapes; without them (platforms that send only PIN codes, until
+  geocoding, L17) or against a zone without a shape, by PIN code. Every channel's same-city orders are checked.
+- **Changed from the first design (3 Dec 2026): no PostGIS yet.** Shapes are stored as GeoJSON (`jsonb`) and tested
+  with a pure point-in-polygon function (`src/domain/zones.ts`, unit tested like the money code), cached per process
+  for 10 seconds. A city has tens of zones, so a check is microseconds; installs, the compose stack and the regression
+  gate stay on stock PostgreSQL 16, and a client's managed database needs no extension. Revisit when route-against-zone
+  checks (entry windows on the path, CTY-1) or thousands of zones arrive: the GeoJSON moves into a PostGIS column
+  without changing the API.
+- Entry restrictions by zone (CTY-1) are task L14; L3 has no "restricted" kind yet.
 - City entry restrictions (PRD CTY-1) are compliance rules with parameters (vehicle weight band, time
   windows, zone), evaluated by the existing rules engine at dispatch time.
 

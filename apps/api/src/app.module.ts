@@ -9,6 +9,7 @@ import { RateLimitGuard, RateLimiter } from './common/rate-limit';
 import { RedisService } from './common/redis.service';
 import { CONFIG, loadConfig } from './config';
 import { AuthController, AuthService, OtpService } from './modules/auth';
+import { CitiesController, CitiesService } from './modules/cities';
 import { DocumentsController, FilesController } from './modules/documents';
 import { FinanceController, FinanceService } from './modules/finance';
 import { Notifier } from './modules/notify';
@@ -21,6 +22,7 @@ import { SettingsController, SettingsService } from './modules/settings';
 import { SourcingController, SourcingService } from './modules/sourcing';
 import { TripsController, TripsService } from './modules/trips';
 import { UsersController } from './modules/users';
+import { VehicleTypesController } from './modules/vehicle-types';
 import { VehiclesController } from './modules/vehicles';
 
 @Module({
@@ -28,13 +30,13 @@ import { VehiclesController } from './modules/vehicles';
   controllers: [
     AuthController, UsersController, PartiesController, VehiclesController, FilesController, DocumentsController,
     OrdersController, SourcingController, TripsController, FinanceController, ComplianceController, AlertsController,
-    ReportsController, SettingsController, ApiClientsController, PlatformOrdersController,
+    ReportsController, SettingsController, ApiClientsController, PlatformOrdersController, CitiesController, VehicleTypesController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService,
+    ApiClientsService, PlatformOrdersService, CitiesService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

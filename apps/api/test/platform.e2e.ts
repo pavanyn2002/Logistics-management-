@@ -12,6 +12,7 @@ describe('platform API', () => {
     pickupName: 'Supplier yard', pickupAddress: 'Peenya 2nd Stage', pickupCity: 'Bengaluru', pickupState: '29',
     dropName: 'Site office', dropAddress: 'Whitefield', dropCity: 'Bengaluru', dropState: '29', consigneePhone: phone(),
     material: 'Cement bags', weightKg: 900, vehicleType: 'TRUCK_22FT', reportingAt: inDays(1), distanceKm: 30,
+    serviceType: 'INTERCITY_FTL',
     ...over,
   });
 
@@ -36,10 +37,15 @@ describe('platform API', () => {
     };
   };
 
+  let zoneId: string;
+
   beforeAll(async () => {
     ctx = await start();
     admin = await ctx.staff('ADMIN');
     world = new World(ctx, admin.token);
+    // Same-city orders and quotes need the city's zones (PRD SVC-2): Bengaluru by its PIN codes.
+    const city = (await ctx.api(admin.token).post('/cities', { code: 'bengaluru', name: 'Bengaluru', stateCode: '29' }).expect(201)).body;
+    zoneId = (await ctx.api(admin.token).post(`/cities/${city.id}/zones`, { name: 'Bengaluru urban', pincodes: ['560'] }).expect(201)).body.id;
   });
   afterAll(() => ctx.close());
 
@@ -197,10 +203,11 @@ describe('platform API', () => {
 
     it('refuses a service type the install does not sell', async () => {
       const { key } = await platform();
-      const res = await P(key).post('/platform/orders', orderBody('MKT-city', { serviceType: 'CITY_ON_DEMAND' })).expect(422);
+      const city = { serviceType: 'CITY_ON_DEMAND', pickupPincode: '560058', dropPincode: '560066' };
+      const res = await P(key).post('/platform/orders', orderBody('MKT-city', city)).expect(422);
       expect(res.body.code).toBe('SERVICE_TYPE_DISABLED');
       await ctx.api(admin.token).put('/settings/serviceTypes', { value: { cityOnDemand: true } }).expect(200);
-      const ok = await P(key).post('/platform/orders', orderBody('MKT-city', { serviceType: 'CITY_ON_DEMAND' })).expect(201);
+      const ok = await P(key).post('/platform/orders', orderBody('MKT-city', city)).expect(201);
       expect(ok.body.serviceType).toBe('CITY_ON_DEMAND');
       await ctx.api(admin.token).put('/settings/serviceTypes', { value: { cityOnDemand: false } }).expect(200);
     });
@@ -249,13 +256,12 @@ describe('platform API', () => {
   });
 
   describe('adapter support: serviceability, quotes, events, proof of delivery', () => {
-    const blr = { city: 'Bengaluru', stateCode: '29', pincodePrefixes: [560], transitDays: 1 };
-    const setArea = (value: object) => ctx.api(admin.token).put('/settings/serviceArea', { value }).expect(200);
+    const setZone = (active: boolean) => ctx.api(admin.token).patch(`/zones/${zoneId}`, { active }).expect(200);
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
 
     beforeAll(async () => {
       await setChannels({ apiEnabled: true });
-      await setArea(blr);
+      await ctx.api(admin.token).put('/settings/serviceTypes', { value: { cityScheduled: true } }).expect(200);
     });
 
     /** A platform order with a trip driven to delivery and a POD photo verified by staff. */
@@ -275,25 +281,25 @@ describe('platform API', () => {
 
     it('answers serviceability by PIN code, and only while the API channel is open', async () => {
       const { key } = await platform();
-      const ok = (await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066').expect(200)).body;
-      expect(ok).toEqual({ serviceable: true, city: 'Bengaluru', transitDays: 1 });
-      const out = (await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=400001').expect(200)).body;
-      expect(out).toEqual({ serviceable: false, city: null, transitDays: null });
-      await P(key).get('/platform/serviceability?pickupPincode=56005&dropPincode=560066').expect(400);
+      const ok = (await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066&serviceType=CITY_SCHEDULED').expect(200)).body;
+      expect(ok).toEqual({ serviceable: true, city: 'Bengaluru', cityCode: 'bengaluru', transitDays: 1 });
+      const out = (await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=400001&serviceType=CITY_SCHEDULED').expect(200)).body;
+      expect(out).toEqual({ serviceable: false, city: null, cityCode: null, transitDays: null, reason: 'The drop is outside the service zones' });
+      await P(key).get('/platform/serviceability?pickupPincode=56005&dropPincode=560066&serviceType=CITY_SCHEDULED').expect(400);
       expect((await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066&serviceType=CITY_ON_DEMAND').expect(422)).body.code).toBe('SERVICE_TYPE_DISABLED');
 
       await setChannels({ apiEnabled: false });
-      expect((await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066').expect(403)).body.code).toBe('CHANNEL_CLOSED');
+      expect((await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066&serviceType=CITY_SCHEDULED').expect(403)).body.code).toBe('CHANNEL_CLOSED');
       await setChannels({ apiEnabled: true });
     });
 
     it('quotes the smallest vehicle that can carry the weight and has a rate on the card', async () => {
       const { customer, key } = await platform();
       await ctx.api(admin.token).post('/lane-rates', { customerId: customer.id, originCity: 'Bengaluru', destCity: 'Bengaluru', vehicleType: 'THREE_WHEELER', basis: 'PER_TRIP', ratePaise: 450_00, validFrom: inDays(-10) }).expect(201);
-      const body = { pickupPincode: '560058', dropPincode: '560066' };
+      const body = { pickupPincode: '560058', dropPincode: '560066', serviceType: 'CITY_SCHEDULED' };
 
       const small = (await P(key).post('/platform/quotes', { ...body, weightKg: 300 }).expect(200)).body;
-      expect(small).toMatchObject({ vehicleType: 'THREE_WHEELER', pricePaise: 450_00, currency: 'INR', city: 'Bengaluru', transitDays: 1 });
+      expect(small).toMatchObject({ vehicleType: 'THREE_WHEELER', pricePaise: 450_00, currency: 'INR', city: 'Bengaluru', cityCode: 'bengaluru', transitDays: 1, serviceType: 'CITY_SCHEDULED' });
       // Too heavy for a three-wheeler: no rate for the next sizes up until the 22 ft truck.
       const big = (await P(key).post('/platform/quotes', { ...body, weightKg: 900 }).expect(200)).body;
       expect(big).toMatchObject({ vehicleType: 'TRUCK_22FT', pricePaise: 2_500_00 });
@@ -304,11 +310,18 @@ describe('platform API', () => {
       expect((await P(key).post('/platform/quotes', { ...body, dropPincode: '400001', weightKg: 300 }).expect(422)).body.code).toBe('NOT_SERVICEABLE');
     });
 
-    it('refuses quotes when the service area is not set up', async () => {
+    it('refuses quotes when no zone serves the city', async () => {
       const { key } = await platform();
-      await setArea({ pincodePrefixes: [] });
-      expect((await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', weightKg: 300 }).expect(422)).body.code).toBe('NOT_SERVICEABLE');
-      await setArea(blr);
+      await setZone(false);
+      expect((await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', serviceType: 'CITY_SCHEDULED', weightKg: 300 }).expect(422)).body.code).toBe('NOT_SERVICEABLE');
+      await setZone(true);
+    });
+
+    it('does not quote a vehicle the catalogue does not offer for the service type', async () => {
+      const { customer, key } = await platform();
+      await ctx.api(admin.token).post('/lane-rates', { customerId: customer.id, originCity: 'Bengaluru', destCity: 'Bengaluru', vehicleType: 'TRUCK_10W', basis: 'PER_TRIP', ratePaise: 9_000_00, validFrom: inDays(-10) }).expect(201);
+      const body = { pickupPincode: '560058', dropPincode: '560066', serviceType: 'CITY_SCHEDULED', weightKg: 300 };
+      expect((await P(key).post('/platform/quotes', { ...body, vehicleType: 'TRUCK_10W' }).expect(422)).body.code).toBe('VEHICLE_NOT_OFFERED');
     });
 
     it('stores and returns PIN codes on platform orders', async () => {
@@ -319,10 +332,10 @@ describe('platform API', () => {
       await P(key).post('/platform/orders', orderBody('PIN-2', { pickupPincode: '056005' })).expect(400);
     });
 
-    it('prices an order inside the service area on the area city, as its quote, whatever the address calls it', async () => {
+    it('prices a same-city order on its city, as its quote, whatever the address calls it', async () => {
       const { key } = await platform();
-      const quoted = (await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', weightKg: 900 }).expect(200)).body;
-      const body = orderBody('CITY-1', { pickupCity: 'Bangalore', dropCity: 'Whitefield', pickupPincode: '560058', dropPincode: '560066' });
+      const quoted = (await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', serviceType: 'CITY_SCHEDULED', weightKg: 900 }).expect(200)).body;
+      const body = orderBody('CITY-1', { serviceType: 'CITY_SCHEDULED', pickupCity: 'Bangalore', dropCity: 'Whitefield', pickupPincode: '560058', dropPincode: '560066' });
       const res = await P(key).post('/platform/orders', body).expect(201);
       expect(res.body.pricePaise).toBe(quoted.pricePaise);
       expect(res.body.pickup).toMatchObject({ city: 'Bengaluru', address: 'Peenya 2nd Stage, Bangalore' });
@@ -360,6 +373,25 @@ describe('platform API', () => {
       await P(b.key).get(`/platform/orders/EV-1/pod/files/${fileId}`).expect(404);
       await P(a.key).get('/platform/orders/EV-1/pod/files/00000000-0000-4000-8000-000000000000').expect(404);
       await P(a.key).get('/platform/orders/EV-1/pod/files/not-a-uuid').expect(400);
+    });
+
+    it('needs the service type on serviceability, quotes and orders', async () => {
+      const { key } = await platform();
+      await P(key).get('/platform/serviceability?pickupPincode=560058&dropPincode=560066').expect(400);
+      await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '560066', weightKg: 300 }).expect(400);
+      await P(key).post('/platform/orders', orderBody('NO-TYPE', { serviceType: undefined })).expect(400);
+    });
+
+    it('refuses a same-city platform order across cities or without a place', async () => {
+      const { key } = await platform();
+      const mysuru = (await ctx.api(admin.token).post('/cities', { code: 'mysuru', name: 'Mysuru', stateCode: '29' }).expect(201)).body;
+      await ctx.api(admin.token).post(`/cities/${mysuru.id}/zones`, { name: 'Mysuru city', pincodes: ['570'] }).expect(201);
+      const city = { serviceType: 'CITY_SCHEDULED', pickupPincode: '560058' };
+      expect((await P(key).post('/platform/orders', orderBody('XC-1', { ...city, dropPincode: '570001' })).expect(422)).body.code).toBe('CROSS_CITY');
+      expect((await P(key).post('/platform/orders', orderBody('XC-2', city)).expect(422)).body.code).toBe('PLACE_REQUIRED');
+      const quote = await P(key).post('/platform/quotes', { pickupPincode: '560058', dropPincode: '570001', serviceType: 'CITY_SCHEDULED', weightKg: 300 }).expect(422);
+      expect(quote.body).toMatchObject({ code: 'NOT_SERVICEABLE' });
+      expect(quote.body.message).toMatch(/Bengaluru.*Mysuru/);
     });
 
     it('cancels twice without failing and records the cancellation as an event', async () => {

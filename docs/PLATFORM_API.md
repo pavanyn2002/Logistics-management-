@@ -31,7 +31,7 @@ A staff login token does not work on these routes, and an API key does not work 
 | `GET /platform/orders/:externalRef/events` | Status history, oldest first (see below). Poll it until status webhooks arrive. |
 | `GET /platform/orders/:externalRef/pod` | Proof of delivery once the driver submits it; `404 POD_NOT_AVAILABLE` before. |
 | `GET /platform/orders/:externalRef/pod/files/:fileId` | A POD photo or scan listed in that proof of delivery. |
-| `GET /platform/serviceability?pickupPincode=&dropPincode=` | `{serviceable, city, transitDays}`. |
+| `GET /platform/serviceability?pickupPincode=&dropPincode=` | `{serviceable, city, cityCode, transitDays}`, and `reason` when not serviceable. |
 | `POST /platform/quotes` | A price from your rate card before you book (see below). |
 
 ### Create body
@@ -65,20 +65,32 @@ Order id and number, your reference, status, service type, your price, pickup an
 vehicle is assigned — the trip number, trip status, consignment note number and a tracking link that stops working
 when the trip closes. The hire price, supplier, driver and vehicle details are never returned.
 
-## Service area and quotes
+## Cities, zones and quotes
 
-Until city zones arrive (task L3), an install serves one city, set by the admin in `serviceArea`:
-`{city, stateCode, pincodePrefixes, transitDays}`, for example `{"city": "Bengaluru", "stateCode": "29",
-"pincodePrefixes": [560], "transitDays": 1}`. A PIN code is served when it starts with one of the prefixes.
-Serviceability and quotes return `403 CHANNEL_CLOSED` while the API channel is off, like order creation.
+The operator sets up the cities it serves and their zones (task L3). A zone is a map shape, a list of PIN codes (or
+3 to 5 digit prefixes such as `560`), or both; an excluded zone cuts places out of a city (an airport, a cantonment)
+and always lists its PIN codes, so a request that sends only PIN codes is kept out as well.
+A place is matched by its coordinates against zone shapes when you send them (`pickupLat`, `pickupLng`, …), and by
+its PIN code otherwise. A same-city trip is served when both ends are in one city's serviceable zones and in none of
+its excluded zones.
+
+**`serviceType` is required** on serviceability, quotes and orders (since task L3, 3 Dec 2026; before, each
+endpoint had its own default, so a quote and its booking could be for different services). Serviceability and quotes
+answer for trips inside one city; `CITY_ON_DEMAND` quotes `transitDays: 0`. Both take optional coordinates for each
+end, and both return `403 CHANNEL_CLOSED` while the API channel is off, like order creation.
 
 `POST /platform/quotes` takes `{pickupPincode, dropPincode, weightKg, vehicleType?, distanceKm?, serviceType?}` and
-returns `{vehicleType, vehicleName, pricePaise, currency, city, transitDays, serviceType}`. Without `vehicleType`, the
-smallest vehicle type that can carry the weight **and** has a rate on your rate card is quoted. Refusals:
-`422 NOT_SERVICEABLE` (a PIN code outside the area), `NO_RATE`, `DISTANCE_REQUIRED` (the rate is per km),
-`OVER_CAPACITY`, `BAD_VEHICLE_TYPE`. Book with the quoted `vehicleType`; the order is priced from the same rate card. An order whose two PIN codes are inside the
-service area is priced on the area's city whatever its address calls the locality; the address's own city text is
-kept at the end of the address.
+returns `{vehicleType, vehicleName, pricePaise, currency, city, cityCode, transitDays, serviceType}`. Without
+`vehicleType`, the smallest vehicle type the catalogue offers for the service type that can carry the weight **and**
+has a rate on your rate card is quoted. Refusals: `422 NOT_SERVICEABLE` (outside the zones, or the two ends in
+different cities; the message says which), `NO_RATE`, `DISTANCE_REQUIRED` (the rate is per km), `OVER_CAPACITY`,
+`BAD_VEHICLE_TYPE`, `VEHICLE_NOT_OFFERED` (not offered for that service type, or withdrawn). Book with the quoted
+`vehicleType`; the order is priced from the same rate card.
+
+A same-city order (`serviceType` `CITY_ON_DEMAND` or `CITY_SCHEDULED`) needs each end's PIN code or coordinates and
+is checked the same way: `422 PLACE_REQUIRED`, `NOT_SERVICEABLE` or `CROSS_CITY` otherwise. Its pickup and drop city
+become the city's name whatever the address calls the locality, so it is priced like its quote; the address's own
+city text is kept at the end of the address. Intercity orders are not checked against zones.
 
 ## Events and proof of delivery
 
@@ -102,7 +114,7 @@ Every error is JSON: `{code, message, details?}`.
 | 403 | `CHANNEL_CLOSED` | The operator has switched the API channel off. |
 | 404 | `NOT_FOUND`, `POD_NOT_AVAILABLE` | No order with that reference for your client, or no proof of delivery yet. |
 | 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE` | See above. |
-| 422 | `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `NO_RATE`, `OVER_CAPACITY`, … | A business rule refused the order; the message says which. |
+| 422 | `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `OVER_CAPACITY`, … | A business rule refused the order; the message says which. |
 | 429 | `RATE_LIMITED` | 300 requests a minute per key (the operator can change `RATE_LIMIT_PLATFORM_PER_MIN`), and the install's per-address limit on top; `Retry-After` says when to try again. |
 
 Settings are cached for up to 15 seconds in each API process, so switching the API channel off (or on) takes effect

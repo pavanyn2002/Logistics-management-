@@ -10,6 +10,7 @@ import { orderIntakeRefusal } from '../domain/channels';
 import { PINCODE } from '../domain/service-area';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
+import { CitiesService } from './cities';
 import { SettingsService } from './settings';
 
 const STATE = /^[0-9]{2}$/;
@@ -97,6 +98,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
+    private readonly cities: CitiesService,
   ) {}
 
   async findRate(customerId: string, originCity: string, destCity: string, vehicleType: string, at: Date) {
@@ -130,6 +132,9 @@ export class OrdersService {
     if (!customer || !customer.roles.includes('CUSTOMER')) throw new DomainError('BAD_CUSTOMER', 'Customer not found');
     if (customer.status !== 'ACTIVE') throw new DomainError('CUSTOMER_INACTIVE', `Customer is ${customer.status}`);
     if (!type) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${dto.vehicleType}"`);
+    if (!type.active || !type.serviceTypes.includes(serviceType)) {
+      throw new DomainError('VEHICLE_NOT_OFFERED', `A ${type.name} is not offered for this service type`);
+    }
     if (dto.weightKg > type.payloadKg) {
       throw new DomainError('OVER_CAPACITY', `${dto.weightKg} kg is more than a ${type.name} can carry (${type.payloadKg} kg)`);
     }
@@ -144,12 +149,13 @@ export class OrdersService {
       consigneePhone = n;
     }
 
+    const place = await this.sameCity(dto, serviceType);
     const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
     const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
 
     let pricePaise = dto.pricePaise ?? null;
     if (pricePaise == null) {
-      const rate = await this.findRate(dto.customerId, dto.pickupCity, dto.dropCity, dto.vehicleType, reportingAt);
+      const rate = await this.findRate(dto.customerId, place.pickupCity, place.dropCity, dto.vehicleType, reportingAt);
       if (!rate) throw new DomainError('NO_RATE', 'No lane rate for this customer, lane and vehicle type. Enter a price or add a rate.');
       pricePaise = lanePricePaise(rate.basis, rate.ratePaise, dto.weightKg, distanceKm);
       if (pricePaise == null) throw new DomainError('DISTANCE_REQUIRED', 'This lane is priced per km; enter the distance');
@@ -162,18 +168,43 @@ export class OrdersService {
       return tx.order.create({
         data: {
           orderNo, customerId: dto.customerId,
-          pickupName: dto.pickupName, pickupAddress: dto.pickupAddress, pickupCity: dto.pickupCity.trim(), pickupState: dto.pickupState,
+          pickupName: dto.pickupName, pickupAddress: place.pickupAddress, pickupCity: place.pickupCity, pickupState: dto.pickupState,
           pickupPincode: dto.pickupPincode, pickupLat: dto.pickupLat, pickupLng: dto.pickupLng,
-          dropName: dto.dropName, dropAddress: dto.dropAddress, dropCity: dto.dropCity.trim(), dropState: dto.dropState,
+          dropName: dto.dropName, dropAddress: place.dropAddress, dropCity: place.dropCity, dropState: dto.dropState,
           dropPincode: dto.dropPincode, dropLat: dto.dropLat, dropLng: dto.dropLng, consigneePhone,
           material: dto.material, weightKg: dto.weightKg, packages: dto.packages, declaredValueRupees: dto.declaredValueRupees ?? 0,
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
-          channel: source.channel, serviceType, apiClientId: source.apiClientId, externalRef: source.externalRef,
+          channel: source.channel, serviceType, cityId: place.cityId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
       });
     });
+  }
+
+  /**
+   * A same-city order must have both ends in one city's zones (PRD SVC-2), on every channel. Its lane is then that
+   * city's name whatever the address calls its locality ("Bangalore", a suburb), so it prices like its quote; the
+   * address's own city text is kept at the end of the address. Intercity orders keep what was sent.
+   */
+  private async sameCity(dto: NewOrderInput, serviceType: ServiceType) {
+    const sent = {
+      cityId: null as string | null,
+      pickupCity: dto.pickupCity.trim(), dropCity: dto.dropCity.trim(), pickupAddress: dto.pickupAddress, dropAddress: dto.dropAddress,
+    };
+    if (serviceType === ServiceType.INTERCITY_FTL) return sent;
+    const served = await this.cities.resolveTrip(
+      { pincode: dto.pickupPincode, lat: dto.pickupLat, lng: dto.pickupLng },
+      { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng },
+    );
+    if (!served.ok) throw new DomainError(served.code, served.message);
+    const name = served.city.name;
+    const withCity = (address: string, city: string) =>
+      city.toLowerCase() === name.toLowerCase() ? address : `${address}, ${city}`.slice(0, 300);
+    return {
+      cityId: served.city.id, pickupCity: name, dropCity: name,
+      pickupAddress: withCity(dto.pickupAddress, sent.pickupCity), dropAddress: withCity(dto.dropAddress, sent.dropCity),
+    };
   }
 
   async list(q: OrderQuery) {

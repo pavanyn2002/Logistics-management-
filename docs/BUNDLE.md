@@ -33,7 +33,8 @@ product's later changes by merge from its `upstream` remote (`FORK.md` there).
 On the logistics install (admin):
 
 1. Settings: `channels.apiEnabled` on; the service type the deliveries use on (`serviceTypes.cityScheduled`
-   for same-day city delivery); `serviceArea` for the city and its PIN code prefixes.
+   for same-day city delivery). Then the city (`POST /cities`: code, name, GST state code) and its zones
+   (`POST /cities/:id/zones`: PIN codes or prefixes such as `560`, a map shape, or both; see `PLATFORM_API.md`).
 2. A customer account for the marketplace, active, with a rate card: one per-trip rate per vehicle
    type for the city (three-wheeler, Tata Ace, pickup, truck as the client sells them).
 3. An API client for that customer and a key (`docs/PLATFORM_API.md` "Getting access").

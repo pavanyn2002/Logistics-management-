@@ -108,6 +108,13 @@ export interface VehicleType {
   code: string;
   name: string;
   payloadKg: number;
+  bodyLengthMm: number | null;
+  bodyWidthMm: number | null;
+  bodyHeightMm: number | null;
+  photoFileId: string | null;
+  serviceTypes: ('INTERCITY_FTL' | 'CITY_ON_DEMAND' | 'CITY_SCHEDULED')[];
+  active: boolean;
+  sortOrder: number;
 }
 
 export interface Vehicle {

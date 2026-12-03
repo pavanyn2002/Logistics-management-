@@ -73,8 +73,10 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | CHN-3 | Platform API with per-client hashed keys | Done | `platform.e2e` clients-and-keys and authentication groups (11 tests); `docs/PLATFORM_API.md`. No admin screen yet (L11). |
 | CHN-5 | Per-channel rules | Not started | Comes with the fare engine (L4); today every channel prices from the customer's rate card. |
 | CHN-3c | Materials marketplace connected (task L13) | Done (in the fork) | `materials-commerce-platform-logistics` `logistics-platform.test.ts` (26) and `logistics-platform.contract.test.ts` (live run, 2 Dec 2026), and `scripts/smoke-logistics-platform.ts`: a marketplace order on the running materials stack quoted, booked, driven by an owner-driver with a POD photo and delivered by poll on this API (2 Dec 2026, 8/8 steps). Polling until webhooks (L2). |
-| CHN-3b | What a marketplace adapter needs (task L1b): serviceability and quotes by PIN code, status events, proof of delivery, safe repeated cancel | Done | `platform.e2e` "adapter support" group (6 tests); `service-area.spec`; `docs/PLATFORM_API.md`. The service area is one city set in `serviceArea` until zones (L3). |
-| SVC-1 | Service type on each order, enabled per install | Partial | `platform.e2e` "refuses a service type the install does not sell"; `channels.spec`. The type is recorded and gated; same-city flows (zones, fares, dispatch) are L3–L8. |
+| CHN-3b | What a marketplace adapter needs (task L1b): serviceability and quotes by PIN code, status events, proof of delivery, safe repeated cancel | Done | `platform.e2e` "adapter support" group (6 tests); `service-area.spec`; `docs/PLATFORM_API.md`. Serviceability and quotes now answer from cities and zones (L3). |
+| SVC-1 | Service type on each order, enabled per install | Partial | `platform.e2e` "refuses a service type the install does not sell"; `channels.spec`. The type is recorded and gated, and same-city orders are checked against zones (L3); fares and dispatch are L4–L8. |
+| SVC-2 | Cities and serviceable zones; same-city orders outside them refused with a clear message (task L3) | Done | `zones.spec` (20: shapes, holes, PIN codes, excluded zones, cross-city, overlap); `cities.e2e` "cities and zones" and "same-city orders" groups; `platform.e2e` serviceability and quote tests. Zones are shapes and/or PIN codes; PostGIS deferred (TRD 16.5). The console has no zone screens yet (L11): admins use the API. |
+| SVC-3 | Vehicle catalogue: types, payload, body size, photo, service types (task L3) | Done | `cities.e2e` "vehicle catalogue" group: add, filter by service type, withdraw, refuse orders and quotes on a type not offered, public photo. Console catalogue screen is L11. |
 
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
@@ -84,7 +86,6 @@ Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1, tasks 
 are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-task skill.
 
 1. **L2 — Outbox and signed status webhooks** (CHN-4).
-2. **L3 — Cities, zones and vehicle catalogue** (SVC-2, SVC-3).
 3. **L4 — Fare engine and quotes** (FARE-1 to FARE-4).
 4. **L5 — Customer booking API, cash orders and driver cash-in-hand** (BKG-1, BKG-2, BKG-5, BKG-6, PAY-1).
 5. **L6 — Driver presence and live positions** (DSP-1).
@@ -101,6 +102,7 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
 
 ## Known gaps and risks
 
+- **Zones and the vehicle catalogue have no console screens yet** (L11): admins manage them through the API.
 - **No external integrations are connected.** Vahan/Sarathi, e-way bill portal, FASTag, maps, payouts, SMS and GPS devices all need accounts and credentials that only the business can obtain (see `docs/PLAN.md` §3).
 - **Legal numbers are unconfirmed.** Defaults for GST (5% forward charge), TDS (1% / 2% / 20%), e-way bill (₹50,000, 200 km/day) and the cash cap (₹35,000) come from `docs/COMPLIANCE.md` and must be confirmed by a CA before real invoices are issued. All are editable in Admin → Settings.
 - **Permit check covers origin and destination states only**, not states crossed in between (needs a route).
@@ -137,6 +139,12 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 10 | Review of L1 | A platform kept reading and cancelling orders after its customer was suspended or erased | The key check looked at the key and client, not the customer | `platform.e2e` "cuts off a platform when its customer is suspended or erased"; erasure also deactivates the customer's API clients |
 | 11 | Review of L1b | A quote and its order could be priced on different lanes: the quote used the service-area city, the order the address's own city text ("Bangalore", a suburb), so booking failed with `NO_RATE` or took another price | Lane rates are by city name; the order did not use the area's city | `platform.e2e` "prices an order inside the service area on the area city, as its quote" |
 | 12 | Review of L1b | Two cancels of one platform order at once: the loser got `409 NOT_CANCELLABLE` | Both read the order open before either cancelled it | Covered by the re-read after a failed cancel in `PlatformOrdersService.cancel` (no concurrent test) |
+| 13 | Review of L3 | An admin could set any stored image as a vehicle type's photo, which the public photo route then served: a driving licence scan, a POD photo or a driver's upload could be published, and a catalogue photo could later become a document's scan | The photo check looked only at the file's type | `cities.e2e` "serves a type photo publicly…": only an admin's own upload that belongs to nothing else; documents refuse a catalogue photo (`FILE_IN_USE`) |
+| 14 | Review of L3 | The platform API's defaults disagreed: quotes and serviceability defaulted to same-city scheduled, orders to intercity, so a client that left `serviceType` out was quoted one service and booked another (another lane, `NO_RATE` or `VEHICLE_NOT_OFFERED`) | Each endpoint had its own default | `platform.e2e` "needs the service type on serviceability, quotes and orders": `serviceType` is now required from a platform |
+| 15 | Review of L3 | An excluded zone drawn only as a shape kept out nothing that came with PIN codes alone (most platform requests) | Exclusions fell back to PIN codes, and a shape-only zone has none | `cities.e2e` "validates zone shapes and PIN codes": `EXCLUDED_ZONE_NEEDS_PINCODES` |
+| 16 | Review of L3 | The data migration from the interim setting could fail a deploy: 1.5 transit days, or a city name in another script, gave a cast error or an empty city code | It cast and slugged without checking | Checked by hand on a copy (`lms_mig_test`) with those values: city `city-…`, 2 days, the bad prefix dropped |
+| 17 | Review of L3 | A zone read that started before an edit could put the old zones back in the editing process's cache for 10 seconds | The load cached its result without checking for an edit meanwhile | Generation counter in `CitiesService.served` (no concurrent test) |
+| 18 | Review of L3 | Renaming a city left its lane rates unmatched, so every same-city quote and order got `NO_RATE` | Rates match the city by name | `cities.e2e` "refuses to rename a city its lane rates are priced on" (`CITY_IN_USE`) |
 
 ## Gate history
 
@@ -148,3 +156,4 @@ One line per run of `npm run verify` at the end of a task.
 | 2 Dec 2026 | L1 (on `80d9bbf`) | PASSED, 14 of 14 steps | API: 63 unit + 86 end-to-end tests (24 new: `platform.e2e`, `ratelimit.e2e`). Web: 36 unit tests + browser journey. Audit clean. Gate run on Windows with dev databases on ports 55432/56379 and Playwright from `NODE_PATH`; smoke-step cleanup fixed for Windows. |
 | 2 Dec 2026 | L1b (on `2fa25ef`) | PASSED, 14 of 14 steps | API: 6 new unit tests (`service-area.spec`) and 6 new end-to-end tests (`platform.e2e` adapter-support group). Web unchanged; browser journey passed. Audit clean. |
 | 2 Dec 2026 | L1b review fixes (on `b4edaf7`) | PASSED, 14 of 14 steps | Bug log rows 11–12; 1 new end-to-end test. Materials adapter contract test rerun against this build: passed. |
+| 3 Dec 2026 | L3 (on `4ca7619`) | PASSED, 14 of 14 steps | API: 85 unit tests (20 new in `zones.spec`; the 4 interim service-area tests removed) and 110 end-to-end tests (16 new in `cities.e2e`, 3 new in `platform.e2e`). Run three times: after the build, after bug 13, after the review fixes (bugs 14–18). Web unchanged apart from the order form's vehicle list; browser journey passed. Data migration checked by hand on copies with an L1b service area. Materials adapter tests and its contract test against this build: passed (26). |

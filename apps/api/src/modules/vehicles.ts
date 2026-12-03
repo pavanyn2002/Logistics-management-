@@ -38,12 +38,6 @@ class VehicleQuery extends PageQuery {
 export class VehiclesController {
   constructor(private readonly prisma: PrismaService) {}
 
-  @Get('vehicle-types')
-  @AnyUser()
-  types() {
-    return this.prisma.vehicleType.findMany({ orderBy: { payloadKg: 'asc' } });
-  }
-
   @Post('vehicles')
   @Roles(Role.ADMIN, Role.OPS, Role.SUPPLY)
   async create(@Body() dto: CreateVehicleDto) {

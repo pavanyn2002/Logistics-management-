@@ -24,7 +24,7 @@ client can open; the code is built and tested against a mock until then.
 | L1 | Order channels and service types; platform API clients with hashed keys; idempotent order intake by external reference; channel rules | CHN-1, CHN-2, CHN-3, CHN-5, SVC-1 | — |
 | L1b | What a marketplace adapter needs from the platform API: PIN codes on orders, an interim single-city service area, serviceability and quotes by PIN code, status events, proof of delivery and its files, safe repeated cancel; two- and three-wheeler vehicle types | CHN-3, SVC-1 (interim for SVC-2) | — |
 | L2 | Transactional outbox and signed status webhooks (Standard Webhooks) with retries, delivery log, redeliver | CHN-4 | — |
-| L3 | Cities, serviceable zones (PostGIS), vehicle catalogue | SVC-2, SVC-3 | — |
+| L3 | Cities, serviceable zones (shapes and PIN codes; PostGIS deferred, TRD 16.5), vehicle catalogue (body size, photo, service types, withdrawal); replaces L1b's interim service area (built 3 Dec 2026) | SVC-2, SVC-3 | — |
 | L4 | Fare engine, stored quotes with expiry, driver earning rules, tax mode per service type, TDS thresholds | FARE-1 to FARE-4, TAX-1, TAX-2 | Accountant picks the tax mode per client (configurable) |
 | L5 | Customer accounts (OTP) and booking API: quote, book, cancel, history; cash orders and driver cash-in-hand | BKG-1, BKG-2, BKG-5, BKG-6, PAY-1 | — |
 | L6 | Driver presence and live positions in Redis geo sets | DSP-1 | — |

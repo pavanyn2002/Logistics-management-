@@ -228,7 +228,8 @@ export function OrderNew() {
     { success: (o) => `Order ${o.orderNo} created`, onSuccess: (o) => navigate(`/orders/${o.id}`) },
   );
 
-  const typeOptions = (types.data ?? []).map((t) => ({ value: t.code, label: `${t.name} · up to ${t.payloadKg.toLocaleString('en-IN')} kg` }));
+  // Console orders are intercity full truck loads: only the types the catalogue offers for that and still takes orders for.
+  const typeOptions = (types.data ?? []).filter((t) => t.active && t.serviceTypes.includes('INTERCITY_FTL')).map((t) => ({ value: t.code, label: `${t.name} · up to ${t.payloadKg.toLocaleString('en-IN')} kg` }));
 
   return (
     <>
