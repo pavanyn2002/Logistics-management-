@@ -478,6 +478,21 @@ entry on a closed spell; an open spell with no live entry). The city comes from 
 driver drives a trip's vehicle, a ping also becomes the trip's tracking (at most one stored point every 30 s), from
 one hour before the planned start.
 
+**As built (L8, 3 Dec 2026).** One mechanism for every client: **Server-Sent Events**, the driver app included.
+The WebSocket planned for drivers was dropped: an offer needs a quick push, which SSE gives, and the answer is an HTTP
+call (`POST /dispatch/offers/:id/accept`) that is already atomic, rate-limited and authorised like every other call; a
+second protocol would add its own authentication, proxying and reconnection for no gain. A signed-in client asks
+`POST /stream/tickets` for a one-time ticket (Redis, 60 s, redeemed with `GETDEL`; the role on record decides) and
+opens `GET /stream?ticket=`; a tracking link opens `GET /stream/track/:token`. Topics are `staff`, `party:<id>` and
+`trip:<id>`; each connection is sent a fixed set of fields per event for its audience (staff, driver, customer,
+public), so no customer price, internal id or other account's data can slip through. Positions, offers and searches
+are published through one Redis pub/sub channel per environment after their transaction commits. Trip status is read
+back by every replica from committed `TripEvent` rows every second (two minutes back on the database's clock, each
+change sent once), so a change that rolls back is never announced. Every message is a hint: clients reload on
+`ready`, on each event and on reconnect. Limits: five streams per login, ten per link, 2,000 per replica; a
+heartbeat every 20 s; 30 minutes per signed-in stream; access re-checked every minute; a client with over 1 MB unread
+is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout and its own connection limit.
+
 ### 16.5 Cities and zones
 
 - `City` holds the city code, name (the lane name rates use), GST state code, timezone, map centre and

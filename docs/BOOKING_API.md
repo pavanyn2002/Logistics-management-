@@ -109,3 +109,24 @@ cash still held from that trip is taken off the payment, up to what is left to p
 until deposited. The invoice of a trip whose cash covers it is raised as paid; a part-cash invoice takes only the
 rest when it is paid. A driver holding at least `cash.driverCashLimitPaise` (₹10,000 by default) gets no new cash
 orders (`422 CASH_LIMIT`) until they deposit.
+
+## Live updates (PRD BKG-4; task L8)
+
+Status changes of the account's orders and the position of their vehicle are pushed.
+
+1. `POST /stream/tickets` with the customer token gives `{ticket, expiresInSec: 60}`, usable once.
+2. Open `GET /api/v1/stream?ticket=<ticket>` as an event stream and wait for `ready`; then reload the bookings.
+
+| Event | Data |
+|---|---|
+| `ready` | `{}`: reload now. |
+| `trip` | `{orderId, status}`: one of the account's orders moved (`ASSIGNED`, `AT_PICKUP`, … `DELIVERED`, `CANCELLED`). |
+| `position` | `{orderId, lat, lng, at}`: the vehicle's latest position, from an hour before pickup until delivery. |
+
+On any end or error, close the stream and open a new one with a new ticket; streams end after 30 minutes and within a
+minute of the login being removed. At most five per login. Every login of a company account sees that account's
+orders.
+
+The public tracking link has its own stream, with no sign-in: `GET /api/v1/stream/track/<token>` sends
+`trip` `{status}` and `position` `{lat, lng, at}`, and ends when the link expires or the trip is cancelled. At most
+ten at once per link. An automatic `EventSource` retry works here, since the link does not change.

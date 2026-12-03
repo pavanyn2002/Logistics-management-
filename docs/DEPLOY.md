@@ -74,7 +74,7 @@ Two layers, tuned for different jobs:
 
 | Layer | Counts by | Default | Change in |
 |---|---|---|---|
-| nginx (edge) | client address | API 50 req/s (burst 100); login/OTP 2 req/s (burst 20); uploads 2 req/s; 200 connections | `deploy/nginx/nginx.conf`, `common.conf` |
+| nginx (edge) | client address | API 50 req/s (burst 100); login/OTP 2 req/s (burst 20); uploads 2 req/s; 200 connections; live streams (`/api/v1/stream`, held open up to 30 min) 2,000 connections of their own | `deploy/nginx/nginx.conf`, `common.conf` |
 | API, all routes | logged-in user, else address | 600 requests a minute | `RATE_LIMIT_GLOBAL_PER_MIN` |
 | API, password login | email, and address | 5 per 15 min per email; 20 per 15 min per address | `apps/api/src/modules/auth.ts` |
 | API, OTP request | phone, and address | 3 per 10 min per phone; 30 per 10 min per address | `RATE_LIMIT_OTP_PER_IP` |

@@ -6,6 +6,7 @@ import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
+import { RealtimeService } from '../common/realtime.service';
 import { gatePasses } from '../domain/compliance';
 import { AppSettings } from '../domain/settings';
 import { driverCashHeld } from './cash';
@@ -17,6 +18,8 @@ import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
 type Candidate = NearbyDriver & { step: number };
+/** An offer whose state changed, to tell its driver. */
+type OfferNews = { id: string; driverId: string; status: string };
 
 const RUNNING: DispatchStatus[] = ['SEARCHING', 'OFFERED'];
 const SAME_CITY: ServiceType[] = ['CITY_ON_DEMAND', 'CITY_SCHEDULED'];
@@ -72,7 +75,14 @@ export class DispatchService {
     private readonly sourcing: SourcingService,
     private readonly fares: FaresService,
     private readonly trips: TripsService,
+    private readonly realtime: RealtimeService,
   ) {}
+
+  /** Tells the console the search moved, and each driver whose offer changed (after the change has committed). */
+  private async hint(orderId: string, status: DispatchStatus | null, offers: OfferNews[]) {
+    if (status) await this.realtime.publish(['staff'], 'dispatch', { orderId, status });
+    for (const o of offers) await this.realtime.publish([`party:${o.driverId}`], 'offer', { offerId: o.id, status: o.status });
+  }
 
   // ---------- the engine ----------
 
@@ -120,13 +130,15 @@ export class DispatchService {
   }
 
   private async closeOffers(now: Date) {
-    const expired = await this.prisma.driverOffer.findMany({ where: { status: 'OFFERED', expiresAt: { lte: now } }, select: { id: true, orderId: true, dispatchId: true }, take: TICK_BATCH });
+    const expired = await this.prisma.driverOffer.findMany({ where: { status: 'OFFERED', expiresAt: { lte: now } }, select: { id: true, orderId: true, dispatchId: true, driverId: true }, take: TICK_BATCH });
     for (const o of expired) {
-      await this.prisma.$transaction(async (tx) => {
+      const closed = await this.prisma.$transaction(async (tx) => {
         await lockOrder(tx, o.orderId);
-        const closed = await tx.driverOffer.updateMany({ where: { id: o.id, status: 'OFFERED' }, data: { status: 'EXPIRED' } });
-        if (closed.count) await tx.dispatch.updateMany({ where: { id: o.dispatchId, status: 'OFFERED' }, data: { status: 'SEARCHING', nextRunAt: now } });
+        const done = await tx.driverOffer.updateMany({ where: { id: o.id, status: 'OFFERED' }, data: { status: 'EXPIRED' } });
+        if (done.count) await tx.dispatch.updateMany({ where: { id: o.dispatchId, status: 'OFFERED' }, data: { status: 'SEARCHING', nextRunAt: now } });
+        return done.count > 0;
       });
+      if (closed) await this.hint(o.orderId, 'SEARCHING', [{ id: o.id, driverId: o.driverId, status: 'EXPIRED' }]);
     }
     // An order cancelled or assigned by staff while a driver holds its offer: the search ends at once.
     const orphaned = await this.prisma.driverOffer.findMany({ where: { status: 'OFFERED', order: { status: { not: 'OPEN' } } }, select: { orderId: true }, take: TICK_BATCH });
@@ -167,9 +179,9 @@ export class DispatchService {
     if (!hire) return this.endIfUnchanged(d, 'FAILED', 'NO_EARNING_RULE', now);
     const { candidates, step } = await this.findCandidates(d, order, settings, now);
 
-    await this.prisma.$transaction(async (tx) => {
+    const offered = await this.prisma.$transaction(async (tx): Promise<OfferNews | null> => {
       await lockOrder(tx, orderId);
-      if (!(await unchanged(tx, d))) return;
+      if (!(await unchanged(tx, d))) return null;
       // Offers run on the real clock, even when this pass started a while ago.
       const offeredAt = new Date(Math.max(now.getTime(), Date.now()));
       for (const c of candidates) {
@@ -178,7 +190,7 @@ export class DispatchService {
         const [{ locked }] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext(${'driver-offer:' + c.driverId})) AS locked`;
         if (!locked) continue;
         if (await tx.driverOffer.count({ where: { driverId: c.driverId, status: 'OFFERED', expiresAt: { gt: offeredAt } } })) continue;
-        await tx.driverOffer.create({
+        const offer = await tx.driverOffer.create({
           data: {
             dispatchId: d.id, orderId, driverId: c.driverId, vehicleId: c.vehicleId, distanceM: c.distanceM,
             earningPaise: hire.hirePricePaise, earningRuleId: hire.earningRuleId,
@@ -186,11 +198,13 @@ export class DispatchService {
           },
         });
         await tx.dispatch.update({ where: { id: d.id }, data: { status: 'OFFERED', radiusStep: c.step, offersMade: { increment: 1 } } });
-        return;
+        return { id: offer.id, driverId: c.driverId, status: 'OFFERED' };
       }
       // Nobody free now: look again shortly, until the search time runs out.
       await tx.dispatch.update({ where: { id: d.id }, data: { radiusStep: step, nextRunAt: new Date(now.getTime() + s.retrySec * 1000) } });
+      return null;
     }, { timeout: 15_000 });
+    if (offered) await this.hint(orderId, 'OFFERED', [offered]);
   }
 
   private ending(d: Dispatch, order: Order, settings: AppSettings, now: Date): { status: DispatchStatus; outcome: string } | null {
@@ -204,10 +218,11 @@ export class DispatchService {
   }
 
   private async endIfUnchanged(d: Dispatch, status: DispatchStatus, outcome: string, now: Date) {
-    await this.prisma.$transaction(async (tx) => {
+    const withdrawn = await this.prisma.$transaction(async (tx) => {
       await lockOrder(tx, d.orderId);
-      if (await unchanged(tx, d)) await this.end(tx, d.id, status, outcome, now);
+      return (await unchanged(tx, d)) ? this.end(tx, d.id, status, outcome, now) : null;
     });
+    if (withdrawn) await this.hint(d.orderId, status, withdrawn);
   }
 
   /**
@@ -264,9 +279,12 @@ export class DispatchService {
     }
   }
 
-  private async end(tx: Tx, dispatchId: string, status: DispatchStatus, outcome: string, now: Date) {
+  /** Ends a search and withdraws its open offer; says which offers it withdrew. */
+  private async end(tx: Tx, dispatchId: string, status: DispatchStatus, outcome: string, now: Date): Promise<OfferNews[]> {
+    const open = await tx.driverOffer.findMany({ where: { dispatchId, status: 'OFFERED' }, select: { id: true, driverId: true } });
     await tx.driverOffer.updateMany({ where: { dispatchId, status: 'OFFERED' }, data: { status: 'WITHDRAWN', note: outcome, respondedAt: now } });
     await tx.dispatch.update({ where: { id: dispatchId }, data: { status, outcome, endedAt: now } });
+    return open.map((o) => ({ ...o, status: 'WITHDRAWN' }));
   }
 
   // ---------- drivers ----------
@@ -317,6 +335,7 @@ export class DispatchService {
         return assigned;
       }, { timeout: 15_000 });
       await this.trips.notifyMilestone(result.trip.id, 'ASSIGNED');
+      await this.hint(offer.orderId, 'ASSIGNED', [{ id: offer.id, driverId: offer.driverId, status: 'ACCEPTED' }]);
       return { tripId: result.trip.id, tripNo: result.trip.tripNo };
     } catch (err) {
       if (!(err instanceof DomainError) || err.code === 'OFFER_CLOSED') throw err;
@@ -328,11 +347,14 @@ export class DispatchService {
   }
 
   private async failOffer(offer: DriverOffer, code: string) {
-    await this.prisma.$transaction(async (tx) => {
+    const failed = await this.prisma.$transaction(async (tx) => {
       await lockOrder(tx, offer.orderId);
-      const failed = await tx.driverOffer.updateMany({ where: { id: offer.id, status: 'OFFERED' }, data: { status: 'FAILED', note: code, respondedAt: new Date() } });
-      if (failed.count) await tx.dispatch.updateMany({ where: { id: offer.dispatchId, status: 'OFFERED' }, data: { status: 'SEARCHING', nextRunAt: new Date() } });
+      const done = await tx.driverOffer.updateMany({ where: { id: offer.id, status: 'OFFERED' }, data: { status: 'FAILED', note: code, respondedAt: new Date() } });
+      if (done.count) await tx.dispatch.updateMany({ where: { id: offer.dispatchId, status: 'OFFERED' }, data: { status: 'SEARCHING', nextRunAt: new Date() } });
+      return done.count > 0;
     });
+    // An offer that expired or was withdrawn meanwhile was already announced as such.
+    if (failed) await this.hint(offer.orderId, 'SEARCHING', [{ id: offer.id, driverId: offer.driverId, status: 'FAILED' }]);
     await this.advanceSafely(offer.orderId);
   }
 
@@ -344,6 +366,7 @@ export class DispatchService {
       if (declined.count !== 1) throw new DomainError('OFFER_CLOSED', 'This offer has expired or was withdrawn', 409);
       await tx.dispatch.updateMany({ where: { id: offer.dispatchId, status: 'OFFERED' }, data: { status: 'SEARCHING', nextRunAt: new Date() } });
     });
+    await this.hint(offer.orderId, 'SEARCHING', [{ id: offer.id, driverId: offer.driverId, status: 'DECLINED' }]);
     // The decline stands whatever happens next; the next driver is asked now, or by the engine's next pass.
     await this.advanceSafely(offer.orderId);
     return { declined: true };
@@ -386,12 +409,13 @@ export class DispatchService {
   }
 
   async stop(orderId: string) {
-    await this.prisma.$transaction(async (tx) => {
+    const withdrawn = await this.prisma.$transaction(async (tx) => {
       await lockOrder(tx, orderId);
       const d = await tx.dispatch.findUnique({ where: { orderId } });
       if (!d || !RUNNING.includes(d.status)) throw new DomainError('DISPATCH_NOT_RUNNING', 'No search is running for this order', 409);
-      await this.end(tx, d.id, 'STOPPED', 'STOPPED', new Date());
+      return this.end(tx, d.id, 'STOPPED', 'STOPPED', new Date());
     });
+    await this.hint(orderId, 'STOPPED', withdrawn);
     return this.forOrder(orderId);
   }
 }

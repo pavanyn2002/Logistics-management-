@@ -46,6 +46,28 @@ When auto-dispatch is on, an online, free driver near a pickup is offered the or
   agency. The customer's price, names and phone numbers are never in an offer.
 - Another driver's offer answers `404`. Accept and decline are limited to 30 a minute per login.
 
+## Live updates (PRD DSP-5; task L8)
+
+New offers, withdrawn offers and trip changes are pushed, so the app need not poll.
+
+1. `POST /stream/tickets` with the usual bearer token gives `{ticket, expiresInSec: 60}`, usable once.
+2. Open `GET /api/v1/stream?ticket=<ticket>` as an event stream (`EventSource`, or any client reading
+   `text/event-stream`).
+3. Wait for `ready`, then reload offers and the current trip. Reload again on every event; messages say what changed,
+   not the whole record.
+
+| Event | Data | Means |
+|---|---|---|
+| `ready` | `{}` | Listening; reload now. |
+| `offer` | `{offerId, status}` | An offer was made (`OFFERED`) or ended (`ACCEPTED`, `EXPIRED`, `WITHDRAWN`, `FAILED`, `DECLINED`): reload `GET /dispatch/offers`. |
+| `trip` | `{tripId, status}` | A trip of yours changed status. |
+
+- A stream ends after 30 minutes, when the login is deactivated or suspended (checked every minute), or when the
+  server restarts. On any end or error, close the stream, ask for a new ticket and open again (an automatic
+  `EventSource` retry reuses the spent ticket and gets `401 BAD_TICKET`). Back off if tickets are refused.
+- A comment line (`: keep-alive`) arrives every 20 s. At most five streams per login (`429 TOO_MANY_STREAMS`).
+- Agencies (supplier logins) get the trips of their vehicles the same way.
+
 ## For staff
 
 | Call | Who | What |
@@ -53,6 +75,11 @@ When auto-dispatch is on, an online, free driver near a pickup is offered the or
 | `GET /presence/drivers?cityId=&vehicleType=` | admin, operations, supply | Online drivers with name, position, `ageSec`, `stale`. |
 | `GET /presence/nearby?lat=&lng=&vehicleType=&radiusM=` | admin, operations | Free, fresh drivers of the type within the radius (100–50,000 m, default 5,000), nearest first, with `distanceM`. |
 | `POST /presence/drivers/:id/offline` | admin, operations | Takes a driver offline. |
+
+The console's live stream (`POST /stream/tickets`, then `GET /stream?ticket=&cityId=`; admin, operations, supply)
+sends `driver-position` `{driverId, vehicleType, cityId, lat, lng, at, tripId}` (only that city's drivers when
+`cityId` is given), `driver-online` `{driverId, online}`, `dispatch` `{orderId, status}` and `trip`
+`{tripId, orderId, status}`. Finance and compliance logins have no stream.
 
 Suspending a driver takes them offline; suspending an agency takes its drivers offline and keeps them out of its
 vehicles; erasing a driver removes their live position. The online history (times only) is in the party export.

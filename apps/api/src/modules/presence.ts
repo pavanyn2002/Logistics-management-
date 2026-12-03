@@ -7,6 +7,7 @@ import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
+import { RealtimeService } from '../common/realtime.service';
 import { RedisService } from '../common/redis.service';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { cityAt } from '../domain/zones';
@@ -150,6 +151,7 @@ export class PresenceService {
     private readonly redis: RedisService,
     private readonly cities: CitiesService,
     private readonly settings: SettingsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   private get r() {
@@ -219,6 +221,7 @@ export class PresenceService {
       return { spell: current, vehicleType: vehicle.vehicleType };
     });
 
+    await this.realtime.publish(['staff'], 'driver-online', { driverId, online: true });
     const { presence } = await this.settings.get();
     return { online: true, presenceId: spell.id, cityId, vehicleType, pingIntervalSec: presence.pingIntervalSec };
   }
@@ -231,7 +234,7 @@ export class PresenceService {
     const cityId = await this.cityIdAt(dto.lat, dto.lng);
     const trips = await this.prisma.trip.findMany({
       where: { status: { in: [...ACTIVE_TRIP_STATUSES] }, OR: [{ driverId: driver.id }, { vehicleId: live.vehicleId }] },
-      select: { id: true, status: true, driverId: true, vehicleId: true, plannedStartAt: true, lastLocationAt: true },
+      select: { id: true, orderId: true, status: true, driverId: true, vehicleId: true, plannedStartAt: true, lastLocationAt: true, order: { select: { customerId: true } } },
       orderBy: { createdAt: 'desc' },
     });
     const now = Date.now();
@@ -243,6 +246,9 @@ export class PresenceService {
     if (written !== 1) throw new DomainError('NOT_ONLINE', 'Go online first', 409);
 
     const trip = trips.find((t) => t.driverId === driver.id && t.vehicleId === live.vehicleId && feedsTracking(t, now));
+    const at = new Date(now).toISOString();
+    await this.realtime.publish(['staff'], 'driver-position', { driverId: driver.id, vehicleType: live.vehicleType, cityId, lat: dto.lat, lng: dto.lng, at, tripId: trip?.id ?? null });
+    if (trip) await this.realtime.publish([`trip:${trip.id}`, `party:${trip.order.customerId}`], 'position', { tripId: trip.id, orderId: trip.orderId, lat: dto.lat, lng: dto.lng, at });
     if (trip && (!trip.lastLocationAt || now - trip.lastLocationAt.getTime() >= TRACK_POINT_MIN_MS)) {
       const at = new Date(now);
       await this.prisma.locationPoint.create({ data: { tripId: trip.id, recordedAt: at, lat: dto.lat, lng: dto.lng, speedKmph: dto.speedKmph ?? null, source: 'APP' } });
@@ -266,7 +272,7 @@ export class PresenceService {
    */
   async takeOffline(driverId: string, reason: OfflineReason, guard: OfflineGuard = {}): Promise<boolean> {
     const guarded = guard.staleBefore != null || !!guard.closedSpell;
-    return this.prisma.$transaction(async (tx) => {
+    const taken = await this.prisma.$transaction(async (tx) => {
       await lockPresence(tx, [driverId]);
       if (guard.closedSpell && (await tx.driverPresence.count({ where: { id: guard.closedSpell, offlineAt: null } }))) return false;
       const removed = await this.r.eval(OFFLINE_LUA, 2, presenceKey(driverId), ONLINE_SET, driverId, guard.staleBefore ?? '', guard.closedSpell ?? '');
@@ -274,6 +280,8 @@ export class PresenceService {
       await tx.driverPresence.updateMany({ where: { driverId, offlineAt: null }, data: { offlineAt: new Date(), offlineReason: reason } });
       return true;
     });
+    if (taken) await this.realtime.publish(['staff'], 'driver-online', { driverId, online: false });
+    return taken;
   }
 
   /** A suspended party is offered nothing more: itself if a driver, its drivers if an agency, anyone in its vehicles. */

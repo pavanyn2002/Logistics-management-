@@ -29,7 +29,7 @@ client can open; the code is built and tested against a mock until then.
 | L5 | Customer accounts (OTP) and booking API: quote, book, cancel, history; cash orders and driver cash-in-hand (built 3 Dec 2026; `docs/BOOKING_API.md`) | BKG-1, BKG-2, BKG-5, BKG-6, PAY-1 | — |
 | L6 | Driver presence and live positions in Redis geo sets (built 3 Dec 2026; `docs/DRIVER_API.md`) | DSP-1 | — |
 | L7 | Auto-dispatch with offers, timeouts, radius steps, fallback; atomic driver acceptance (built 3 Dec 2026; fallback to staff, carriers with L9; `docs/DRIVER_API.md`) | DSP-2, DSP-3, DSP-4 | — |
-| L8 | Real-time channel: SSE for customers and console, WebSocket for drivers, Redis pub/sub fan-out | DSP-5, BKG-4 | — |
+| L8 | Real-time channel: Server-Sent Events for the console, customers, tracking links and drivers (not WebSocket: TRD 16.4), Redis pub/sub fan-out (built 3 Dec 2026; `docs/DRIVER_API.md`, `docs/BOOKING_API.md`) | DSP-5, BKG-4 | — |
 | L9 | Carrier adapter framework, mock adapter, Borzo adapter, staff and policy hand-off | CAR-1, CAR-3, CAR-4, CAR-2 (Borzo) | Borzo test account for the live check |
 | L10 | Customer booking web app with per-install branding | BKG-2 to BKG-7 | — |
 | L11 | Console screens: channels, API clients, webhook log, fares, zones, dispatch board | CHN, FARE, SVC, DSP | — |

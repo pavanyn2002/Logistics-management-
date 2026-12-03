@@ -751,6 +751,8 @@ model TripEvent {
   createdAt  DateTime    @default(now())
 
   @@index([tripId, createdAt])
+  /// Every replica reads recent status changes for its live streams (TRD 16.4).
+  @@index([type, createdAt])
 }
 
 model Pod {
