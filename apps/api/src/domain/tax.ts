@@ -1,0 +1,41 @@
+import type { GstMode } from '@prisma/client';
+import { GstResult, computeGst } from './money';
+
+/**
+ * How an order is taxed (PRD TAX-1), chosen per service type by the client's accountant and fixed on the order when it
+ * is created, so a later change of setting never re-taxes it. Definitions as changed on 1 Nov 2026 (Compliance §0.3):
+ * - GTA: a goods transport agency issuing a consignment note; reverse or forward charge as the customer is set up,
+ *   at the GTA forward rate (5% or 18%).
+ * - DELIVERY: a delivery service supplied through an e-commerce operator; 5%, charged by the operator, which pays it
+ *   under section 9(5) for drivers who need not register.
+ * - EXEMPT: road transport without a consignment note (plain vehicle hire); no GST.
+ */
+export type TaxModeCode = 'GTA' | 'DELIVERY' | 'EXEMPT';
+export const TAX_MODES: readonly TaxModeCode[] = ['GTA', 'DELIVERY', 'EXEMPT'];
+
+export interface InvoiceTaxInput {
+  taxablePaise: number;
+  taxMode: TaxModeCode;
+  /** The customer's GST set-up; used only for GTA. */
+  customerGstMode: GstMode;
+  gtaForwardRateBps: number;
+  deliveryRateBps: number;
+  ourStateCode: string;
+  customerStateCode: string | null;
+}
+
+/** The GST on an invoice, and the charge it was raised under (null when exempt). */
+export function computeInvoiceTax(input: InvoiceTaxInput): GstResult & { gstMode: GstMode | null } {
+  const place = { taxablePaise: input.taxablePaise, ourStateCode: input.ourStateCode, customerStateCode: input.customerStateCode };
+  switch (input.taxMode) {
+    case 'GTA':
+      return { ...computeGst({ ...place, mode: input.customerGstMode, forwardRateBps: input.gtaForwardRateBps }), gstMode: input.customerGstMode };
+    case 'DELIVERY':
+      return { ...computeGst({ ...place, mode: 'FORWARD', forwardRateBps: input.deliveryRateBps }), gstMode: 'FORWARD' };
+    case 'EXEMPT':
+      return { rateBps: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, totalPaise: input.taxablePaise, gstMode: null };
+    default:
+      // A mode that does not exist must not silently issue an untaxed invoice.
+      throw new Error(`Unknown tax mode ${String(input.taxMode)}`);
+  }
+}

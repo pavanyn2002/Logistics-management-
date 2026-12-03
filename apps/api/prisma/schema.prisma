@@ -94,6 +94,25 @@ enum GstMode {
   FORWARD
 }
 
+/// How an order is taxed (PRD TAX-1): see src/domain/tax.ts.
+enum TaxMode {
+  GTA
+  DELIVERY
+  EXEMPT
+}
+
+/// Where an order's price came from (PRD FARE-3).
+enum PricingSource {
+  RATE_CARD
+  FARE_ENGINE
+  MANUAL
+}
+
+enum EarningKind {
+  SHARE
+  FIXED_PLUS_KM
+}
+
 enum TdsCategory {
   INDIVIDUAL_HUF
   OTHER
@@ -163,6 +182,85 @@ model VehicleType {
   /// Withdrawn types stay for existing vehicles and orders but take no new orders.
   active       Boolean       @default(true)
   sortOrder    Int           @default(0)
+  fareRules    FareRule[]
+  earningRules EarningRule[]
+}
+
+/// A same-city fare for one city, vehicle type and service type, from validFrom (PRD FARE-1). Never edited: a new
+/// rule from a later date replaces it, and ending it sets validTo. All amounts in paise.
+model FareRule {
+  id                 String      @id @default(uuid())
+  cityId             String
+  city               City        @relation(fields: [cityId], references: [id])
+  vehicleType        String
+  vehicle            VehicleType @relation(fields: [vehicleType], references: [code])
+  serviceType        ServiceType
+  baseFarePaise      Int
+  includedKm         Int         @default(0)
+  perKmPaise         Int
+  perMinPaise        Int         @default(0)
+  minFarePaise       Int         @default(0)
+  helperPaise        Int         @default(0)
+  waitingFreeMin     Int         @default(0)
+  waitingPerMinPaise Int         @default(0)
+  /// Minutes after local midnight; both null means no night surcharge.
+  nightStartMin      Int?
+  nightEndMin        Int?
+  nightSurchargeBps  Int         @default(0)
+  validFrom          DateTime
+  validTo            DateTime?
+  createdById        String
+  createdAt          DateTime    @default(now())
+
+  @@index([cityId, vehicleType, serviceType, validFrom])
+}
+
+/// What a driver earns per trip with this vehicle type (PRD FARE-4); the operator keeps the rest as commission.
+model EarningRule {
+  id          String      @id @default(uuid())
+  vehicleType String
+  vehicle     VehicleType @relation(fields: [vehicleType], references: [code])
+  kind        EarningKind
+  shareBps    Int?
+  fixedPaise  Int?
+  perKmPaise  Int?
+  validFrom   DateTime
+  validTo     DateTime?
+  createdById String
+  createdAt   DateTime    @default(now())
+
+  @@index([vehicleType, validFrom])
+}
+
+/// A price given before booking, kept until it expires (PRD FARE-2). An order that uses it keeps its price.
+model Quote {
+  id          String        @id @default(uuid())
+  channel     OrderChannel
+  customerId  String
+  apiClientId String?
+  serviceType ServiceType
+  vehicleType String
+  cityId      String?
+  pricing     PricingSource
+  fareRuleId  String?
+  laneRateId  String?
+  /// The trip details the price depends on; an order using the quote must match them.
+  terms       Json
+  lines       Json
+  totalPaise  Int
+  distanceM   Int?
+  durationMin Int?
+  /// Distance or trip time came from an estimate, not a routing provider.
+  estimated   Boolean
+  atNight     Boolean       @default(false)
+  /// The pickup time the price is for; an order must report within the tolerance of it.
+  pickupAt    DateTime
+  expiresAt   DateTime
+  /// Set once, by the order that used it.
+  orderId     String?       @unique
+  createdAt   DateTime      @default(now())
+
+  @@index([expiresAt])
 }
 
 enum ZoneKind {
@@ -189,6 +287,7 @@ model City {
   updatedAt            DateTime @updatedAt
   zones                Zone[]
   orders               Order[]
+  fareRules            FareRule[]
 }
 
 /// Where a city is served: a polygon, a list of PIN codes, or both (see src/domain/zones.ts).
@@ -387,6 +486,18 @@ model Order {
   expectedDeliveryAt  DateTime?
   distanceKm          Int?
   pricePaise          Int
+  /// Where the price came from; null on orders made before fares (task L4).
+  pricing             PricingSource?
+  /// The priced lines (from a fare rule or the rate card) behind pricePaise.
+  fareLines           Json?
+  /// The fare rule that priced the order; waiting at trip end is charged from it.
+  fareRuleId          String?
+  /// The quote the order was booked on, if any.
+  quoteId             String?
+  /// Loading or unloading helpers asked for.
+  helpers             Int          @default(0)
+  /// Fixed when the order is created; its invoice follows it.
+  taxMode             TaxMode      @default(GTA)
   status              OrderStatus  @default(OPEN)
   notes               String?
   channel             OrderChannel @default(CONSOLE)
@@ -506,6 +617,8 @@ model Trip {
   supplier           Party      @relation("TripSupplier", fields: [supplierId], references: [id])
   customerPricePaise Int
   hirePricePaise     Int
+  /// Set when the hire price came from the driver earning rule rather than being entered.
+  earningRuleId      String?
   status             TripStatus @default(ASSIGNED)
   plannedStartAt     DateTime
   plannedEndAt       DateTime
@@ -650,8 +763,17 @@ model Settlement {
   additionsPaise   Int
   deductionsPaise  Int
   advancesPaise    Int
+  /// Hire plus additions less deductions, never below zero.
+  grossPaise       Int              @default(0)
   tdsRateBps       Int
   tdsPaise         Int
+  /// What TDS was worked out on: this payment plus any earlier untaxed amounts caught up.
+  tdsTaxedPaise    Int              @default(0)
+  tdsCatchUpPaise  Int              @default(0)
+  /// NIL, DECLARATION, BELOW_THRESHOLD, RATE or NO_PAN (src/domain/money.ts).
+  tdsReason        String?
+  /// The Income-tax Act section the deduction (or its absence) falls under, for the statement.
+  tdsSection       String?
   netPayablePaise  Int
   status           SettlementStatus @default(DRAFT)
   createdById      String
@@ -663,6 +785,7 @@ model Settlement {
   updatedAt        DateTime         @updatedAt
 
   @@index([supplierId])
+  @@index([supplierId, approvedAt])
 }
 
 enum InvoiceStatus {
@@ -681,7 +804,9 @@ model Invoice {
   freightPaise Int
   chargesPaise Int
   taxablePaise Int
-  gstMode      GstMode
+  taxMode      TaxMode       @default(GTA)
+  /// The charge GST was raised under; null when the supply is exempt.
+  gstMode      GstMode?
   gstRateBps   Int
   cgstPaise    Int
   sgstPaise    Int

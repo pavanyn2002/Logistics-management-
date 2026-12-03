@@ -1,16 +1,18 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { OrderChannel, OrderStatus, Prisma, RateBasis, Role, ServiceType } from '@prisma/client';
+import { OrderChannel, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { orderIntakeRefusal } from '../domain/channels';
+import { orderIntakeRefusal, taxModeFor } from '../domain/channels';
+import type { FareLine } from '../domain/fares';
 import { PINCODE } from '../domain/service-area';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
 import { CitiesService } from './cities';
+import { FaresService, quoteTerms } from './fares';
 import { SettingsService } from './settings';
 
 const STATE = /^[0-9]{2}$/;
@@ -59,11 +61,15 @@ export class OrderFieldsDto {
   @IsOptional() @IsString() @MaxLength(500) notes?: string;
   /** Defaults to intercity full truck load, the only type release 0 sold. */
   @IsOptional() @IsEnum(ServiceType) serviceType?: ServiceType;
+  /** Loading or unloading helpers; priced by the fare rule. */
+  @IsOptional() @IsInt() @Min(0) @Max(6) helpers?: number;
+  /** A quote to book on: the order keeps its price if it is unused, unexpired and for the same trip (PRD FARE-2). */
+  @IsOptional() @IsUUID() quoteId?: string;
 }
 
 class CreateOrderDto extends OrderFieldsDto {
   @IsUUID() customerId: string;
-  /** Leave empty to price from the customer's lane rate card. */
+  /** Leave empty to price from a quote, the customer's rate card or the fare rules, as the console channel allows. */
   @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) pricePaise?: number;
 }
 
@@ -99,30 +105,19 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly cities: CitiesService,
+    private readonly fares: FaresService,
   ) {}
 
-  async findRate(customerId: string, originCity: string, destCity: string, vehicleType: string, at: Date) {
-    return this.prisma.laneRate.findFirst({
-      where: {
-        customerId, vehicleType,
-        originCity: { equals: originCity.trim(), mode: 'insensitive' },
-        destCity: { equals: destCity.trim(), mode: 'insensitive' },
-        validFrom: { lte: at },
-        OR: [{ validTo: null }, { validTo: { gte: at } }],
-      },
-      orderBy: { validFrom: 'desc' },
-    });
-  }
-
   async quote(q: QuoteQuery) {
-    const rate = await this.findRate(q.customerId, q.originCity, q.destCity, q.vehicleType, new Date());
+    const rate = await this.fares.findRate(q.customerId, q.originCity, q.destCity, q.vehicleType, new Date());
     if (!rate) return { found: false as const };
     return { found: true as const, rate, pricePaise: lanePricePaise(rate.basis, rate.ratePaise, q.weightKg, q.distanceKm ?? null) };
   }
 
   async create(dto: NewOrderInput, source: OrderSource) {
     const serviceType = dto.serviceType ?? ServiceType.INTERCITY_FTL;
-    const refusal = orderIntakeRefusal(await this.settings.get(), source.channel, serviceType);
+    const settings = await this.settings.get();
+    const refusal = orderIntakeRefusal(settings, source.channel, serviceType);
     if (refusal) throw new DomainError(refusal.code, refusal.message, refusal.code === 'CHANNEL_CLOSED' ? 403 : 422);
 
     const [customer, type] = await Promise.all([
@@ -149,23 +144,41 @@ export class OrdersService {
       consigneePhone = n;
     }
 
+    this.fares.checkDistance(dto.distanceKm, { lat: dto.pickupLat, lng: dto.pickupLng }, { lat: dto.dropLat, lng: dto.dropLng });
     const place = await this.sameCity(dto, serviceType);
     const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
     const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
 
-    let pricePaise = dto.pricePaise ?? null;
-    if (pricePaise == null) {
-      const rate = await this.findRate(dto.customerId, place.pickupCity, place.dropCity, dto.vehicleType, reportingAt);
-      if (!rate) throw new DomainError('NO_RATE', 'No lane rate for this customer, lane and vehicle type. Enter a price or add a rate.');
-      pricePaise = lanePricePaise(rate.basis, rate.ratePaise, dto.weightKg, distanceKm);
-      if (pricePaise == null) throw new DomainError('DISTANCE_REQUIRED', 'This lane is priced per km; enter the distance');
+    const helpers = dto.helpers ?? 0;
+    const pickup = { pincode: dto.pickupPincode, lat: dto.pickupLat, lng: dto.pickupLng };
+    const drop = { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng };
+    const trip = { serviceType, cityId: place.cityId, pickupCity: place.pickupCity, dropCity: place.dropCity, pickup, drop, weightKg: dto.weightKg, helpers, distanceKm: dto.distanceKm ?? null };
+    const apiClientId = source.apiClientId ?? null;
+
+    let price: { pricePaise: number; pricing: PricingSource; fareLines: FareLine[] | null; fareRuleId: string | null };
+    if (dto.quoteId) {
+      if (dto.pricePaise != null) throw new DomainError('BAD_REQUEST', 'Send a quote or a price, not both', 400);
+      const quote = await this.fares.checkQuote(dto.quoteId, { customerId: dto.customerId, apiClientId }, quoteTerms({ ...trip, vehicleType: dto.vehicleType }), reportingAt);
+      price = { pricePaise: quote.totalPaise, pricing: quote.pricing, fareLines: quote.lines as unknown as FareLine[], fareRuleId: quote.fareRuleId };
+    } else if (dto.pricePaise != null) {
+      price = { pricePaise: dto.pricePaise, pricing: PricingSource.MANUAL, fareLines: null, fareRuleId: null };
+    } else {
+      const outcome = await this.fares.price({ ...trip, channel: source.channel, customerId: dto.customerId, vehicle: type, at: reportingAt });
+      if (!outcome.ok) {
+        throw outcome.code === 'DISTANCE_REQUIRED'
+          ? new DomainError('DISTANCE_REQUIRED', 'This price is worked out from the distance: enter it, or coordinates for both ends')
+          : new DomainError('NO_RATE', 'No rate card price or fare for this customer, trip and vehicle type. Enter a price or add a rate.');
+      }
+      const p = outcome.priced;
+      price = { pricePaise: p.totalPaise, pricing: p.pricing, fareLines: p.lines, fareRuleId: p.fareRuleId };
     }
-    if (pricePaise > MAX_PAISE) throw new DomainError('PRICE_TOO_LARGE', 'Computed price is out of range');
+    if (price.pricePaise > MAX_PAISE) throw new DomainError('PRICE_TOO_LARGE', 'Computed price is out of range');
+    const pricePaise = price.pricePaise;
 
     return this.prisma.$transaction(async (tx) => {
       const fy = financialYear(new Date());
       const orderNo = seriesNumber('ORD', fy, await this.prisma.nextCounter(tx, `ORD/${fy}`));
-      return tx.order.create({
+      const order = await tx.order.create({
         data: {
           orderNo, customerId: dto.customerId,
           pickupName: dto.pickupName, pickupAddress: place.pickupAddress, pickupCity: place.pickupCity, pickupState: dto.pickupState,
@@ -175,10 +188,14 @@ export class OrdersService {
           material: dto.material, weightKg: dto.weightKg, packages: dto.packages, declaredValueRupees: dto.declaredValueRupees ?? 0,
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
+          pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
+          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType),
           channel: source.channel, serviceType, cityId: place.cityId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
       });
+      if (dto.quoteId) await this.fares.claimQuote(tx, dto.quoteId, order.id);
+      return order;
     });
   }
 

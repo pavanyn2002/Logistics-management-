@@ -84,14 +84,15 @@ describe('finance rules', () => {
     await A.post(`/trips/${w.trip.id}/charges`, { side: 'SUPPLIER', effect: 'DEDUCT', kind: 'DAMAGE', amountPaise: 6_000_00 }).expect(201);
 
     const s = await A.post(`/trips/${w.trip.id}/settlement`).expect(201);
-    expect(s.body.netPayablePaise).toBe(14_000_00 - 140_00 - 19_000_00);
+    // ₹14,000 is under the ₹30,000 per-payment TDS threshold (TAX-2), so nothing is deducted.
+    expect(s.body).toMatchObject({ tdsPaise: 0, tdsReason: 'BELOW_THRESHOLD', netPayablePaise: 14_000_00 - 19_000_00 });
     await ctx.api(finance.token).post(`/settlements/${s.body.id}/approve`).expect(201);
     await ctx.api(finance.token).post(`/settlements/${s.body.id}/pay`, { reference: 'no-payment-due' }).expect(201);
 
     const tb = await ctx.api(finance.token).get('/ledger/trial-balance').expect(200);
     expect(tb.body.balanced).toBe(true);
     const ledger = await ctx.api(finance.token).get(`/ledger?tripId=${w.trip.id}&account=SUPPLIER_RECOVERABLE`).expect(200);
-    expect(ledger.body.items[0].debitPaise).toBe(5_140_00);
+    expect(ledger.body.items[0].debitPaise).toBe(5_000_00);
   });
 
   it('bills GST itself when the customer is on forward charge: split in-state, integrated across states', async () => {

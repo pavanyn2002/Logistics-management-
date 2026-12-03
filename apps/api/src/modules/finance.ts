@@ -6,14 +6,19 @@ import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
 import { MAX_PAISE, PageQuery, paging } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { financialYear, seriesNumber } from '../domain/eway';
-import { computeGst, computeSettlement } from '../domain/money';
+import { financialYear, financialYearBounds, seriesNumber } from '../domain/eway';
+import { TdsReason, computeSettlement } from '../domain/money';
+import type { AppSettings } from '../domain/settings';
+import { computeInvoiceTax } from '../domain/tax';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
 
+/** Kinds staff may add by hand. WAITING is not one: it comes from the order's fare rule, once (FaresService). */
 const CHARGE_KINDS = ['DETENTION', 'LOADING', 'UNLOADING', 'EXPENSE_CLAIM', 'SHORTAGE', 'DAMAGE', 'LATE_DELIVERY', 'TOLL', 'OTHER'];
+/** Settlements whose TDS is fixed: they count towards the payee's year. */
+const TDS_FIXED = ['APPROVED', 'PAID'] as const;
 const ADVANCE_OPEN: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED'];
 const IST_OFFSET_MS = 5.5 * 3_600_000;
 
@@ -36,6 +41,20 @@ class LedgerQuery extends PageQuery {
   @IsOptional() @IsUUID() partyId?: string;
   @IsOptional() @IsUUID() tripId?: string;
   @IsOptional() @IsString() @MaxLength(80) account?: string;
+}
+
+/** The section a deduction (or its absence) falls under, printed on the settlement statement (PRD TAX-2). */
+export function tdsSection(reason: TdsReason, s: AppSettings['tds']): string | null {
+  switch (reason) {
+    case 'NIL':
+      return null;
+    case 'DECLARATION':
+      return s.declarationSection;
+    case 'NO_PAN':
+      return `${s.section} read with ${s.noPanSection}`;
+    default:
+      return s.section;
+  }
 }
 
 interface Line {
@@ -107,7 +126,8 @@ export class FinanceService {
     });
   }
 
-  async addCharge(tripId: string, dto: ChargeDto, user: AuthUser) {
+  /** `once`: refuse a second charge of the same kind and side on the trip (checked under the trip lock). */
+  async addCharge(tripId: string, dto: ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: 'WAITING' }), user: AuthUser, opts: { once?: boolean } = {}) {
     if (dto.side === 'CUSTOMER' && dto.effect !== 'ADD') throw new DomainError('BAD_CHARGE', 'Customer charges can only be added; issue a credit separately', 400);
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
@@ -116,15 +136,33 @@ export class FinanceService {
       if (trip.status === 'CANCELLED' || trip.status === 'CLOSED') throw new DomainError('TRIP_CLOSED', `Trip is ${trip.status}`, 409);
       if (dto.side === 'SUPPLIER' && trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
       if (dto.side === 'CUSTOMER' && trip.invoice) throw new DomainError('INVOICE_ISSUED', 'The invoice is already issued', 409);
+      if (opts.once && (await tx.tripCharge.count({ where: { tripId, side: dto.side, kind: dto.kind } })) > 0) {
+        throw new DomainError('ALREADY_CHARGED', `A ${dto.kind.toLowerCase()} charge is already on this trip`, 409);
+      }
       const charge = await tx.tripCharge.create({ data: { tripId, ...dto, createdById: user.id } });
       if (dto.side === 'SUPPLIER' && trip.settlement) await this.recompute(tx, tripId, trip.settlement.createdById);
       return charge;
     });
   }
 
+  /**
+   * The payee's financial year so far, from settlements whose TDS is already fixed (PRD TAX-2): their total, and the
+   * amounts left untaxed under the thresholds that a later payment has not yet caught up.
+   */
+  private async tdsHistory(tx: Tx, supplierId: string, at: Date) {
+    const { start, end } = financialYearBounds(at);
+    const where: Prisma.SettlementWhereInput = { supplierId, status: { in: [...TDS_FIXED] }, approvedAt: { gte: start, lt: end } };
+    const [all, untaxed] = await Promise.all([
+      tx.settlement.aggregate({ where, _sum: { grossPaise: true, tdsCatchUpPaise: true } }),
+      tx.settlement.aggregate({ where: { ...where, tdsReason: 'BELOW_THRESHOLD' }, _sum: { grossPaise: true } }),
+    ]);
+    return { priorGrossPaise: all._sum.grossPaise ?? 0, pendingUntaxedPaise: (untaxed._sum.grossPaise ?? 0) - (all._sum.tdsCatchUpPaise ?? 0) };
+  }
+
   private async recompute(tx: Tx, tripId: string, createdById: string) {
     const settings = await this.settings.get();
     const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId }, include: { supplier: true } });
+    const now = new Date();
     const [charges, adv] = await Promise.all([
       tx.tripCharge.findMany({ where: { tripId, side: 'SUPPLIER' } }),
       tx.advance.aggregate({ where: { tripId }, _sum: { amountPaise: true } }),
@@ -132,9 +170,18 @@ export class FinanceService {
     const sum = (effect: ChargeEffect) => charges.filter((c) => c.effect === effect).reduce((s, c) => s + c.amountPaise, 0);
     const r = computeSettlement({
       hirePaise: trip.hirePricePaise, additionsPaise: sum('ADD'), deductionsPaise: sum('DEDUCT'), advancesPaise: adv._sum.amountPaise ?? 0,
-      tds: { category: trip.supplier.tdsCategory, exempt: trip.supplier.tdsExempt, declarationValidUntil: trip.supplier.tdsDeclarationValidUntil, hasPan: !!trip.supplier.pan, rates: settings.tds, asOf: new Date() },
+      tds: {
+        category: trip.supplier.tdsCategory, exempt: trip.supplier.tdsExempt, declarationValidUntil: trip.supplier.tdsDeclarationValidUntil,
+        hasPan: !!trip.supplier.pan, rates: settings.tds, asOf: now,
+        thresholds: { perPaymentPaise: settings.tds.perPaymentThresholdPaise, annualPaise: settings.tds.annualThresholdPaise },
+        history: await this.tdsHistory(tx, trip.supplierId, now),
+      },
     });
-    const data = { hirePaise: r.hirePaise, additionsPaise: r.additionsPaise, deductionsPaise: r.deductionsPaise, advancesPaise: r.advancesPaise, tdsRateBps: r.tdsRateBps, tdsPaise: r.tdsPaise, netPayablePaise: r.netPayablePaise };
+    const data = {
+      hirePaise: r.hirePaise, additionsPaise: r.additionsPaise, deductionsPaise: r.deductionsPaise, advancesPaise: r.advancesPaise,
+      grossPaise: r.grossPaise, tdsRateBps: r.tdsRateBps, tdsPaise: r.tdsPaise, tdsTaxedPaise: r.tdsTaxedPaise, tdsCatchUpPaise: r.tdsCatchUpPaise,
+      tdsReason: r.tdsReason, tdsSection: tdsSection(r.tdsReason, settings.tds), netPayablePaise: r.netPayablePaise,
+    };
     return tx.settlement.upsert({ where: { tripId }, create: { tripId, supplierId: trip.supplierId, createdById, ...data }, update: data });
   }
 
@@ -149,14 +196,24 @@ export class FinanceService {
     });
   }
 
+  /**
+   * Approval fixes the TDS: it is worked out again here, under a lock on the payee, against the year's approved
+   * settlements, so two approvals at once cannot both stay under a threshold that together they cross.
+   */
   async approveSettlement(id: string, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
-      const s = await tx.settlement.findUnique({ where: { id }, include: { trip: true } });
-      if (!s) throw notFound('Settlement');
-      if (s.createdById === user.id) throw new DomainError('MAKER_CHECKER', 'A settlement must be approved by someone other than the person who prepared it', 403);
+      const found = await tx.settlement.findUnique({ where: { id }, select: { tripId: true, supplierId: true, createdById: true } });
+      if (!found) throw notFound('Settlement');
+      if (found.createdById === user.id) throw new DomainError('MAKER_CHECKER', 'A settlement must be approved by someone other than the person who prepared it', 403);
+      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${found.tripId} FOR UPDATE`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tds:' + found.supplierId}))`;
+      const current = await tx.settlement.findUniqueOrThrow({ where: { id }, select: { status: true } });
+      if (current.status !== 'DRAFT') throw new DomainError('NOT_DRAFT', `Settlement is ${current.status}`, 409);
+      await this.recompute(tx, found.tripId, found.createdById);
       const claimed = await tx.settlement.updateMany({ where: { id, status: 'DRAFT' }, data: { status: 'APPROVED', approvedById: user.id, approvedAt: new Date() } });
-      if (claimed.count !== 1) throw new DomainError('NOT_DRAFT', `Settlement is ${s.status}`, 409);
-      const gross = Math.max(0, s.hirePaise + s.additionsPaise - s.deductionsPaise);
+      if (claimed.count !== 1) throw new DomainError('NOT_DRAFT', 'Settlement is no longer a draft', 409);
+      const s = await tx.settlement.findUniqueOrThrow({ where: { id }, include: { trip: true } });
+      const gross = s.grossPaise;
       await this.post(tx, s.tripId, `Settlement for ${s.trip.tripNo}`, [
         { account: 'HIRE_COST', debit: gross },
         { account: 'TDS_PAYABLE', partyId: s.supplierId, credit: s.tdsPaise },
@@ -199,13 +256,17 @@ export class FinanceService {
       const charges = await tx.tripCharge.aggregate({ where: { tripId, side: 'CUSTOMER', effect: 'ADD' }, _sum: { amountPaise: true } });
       const chargesPaise = charges._sum.amountPaise ?? 0;
       const taxablePaise = trip.customerPricePaise + chargesPaise;
-      const gst = computeGst({ taxablePaise, mode: customer.gstMode, forwardRateBps: settings.gst.forwardRateBps, ourStateCode: settings.company.stateCode, customerStateCode: customer.stateCode });
+      // The order's tax mode, fixed when it was created (PRD TAX-1), decides the GST.
+      const gst = computeInvoiceTax({
+        taxablePaise, taxMode: trip.order.taxMode, customerGstMode: customer.gstMode, gtaForwardRateBps: settings.gst.forwardRateBps,
+        deliveryRateBps: settings.gst.deliveryRateBps, ourStateCode: settings.company.stateCode, customerStateCode: customer.stateCode,
+      });
       const fy = financialYear(new Date());
       const invoiceNo = seriesNumber('INV', fy, await this.prisma.nextCounter(tx, `INV/${fy}`));
       const invoice = await tx.invoice.create({
         data: {
           invoiceNo, tripId, customerId: customer.id, freightPaise: trip.customerPricePaise, chargesPaise, taxablePaise,
-          gstMode: customer.gstMode, gstRateBps: gst.rateBps, cgstPaise: gst.cgstPaise, sgstPaise: gst.sgstPaise, igstPaise: gst.igstPaise, totalPaise: gst.totalPaise, createdById: user.id,
+          taxMode: trip.order.taxMode, gstMode: gst.gstMode, gstRateBps: gst.rateBps, cgstPaise: gst.cgstPaise, sgstPaise: gst.sgstPaise, igstPaise: gst.igstPaise, totalPaise: gst.totalPaise, createdById: user.id,
         },
       });
       await this.post(tx, tripId, `Invoice ${invoiceNo}`, [

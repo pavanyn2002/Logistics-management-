@@ -30,6 +30,13 @@ export function financialYear(date: Date): string {
   return `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
 }
 
+/** The Indian financial year a date falls in, as [1 April 00:00 India time, the next 1 April). */
+export function financialYearBounds(date: Date): { start: Date; end: Date } {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  const y = ist.getUTCMonth() >= 3 ? ist.getUTCFullYear() : ist.getUTCFullYear() - 1;
+  return { start: new Date(Date.UTC(y, 3, 1) - IST_OFFSET_MS), end: new Date(Date.UTC(y + 1, 3, 1) - IST_OFFSET_MS) };
+}
+
 export const seriesNumber = (prefix: string, fy: string, n: number): string => `${prefix}/${fy}/${String(n).padStart(6, '0')}`;
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {

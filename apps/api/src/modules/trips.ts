@@ -182,8 +182,7 @@ export class TripsService {
     if (!isStaff(user)) {
       // Customer commercial terms stay inside the company.
       const order = { ...(trip.order as Record<string, unknown>) };
-      delete order.pricePaise;
-      delete order.declaredValueRupees;
+      for (const field of ['pricePaise', 'declaredValueRupees', 'fareLines', 'pricing', 'fareRuleId', 'quoteId']) delete order[field];
       base.order = order;
     }
     const detention = detentionSummary(trip.events, (await this.settings.get()).detention, new Date());
@@ -214,7 +213,10 @@ export class TripsService {
     }
     const result = await this.prisma.$transaction(async (tx) => {
       const data: Prisma.TripUncheckedUpdateManyInput = { status: dto.to };
-      if (dto.to === 'LOADED') {
+      // Only a goods transport agency issues a consignment note; an order taxed as a delivery service or as exempt
+      // vehicle hire must not get one, or the operator would be a GTA for it in law (PRD TAX-1, Compliance §0.3).
+      const issuesLr = dto.to === 'LOADED' && (await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { taxMode: true } })).taxMode === 'GTA';
+      if (issuesLr) {
         const fy = financialYear(new Date());
         data.lrNumber = seriesNumber('LR', fy, await this.prisma.nextCounter(tx, `LR/${fy}`));
         data.lrIssuedAt = new Date();
@@ -372,7 +374,10 @@ export class TripsService {
       include: { order: { include: { customer: true } }, vehicle: true, driver: { select: { name: true, phone: true } } },
     });
     if (!trip) throw notFound('Trip');
-    if (!trip.lrNumber) throw new DomainError('NO_LR', 'The consignment note is issued when the vehicle is loaded', 409);
+    if (!trip.lrNumber) {
+      const message = trip.order.taxMode === 'GTA' ? 'The consignment note is issued when the vehicle is loaded' : 'No consignment note is issued for this order: it is not billed as goods transport agency service';
+      throw new DomainError('NO_LR', message, 409);
+    }
     const s = await this.settings.get();
     const o = trip.order;
     return {

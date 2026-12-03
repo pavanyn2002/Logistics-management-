@@ -71,12 +71,18 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | CHN-1 | Channels switched on or off in admin | Partial | `platform.e2e` "refuses orders while the API channel is closed", "marks staff orders as console orders and can be switched off"; `channels.spec`. Console and API work; the booking and upload switches exist but those channels are not built yet (L5, CHN-7). No admin screen yet (L11). |
 | CHN-2 | Channel, platform and external reference on every order; idempotent create | Done | `platform.e2e` "returns the same order when a request is repeated", "refuses a different order that reuses a reference", "creates exactly one order when the same request arrives twice at once" |
 | CHN-3 | Platform API with per-client hashed keys | Done | `platform.e2e` clients-and-keys and authentication groups (11 tests); `docs/PLATFORM_API.md`. No admin screen yet (L11). |
-| CHN-5 | Per-channel rules | Not started | Comes with the fare engine (L4); today every channel prices from the customer's rate card. |
+| CHN-5 | Per-channel rules | Partial | Pricing part done (L4): `channelPricing` setting per channel, rate card, fare engine, or rate card then fare engine; intercity always on the rate card (`channels.spec`, `fares.e2e` "follows the channel rule…"). Which service types, vehicle types and payment modes each channel may book are not built yet (L5). No admin screen (L11). |
 | CHN-3c | Materials marketplace connected (task L13) | Done (in the fork) | `materials-commerce-platform-logistics` `logistics-platform.test.ts` (26) and `logistics-platform.contract.test.ts` (live run, 2 Dec 2026), and `scripts/smoke-logistics-platform.ts`: a marketplace order on the running materials stack quoted, booked, driven by an owner-driver with a POD photo and delivered by poll on this API (2 Dec 2026, 8/8 steps). Polling until webhooks (L2). |
 | CHN-3b | What a marketplace adapter needs (task L1b): serviceability and quotes by PIN code, status events, proof of delivery, safe repeated cancel | Done | `platform.e2e` "adapter support" group (6 tests); `service-area.spec`; `docs/PLATFORM_API.md`. Serviceability and quotes now answer from cities and zones (L3). |
 | SVC-1 | Service type on each order, enabled per install | Partial | `platform.e2e` "refuses a service type the install does not sell"; `channels.spec`. The type is recorded and gated, and same-city orders are checked against zones (L3); fares and dispatch are L4–L8. |
 | SVC-2 | Cities and serviceable zones; same-city orders outside them refused with a clear message (task L3) | Done | `zones.spec` (20: shapes, holes, PIN codes, excluded zones, cross-city, overlap); `cities.e2e` "cities and zones" and "same-city orders" groups; `platform.e2e` serviceability and quote tests. Zones are shapes and/or PIN codes; PostGIS deferred (TRD 16.5). The console has no zone screens yet (L11): admins use the API. |
 | SVC-3 | Vehicle catalogue: types, payload, body size, photo, service types (task L3) | Done | `cities.e2e` "vehicle catalogue" group: add, filter by service type, withdraw, refuse orders and quotes on a type not offered, public photo. Console catalogue screen is L11. |
+| FARE-1 | Fare rules per city and vehicle type, effective-dated (task L4) | Done | `fares.spec` (lines, minimum, night window across midnight, rounding, totals); `fares.e2e` "fare rules" and "prices from the rule in force at the pickup time…". Rules are per city × vehicle type × same-city service type; ended, never edited. Tolls stay a trip charge at actuals. No console screen (L11). |
+| FARE-2 | Quote with lines and expiry; booking inside the expiry keeps the price; waiting and tolls at trip end (task L4) | Done | `fares.e2e` "quotes a platform trip line by line…", "refuses a quote that was used, has expired…", "books exactly one order when two use the same quote at once", "charges waiting beyond the free minutes once…". Distance and time are estimates until a routing provider (L17), and quotes say so. |
+| FARE-3 | Contract customers keep rate cards; the channel rule picks the pricing (task L4) | Done | as CHN-5 |
+| FARE-4 | Driver earning rule per vehicle type; commission recorded and settled (task L4) | Done | `fares.spec` driverEarning; `fares.e2e` "pays the driver from the earning rule when staff leave the hire price empty": share or fixed plus per km fills the hire price, the trip records the rule, P&L margin is the commission, settlement posts the hire cost as before. |
+| TAX-1 | Tax mode per service type, fixed on the order; invoices follow it (task L4) | Done | `tax.spec`; `tax.e2e` "fixes the mode on the order when it is created…": GTA (customer's reverse or forward charge, 5% or 18%), delivery service 5% forward, exempt hire. Only GTA orders get a consignment note. Cancellation fees (FARE-5, P1) will take the order's mode when built. ⚠ The CA must confirm each client's choice. |
+| TAX-2 | TDS thresholds and section numbers (task L4) | Done | `domain.spec` "TDS thresholds" (8 tests); `tax.e2e` "takes none up to ₹30,000 a payment, catches up the year…" (including two approvals at once; checked to fail without the lock) and "names the no-PAN and declaration sections…". Fixed at approval; ⚠ section numbers and thresholds are settings to confirm with a CA. |
 
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
@@ -86,7 +92,6 @@ Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1, tasks 
 are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-task skill.
 
 1. **L2 — Outbox and signed status webhooks** (CHN-4).
-3. **L4 — Fare engine and quotes** (FARE-1 to FARE-4).
 4. **L5 — Customer booking API, cash orders and driver cash-in-hand** (BKG-1, BKG-2, BKG-5, BKG-6, PAY-1).
 5. **L6 — Driver presence and live positions** (DSP-1).
 6. **L7 — Auto-dispatch and atomic driver acceptance** (DSP-2 to DSP-4; closes SRC-2).
@@ -107,7 +112,16 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
 - **Legal numbers are unconfirmed.** Defaults for GST (5% forward charge), TDS (1% / 2% / 20%), e-way bill (₹50,000, 200 km/day) and the cash cap (₹35,000) come from `docs/COMPLIANCE.md` and must be confirmed by a CA before real invoices are issued. All are editable in Admin → Settings.
 - **Permit check covers origin and destination states only**, not states crossed in between (needs a route).
 - **Detention free hours default to 12 at each end** — a placeholder; set them from your contracts in Admin → Settings.
-- **TDS has no annual threshold logic**; it is applied to every settlement.
+- **No console screens for fare rules, earning rules, tax modes or channel pricing yet** (L11): admins use the API
+  and settings.
+- **Fares use estimated distance and time** (straight line × 1.3, average city speed) until a routing provider is
+  connected (L17); quotes are marked `estimated`. A request with only PIN codes cannot be priced by a fare
+  (`DISTANCE_REQUIRED`); the materials adapter sends only PIN codes, so it needs rate-card pricing on the API channel
+  (the default) or coordinates added to it.
+- **TDS on a draft settlement can change at approval**, when it is fixed against the payee's year so far; the
+  approver sees the final figures in the approved settlement.
+- **TDS catch-up uses settlements only.** Payments to the same payee outside settlements (none today) would not count
+  towards the year.
 - **Driver tracking stops when the phone screen is off** (browser limitation).
 - **Web app gaps:** no map (only an "open in maps" link); vehicle editing is limited to FASTag and GPS; a party's optional fields cannot be cleared once set; the critical-alert banner reads only the newest 100 open alerts.
 - **Opening a POD photo or PDF in a new tab has not been tested under the production security policy** (the rest of the journey has).
@@ -145,6 +159,11 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 16 | Review of L3 | The data migration from the interim setting could fail a deploy: 1.5 transit days, or a city name in another script, gave a cast error or an empty city code | It cast and slugged without checking | Checked by hand on a copy (`lms_mig_test`) with those values: city `city-…`, 2 days, the bad prefix dropped |
 | 17 | Review of L3 | A zone read that started before an edit could put the old zones back in the editing process's cache for 10 seconds | The load cached its result without checking for an edit meanwhile | Generation counter in `CitiesService.served` (no concurrent test) |
 | 18 | Review of L3 | Renaming a city left its lane rates unmatched, so every same-city quote and order got `NO_RATE` | Rates match the city by name | `cities.e2e` "refuses to rename a city its lane rates are priced on" (`CITY_IN_USE`) |
+| 19 | Review of L4 | A platform could quote with a past `pickupAt`, get the superseded (cheaper) fare or rate, and book it for tomorrow | The quote did not keep its pickup time, and the order was not held to it | `fares.e2e` "refuses a quote that was used…": `PICKUP_IN_PAST`, and `QUOTE_MISMATCH` on `reportingAt` more than the tolerance (2 h) from the quoted time |
+| 20 | Review of L4 | Drivers and suppliers could read the customer's fare lines on `GET /trips/:id`, which add up to the customer price | The trip view removed only the price field from the order | `fares.e2e` "pays the driver from the earning rule…": the driver's view has no `pricePaise`, `fareLines`, `pricing`, `fareRuleId` or `quoteId` |
+| 21 | Review of L4 | A client could send real coordinates with `distanceKm: 1` and pay only the base fare; a per-km driver was paid on the same 1 km | A sent distance was trusted ahead of the coordinates | `fares.e2e` "refuses a distance shorter than the straight line…" (`DISTANCE_TOO_SHORT`, quotes and orders) |
+| 22 | Review of L4 | Waiting could be charged twice: once from the fare rule and once by hand | `WAITING` was also a manual charge kind | `fares.e2e` "charges waiting beyond the free minutes once…": a manual `WAITING` charge is refused (400) |
+| 23 | Review of L4 | An intercity platform quote could never be booked (`QUOTE_MISMATCH` on the city every time) | Platform quotes are placed by city zones; intercity orders are not | `fares.e2e` "quotes only same-city trips to a platform…" (`SAME_CITY_ONLY`); the same test covers `PRICE_TOO_LARGE` on a quote (was a server error), and the console quote now respects the console channel switch |
 
 ## Gate history
 
@@ -157,3 +176,4 @@ One line per run of `npm run verify` at the end of a task.
 | 2 Dec 2026 | L1b (on `2fa25ef`) | PASSED, 14 of 14 steps | API: 6 new unit tests (`service-area.spec`) and 6 new end-to-end tests (`platform.e2e` adapter-support group). Web unchanged; browser journey passed. Audit clean. |
 | 2 Dec 2026 | L1b review fixes (on `b4edaf7`) | PASSED, 14 of 14 steps | Bug log rows 11–12; 1 new end-to-end test. Materials adapter contract test rerun against this build: passed. |
 | 3 Dec 2026 | L3 (on `4ca7619`) | PASSED, 14 of 14 steps | API: 85 unit tests (20 new in `zones.spec`; the 4 interim service-area tests removed) and 110 end-to-end tests (16 new in `cities.e2e`, 3 new in `platform.e2e`). Run three times: after the build, after bug 13, after the review fixes (bugs 14–18). Web unchanged apart from the order form's vehicle list; browser journey passed. Data migration checked by hand on copies with an L1b service area. Materials adapter tests and its contract test against this build: passed (26). |
+| 3 Dec 2026 | L4 (on `83cb14a`) | PASSED, 14 of 14 steps | API: 120 unit tests (35 new: `fares.spec`, `tax.spec`, TDS thresholds in `domain.spec`, channel pricing and setting values in `channels.spec`) and 126 end-to-end tests (12 new in `fares.e2e`, 4 in `tax.e2e`; `finance.e2e` recoverable-balance test updated: ₹14,000 is now under the TDS threshold). Run twice: after the build, and after the review fixes (bugs 19–23). The TDS approval lock checked by removing it: the concurrent-approval test then fails. Web: exempt invoices labelled; browser journey passed. |

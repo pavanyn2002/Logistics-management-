@@ -1,8 +1,29 @@
+import { TAX_MODES, type TaxModeCode } from './tax';
+
+/** How a channel prices a same-city order (PRD CHN-5, FARE-3). Intercity orders always use the rate card. */
+export type PricingRule = 'RATE_CARD' | 'FARE_ENGINE' | 'RATE_CARD_THEN_FARE';
+export const PRICING_RULES: readonly PricingRule[] = ['RATE_CARD', 'FARE_ENGINE', 'RATE_CARD_THEN_FARE'];
+
 /** Business parameters that change by notification, kept in the Setting table so no release is needed to change them. */
 export interface AppSettings {
   company: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string; controlRoomPhone: string };
-  gst: { forwardRateBps: number };
-  tds: { individualBps: number; otherBps: number; noPanBps: number };
+  /** GTA forward-charge rate (5% without credit or 18% with it), and the delivery-service rate (TAX-1). */
+  gst: { forwardRateBps: number; deliveryRateBps: number };
+  /** Rates, thresholds and section numbers under the Income-tax Act 2025 (TAX-2; Compliance §0.3, ⚠ verify with a CA). */
+  tds: {
+    individualBps: number; otherBps: number; noPanBps: number;
+    perPaymentThresholdPaise: number; annualThresholdPaise: number;
+    section: string; declarationSection: string; noPanSection: string;
+  };
+  /** The tax mode each service type's orders take (TAX-1); the client's accountant chooses. */
+  taxModes: { intercityFtl: TaxModeCode; cityOnDemand: TaxModeCode; cityScheduled: TaxModeCode };
+  /**
+   * Quotes stay valid this long, and book trips reporting within the tolerance of the quoted pickup time; trip time is
+   * estimated at the city speed until a routing provider is connected.
+   */
+  fares: { quoteTtlMinutes: number; quoteTimeToleranceMinutes: number; citySpeedKmph: number };
+  /** Where each channel's same-city prices come from (CHN-5). */
+  channelPricing: { console: PricingRule; api: PricingRule; booking: PricingRule; upload: PricingRule };
   eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
   cash: { dailyCapPaise: number };
   alerts: { documentExpiryDays: number[]; staleTrackingMinutes: number };
@@ -19,8 +40,15 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   company: { name: 'Your Transport Company', gstin: '', stateCode: '27', address: '', carrierRegistrationNo: '', controlRoomPhone: '' },
-  gst: { forwardRateBps: 500 },
-  tds: { individualBps: 100, otherBps: 200, noPanBps: 2000 },
+  gst: { forwardRateBps: 500, deliveryRateBps: 500 },
+  tds: {
+    individualBps: 100, otherBps: 200, noPanBps: 2000,
+    perPaymentThresholdPaise: 30_000_00, annualThresholdPaise: 1_00_000_00,
+    section: '393(1) Table Sl. 6(i)', declarationSection: '393(4) Table Sl. 8', noPanSection: '397',
+  },
+  taxModes: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
+  fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
+  channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
   cash: { dailyCapPaise: 35_000_00 },
   alerts: { documentExpiryDays: [30, 15, 7, 1], staleTrackingMinutes: 60 },
@@ -30,3 +58,33 @@ export const DEFAULT_SETTINGS: AppSettings = {
   channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
   serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
 };
+
+interface ValueRule {
+  choices?: readonly (string | number)[];
+  min?: number;
+  max?: number;
+}
+
+/** Settings whose type alone is not enough: a GST rate that was withdrawn, a tax mode that does not exist. */
+const VALUE_RULES: Record<string, ValueRule> = {
+  'gst.forwardRateBps': { choices: [500, 1800] },
+  'gst.deliveryRateBps': { min: 0, max: 10_000 },
+  'tds.individualBps': { max: 10_000 },
+  'tds.otherBps': { max: 10_000 },
+  'tds.noPanBps': { max: 10_000 },
+  'taxModes.*': { choices: TAX_MODES },
+  'channelPricing.*': { choices: PRICING_RULES },
+  'fares.quoteTtlMinutes': { min: 1, max: 1440 },
+  'fares.quoteTimeToleranceMinutes': { min: 0, max: 1440 },
+  'fares.citySpeedKmph': { min: 5, max: 80 },
+};
+
+/** Why a value is refused for a setting whose type is already right, or null. */
+export function settingValueProblem(group: string, key: string, value: unknown): string | null {
+  const rule = VALUE_RULES[`${group}.${key}`] ?? VALUE_RULES[`${group}.*`];
+  if (!rule) return null;
+  if (rule.choices && !rule.choices.includes(value as string | number)) return `must be one of ${rule.choices.join(', ')}`;
+  if (typeof value === 'number' && rule.min != null && value < rule.min) return `must be at least ${rule.min}`;
+  if (typeof value === 'number' && rule.max != null && value > rule.max) return `must be at most ${rule.max}`;
+  return null;
+}

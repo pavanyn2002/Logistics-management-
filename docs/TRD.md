@@ -488,6 +488,27 @@ operator may sell same-city vehicle hire without a consignment note (Compliance 
 - Driver earnings come from a per-vehicle-type earning rule; the operator's commission is the
   difference, posted to the ledger at settlement.
 
+**As built (task L4, 3 Dec 2026).** `src/domain/fares.ts` (`quoteFare`, `waitingCharge`, `driverEarning`),
+`src/domain/tax.ts`, `src/modules/fares.ts`.
+- A fare rule is per city × vehicle type × same-city service type, with amounts in paise, and is never edited: a
+  rule from a later date takes over, and ending one sets `validTo` (exclusive). Intercity orders stay on rate cards.
+- Line order: base (covering the included km) + distance beyond it + trip time = the ride; topped up to the minimum;
+  night surcharge as basis points of the ride after the top-up, by the pickup time in India time (the window may
+  cross midnight); helpers last. Distance is rounded to the metre and priced to the paisa; part minutes count whole.
+- Trip time is always an estimate today (distance at `fares.citySpeedKmph`, default 18 km/h), so every fare quote
+  is marked estimated until the routing adapter (L17) gives road distance and time.
+- The channel rule (`channelPricing` setting) gives the order in which sources are tried: rate card, fare engine,
+  or rate card then fare engine. One `price()` serves quotes and orders, so a quote and an unquoted order on the
+  same trip price alike.
+- A quote stores the trip details its price depends on (`terms`); an order using it must match them and fall on the
+  same side of the night window. The claim is a guarded update (`orderId IS NULL AND expiresAt > now`), so one
+  quote books one order. Unbooked quotes are deleted two days after they expire.
+- TDS is fixed at settlement approval, under an advisory lock per payee, against the settlements already approved
+  in the financial year; earlier amounts left untaxed under the thresholds are caught up on the payment that takes
+  the year over the annual threshold, and stored as `tdsCatchUpPaise`.
+- The tax mode is fixed on the order. Only GTA orders get a consignment note, because issuing one is what makes the
+  service GTA service in law.
+
 ### 16.7 Dispatch engine and carriers
 
 - **Auto-dispatch** is a state machine per order: `SEARCHING → OFFERED(driver, expiresAt) → ACCEPTED`

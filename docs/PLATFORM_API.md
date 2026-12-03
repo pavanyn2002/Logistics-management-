@@ -32,7 +32,7 @@ A staff login token does not work on these routes, and an API key does not work 
 | `GET /platform/orders/:externalRef/pod` | Proof of delivery once the driver submits it; `404 POD_NOT_AVAILABLE` before. |
 | `GET /platform/orders/:externalRef/pod/files/:fileId` | A POD photo or scan listed in that proof of delivery. |
 | `GET /platform/serviceability?pickupPincode=&dropPincode=` | `{serviceable, city, cityCode, transitDays}`, and `reason` when not serviceable. |
-| `POST /platform/quotes` | A price from your rate card before you book (see below). |
+| `POST /platform/quotes` | A priced quote, kept for 10 minutes, to book on (see below). |
 
 ### Create body
 
@@ -48,10 +48,13 @@ A staff login token does not work on these routes, and an API key does not work 
 | `packages`, `declaredValueRupees`, `isHazmat`, `isOdc` | no | Declared value drives the e-way bill check. |
 | `reportingAt` | yes | When the vehicle should reach the pickup (ISO 8601). |
 | `expectedDeliveryAt`, `distanceKm`, `notes` | no | |
-| `serviceType` | no | `INTERCITY_FTL` (default), `CITY_ON_DEMAND`, `CITY_SCHEDULED` — only those the install sells. |
+| `serviceType` | yes | `INTERCITY_FTL`, `CITY_ON_DEMAND`, `CITY_SCHEDULED` — only those the install sells. |
+| `quoteId` | no | A quote from `POST /platform/quotes`. The order keeps the quoted price if the quote is yours, unused, unexpired and for the same trip. |
+| `helpers` | no | Loading or unloading helpers, 0–6; priced by the operator's fare. |
 
-You cannot set the customer or the price. The customer is the account your API client is tied to; the price comes
-from that customer's rate card (the fare engine arrives in task L4).
+You cannot set the customer or the price. The customer is the account your API client is tied to. The price is the
+quote's when you send `quoteId`; otherwise it is worked out when the order is created, from your rate card or the
+operator's fares as the operator has set the API channel (below).
 
 ### Idempotency
 
@@ -61,7 +64,8 @@ when retries arrive at the same moment. Reusing an `externalRef` with **differen
 
 ### What you see
 
-Order id and number, your reference, status, service type, your price, pickup and drop, goods, times, and — once a
+Order id and number, your reference, status, service type, your price with `pricing` (`RATE_CARD`, `FARE_ENGINE` or
+`MANUAL`), its `fareLines` and the `quoteId` it was booked on, `helpers`, pickup and drop, goods, times, and — once a
 vehicle is assigned — the trip number, trip status, consignment note number and a tracking link that stops working
 when the trip closes. The hire price, supplier, driver and vehicle details are never returned.
 
@@ -79,13 +83,40 @@ endpoint had its own default, so a quote and its booking could be for different 
 answer for trips inside one city; `CITY_ON_DEMAND` quotes `transitDays: 0`. Both take optional coordinates for each
 end, and both return `403 CHANNEL_CLOSED` while the API channel is off, like order creation.
 
-`POST /platform/quotes` takes `{pickupPincode, dropPincode, weightKg, vehicleType?, distanceKm?, serviceType?}` and
-returns `{vehicleType, vehicleName, pricePaise, currency, city, cityCode, transitDays, serviceType}`. Without
-`vehicleType`, the smallest vehicle type the catalogue offers for the service type that can carry the weight **and**
-has a rate on your rate card is quoted. Refusals: `422 NOT_SERVICEABLE` (outside the zones, or the two ends in
-different cities; the message says which), `NO_RATE`, `DISTANCE_REQUIRED` (the rate is per km), `OVER_CAPACITY`,
-`BAD_VEHICLE_TYPE`, `VEHICLE_NOT_OFFERED` (not offered for that service type, or withdrawn). Book with the quoted
-`vehicleType`; the order is priced from the same rate card.
+### Quotes (task L4, 3 Dec 2026)
+
+`POST /platform/quotes` takes `{serviceType, pickupPincode, dropPincode, weightKg}` and optionally `vehicleType`,
+`distanceKm`, `helpers`, `pickupAt` (when the trip starts; defaults to now, and at most 15 minutes in the past) and
+coordinates for each end. Quotes are for same-city service types; an intercity order is booked directly and priced
+from your rate card. It returns:
+
+| Field | Meaning |
+|---|---|
+| `quoteId`, `expiresAt` | Book with `quoteId` before `expiresAt` (10 minutes by default) to keep the price. |
+| `vehicleType`, `vehicleName` | The type quoted. Without `vehicleType` in the request, the smallest type offered for the service type that can carry the weight **and** has a price. |
+| `pricePaise`, `currency` | The total, in paise. |
+| `pricing` | `RATE_CARD` (your contract rate) or `FARE_ENGINE` (the operator's fare for the city and vehicle type). |
+| `lines` | `[{code, label, amountPaise}]` adding up to the total: `FREIGHT` for a rate card price; `BASE`, `DISTANCE`, `TIME`, `MINIMUM`, `NIGHT`, `HELPERS` for a fare. |
+| `estimated` | `true` when the distance or trip time behind the price is an estimate (straight line × 1.3, and an average city speed) rather than a road route. |
+| `distanceKm`, `durationMin` | What the price was worked out on, when it depends on them. |
+| `city`, `cityCode`, `transitDays`, `serviceType` | As before. |
+
+Which price you get is the operator's choice per channel: your rate card, their fares, or your rate card where it has
+a rate and their fares otherwise (the default). A fare needs the distance: send coordinates for both ends or
+`distanceKm`, or the quote is refused with `DISTANCE_REQUIRED`. Waiting beyond the free minutes and tolls are added to
+the invoice at trip end; they are not in the quote.
+
+Refusals: `422 NOT_SERVICEABLE` (outside the zones, or the two ends in different cities; the message says which),
+`NO_RATE`, `DISTANCE_REQUIRED`, `DISTANCE_TOO_SHORT` (a `distanceKm` shorter than the straight line between the
+coordinates you sent; orders are checked the same way), `PICKUP_IN_PAST`, `SAME_CITY_ONLY` (an intercity quote),
+`OVER_CAPACITY`, `BAD_VEHICLE_TYPE`, `VEHICLE_NOT_OFFERED` (not offered for that service type, or withdrawn).
+
+**Booking on a quote.** Send its `quoteId` with the order, with the same service type, vehicle type, PIN codes,
+coordinates, weight, helpers and distance as the quote, and a `reportingAt` within two hours of the quoted pickup time
+(the operator can change this) and on the same side of the night-surcharge window. Refusals: `404 NOT_FOUND` (not your quote), `409 QUOTE_USED` (already booked; one quote books one order, even
+when two requests race), `422 QUOTE_EXPIRED`, `422 QUOTE_MISMATCH` (the message and `details.fields` list what
+differs). A replayed create (same `externalRef`, same body) returns the original order as usual. Orders sent without a
+`quoteId` still work and are priced when created.
 
 A same-city order (`serviceType` `CITY_ON_DEMAND` or `CITY_SCHEDULED`) needs each end's PIN code or coordinates and
 is checked the same way: `422 PLACE_REQUIRED`, `NOT_SERVICEABLE` or `CROSS_CITY` otherwise. Its pickup and drop city
@@ -112,9 +143,9 @@ Every error is JSON: `{code, message, details?}`.
 | 400 | `BAD_REQUEST` / validation | Body or parameters invalid; unknown fields are rejected. |
 | 401 | `API_KEY_INVALID` | Missing, malformed, unknown or revoked key, or the client is deactivated. |
 | 403 | `CHANNEL_CLOSED` | The operator has switched the API channel off. |
-| 404 | `NOT_FOUND`, `POD_NOT_AVAILABLE` | No order with that reference for your client, or no proof of delivery yet. |
-| 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE` | See above. |
-| 422 | `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `OVER_CAPACITY`, … | A business rule refused the order; the message says which. |
+| 404 | `NOT_FOUND`, `POD_NOT_AVAILABLE` | No order or quote with that reference for your client, or no proof of delivery yet. |
+| 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE`, `QUOTE_USED` | See above. |
+| 422 | `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `DISTANCE_REQUIRED`, `OVER_CAPACITY`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, … | A business rule refused the order; the message says which. |
 | 429 | `RATE_LIMITED` | 300 requests a minute per key (the operator can change `RATE_LIMIT_PLATFORM_PER_MIN`), and the install's per-address limit on top; `Retry-After` says when to try again. |
 
 Settings are cached for up to 15 seconds in each API process, so switching the API channel off (or on) takes effect

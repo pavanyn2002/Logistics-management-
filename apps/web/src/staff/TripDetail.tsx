@@ -409,7 +409,7 @@ function InvoiceBlock({ trip }: { trip: TripDetailData }) {
           </div>
           <div>
             <dt>
-              GST ({label(inv.gstMode)}
+              GST ({inv.taxMode === 'EXEMPT' ? 'Exempt' : label(inv.gstMode)}
               {inv.gstRateBps ? `, ${bpsToPercent(inv.gstRateBps)}%` : ''})
             </dt>
             <dd>{formatPaise(inv.cgstPaise + inv.sgstPaise + inv.igstPaise)}</dd>

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import { OrderChannel, OrderStatus, Prisma, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import * as path from 'node:path';
 import type { Response } from 'express';
 import { generateApiKey } from '../common/api-keys';
@@ -12,9 +12,9 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { orderIntakeRefusal, requestHash } from '../domain/channels';
-import { lanePricePaise } from '../domain/money';
 import { PINCODE, PlatformMilestone, milestoneFor } from '../domain/service-area';
 import { CitiesService, ServedCity } from './cities';
+import { FaresService, quoteView } from './fares';
 import { OrderFieldsDto, OrdersService } from './orders';
 import { SettingsService } from './settings';
 
@@ -70,15 +70,19 @@ class ServiceabilityQuery {
 
 class QuoteRequestDto extends ServiceabilityQuery {
   @Type(() => Number) @IsInt() @Min(1) @Max(80000) weightKg: number;
-  /** Leave empty to get the smallest vehicle type that can carry the weight and has a rate. */
+  /** Leave empty to get the smallest vehicle type that can carry the weight and has a price. */
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(6000) distanceKm?: number;
+  /** Loading or unloading helpers, priced by the fare rule. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(6) helpers?: number;
+  /** When the trip starts; defaults to now. Decides the night surcharge and which rates apply. */
+  @IsOptional() @IsDateString() pickupAt?: string;
 }
 
 // ---------- what a platform is shown ----------
 
 const PLATFORM_ORDER_SELECT = {
-  id: true, orderNo: true, externalRef: true, status: true, serviceType: true, pricePaise: true,
+  id: true, orderNo: true, externalRef: true, status: true, serviceType: true, pricePaise: true, pricing: true, fareLines: true, quoteId: true, helpers: true,
   pickupName: true, pickupAddress: true, pickupCity: true, pickupState: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropCity: true, dropState: true, dropPincode: true, dropLat: true, dropLng: true,
   material: true, weightKg: true, packages: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
@@ -109,6 +113,12 @@ export interface PlatformOrderView {
   status: OrderStatus;
   serviceType: string;
   pricePaise: number;
+  /** RATE_CARD, FARE_ENGINE or MANUAL; null on orders made before fares. */
+  pricing: string | null;
+  /** The priced lines behind pricePaise. */
+  fareLines: unknown;
+  quoteId: string | null;
+  helpers: number;
   pickup: PlatformPlace;
   drop: PlatformPlace;
   material: string;
@@ -131,6 +141,7 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
   const trackingLive = t && t.status !== 'CANCELLED' && (!t.trackingExpiresAt || t.trackingExpiresAt > now);
   return {
     id: o.id, orderNo: o.orderNo, externalRef: o.externalRef, status: o.status, serviceType: o.serviceType, pricePaise: o.pricePaise,
+    pricing: o.pricing, fareLines: o.fareLines ?? null, quoteId: o.quoteId, helpers: o.helpers,
     pickup: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, state: o.pickupState, pincode: o.pickupPincode, lat: o.pickupLat, lng: o.pickupLng },
     drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, pincode: o.dropPincode, lat: o.dropLat, lng: o.dropLng },
     material: o.material, weightKg: o.weightKg, packages: o.packages, vehicleType: o.vehicleType,
@@ -210,6 +221,7 @@ export class PlatformOrdersService {
     private readonly orders: OrdersService,
     private readonly settings: SettingsService,
     private readonly cities: CitiesService,
+    private readonly fares: FaresService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -222,33 +234,28 @@ export class PlatformOrdersService {
   }
 
   /**
-   * A price from the client's rate card for a trip inside one city's zones. Without a vehicle type, the smallest type
-   * offered for the service type that can carry the weight and has a rate wins. Lane rates are by city: both ends are
-   * the city's name, as the order will be.
+   * A stored quote for a trip inside one city's zones, priced as the API channel allows: the client's rate card, the
+   * fare rules, or the rate card then the fare rules (PRD FARE-2, FARE-3). Without a vehicle type, the smallest type
+   * offered for the service type that can carry the weight and has a price wins. Booking with its quoteId before it
+   * expires keeps the price.
    */
   async quote(client: ApiClientPrincipal, dto: QuoteRequestDto) {
     const serviceType = await this.openChannel(dto.serviceType);
+    // Quotes are placed by city zones; an intercity booking is priced from the rate card when it is created.
+    if (serviceType === ServiceType.INTERCITY_FTL) throw new DomainError('SAME_CITY_ONLY', 'Quotes are for same-city trips; book intercity orders directly, priced from your rate card');
     const served = await this.resolve(dto);
     if (!served.ok) throw new DomainError('NOT_SERVICEABLE', served.message, 422);
     const city = served.city;
-    const types = await this.candidateTypes(dto.weightKg, serviceType, dto.vehicleType);
-    const now = new Date();
-    let needsDistance = false;
-    for (const t of types) {
-      const rate = await this.orders.findRate(client.customerId, city.name, city.name, t.code, now);
-      if (!rate) continue;
-      const pricePaise = lanePricePaise(rate.basis, rate.ratePaise, dto.weightKg, dto.distanceKm ?? null);
-      if (pricePaise == null) {
-        needsDistance = true;
-        continue;
-      }
-      return {
-        vehicleType: t.code, vehicleName: t.name, pricePaise, currency: 'INR' as const,
-        city: city.name, cityCode: city.code, transitDays: transitDays(city, serviceType), serviceType,
-      };
-    }
-    if (needsDistance) throw new DomainError('DISTANCE_REQUIRED', 'The matching rate is priced per km; send distanceKm');
-    throw new DomainError('NO_RATE', 'No rate on your rate card for this weight in this city');
+    const { quote, vehicle, priced } = await this.fares.quote(
+      {
+        channel: OrderChannel.API, customerId: client.customerId, serviceType, cityId: city.id, pickupCity: city.name, dropCity: city.name,
+        pickup: { pincode: dto.pickupPincode, lat: dto.pickupLat, lng: dto.pickupLng }, drop: { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng },
+        weightKg: dto.weightKg, helpers: dto.helpers ?? 0, distanceKm: dto.distanceKm ?? null, at: dto.pickupAt ? new Date(dto.pickupAt) : new Date(),
+      },
+      dto.vehicleType,
+      client.clientId,
+    );
+    return { ...quoteView(quote, vehicle, priced), city: city.name, cityCode: city.code, transitDays: transitDays(city, serviceType) };
   }
 
   /** Status history, oldest first: the order's creation, each trip status change, and its cancellation. */
@@ -292,20 +299,6 @@ export class PlatformOrdersService {
     const file = await this.prisma.storedFile.findUnique({ where: { id: fileId } });
     if (!file) throw notFound('File');
     return { id: file.id, mime: file.mime, absolutePath: path.resolve(this.config.storageDir, file.path) };
-  }
-
-  private async candidateTypes(weightKg: number, serviceType: ServiceType, vehicleType?: string) {
-    if (!vehicleType) {
-      return this.prisma.vehicleType.findMany({
-        where: { payloadKg: { gte: weightKg }, active: true, serviceTypes: { has: serviceType } },
-        orderBy: [{ payloadKg: 'asc' }, { code: 'asc' }],
-      });
-    }
-    const t = await this.prisma.vehicleType.findUnique({ where: { code: vehicleType } });
-    if (!t) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${vehicleType}"`);
-    if (!t.active || !t.serviceTypes.includes(serviceType)) throw new DomainError('VEHICLE_NOT_OFFERED', `A ${t.name} is not offered for this service type`);
-    if (weightKg > t.payloadKg) throw new DomainError('OVER_CAPACITY', `${weightKg} kg is more than a ${t.name} can carry (${t.payloadKg} kg)`);
-    return [t];
   }
 
   private async findPod(client: ApiClientPrincipal, externalRef: string) {

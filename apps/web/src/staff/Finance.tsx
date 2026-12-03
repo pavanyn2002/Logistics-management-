@@ -102,7 +102,7 @@ export function Invoices() {
                     <td className="num">{formatPaise(i.taxablePaise)}</td>
                     <td className="num">
                       {formatPaise(i.cgstPaise + i.sgstPaise + i.igstPaise)}
-                      <div className="muted small">{i.gstMode === 'RCM' ? 'RCM' : `${bpsToPercent(i.gstRateBps)}%`}</div>
+                      <div className="muted small">{i.taxMode === 'EXEMPT' ? 'Exempt' : i.gstMode === 'RCM' ? 'RCM' : `${bpsToPercent(i.gstRateBps)}%`}</div>
                     </td>
                     <td className="num">
                       <strong>{formatPaise(i.totalPaise)}</strong>

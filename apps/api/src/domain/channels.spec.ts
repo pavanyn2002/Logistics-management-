@@ -1,6 +1,6 @@
 import { apiKeyTag, generateApiKey, hashApiKey, looksLikeApiKey } from '../common/api-keys';
-import { canonicalJson, orderIntakeRefusal, requestHash } from './channels';
-import { DEFAULT_SETTINGS } from './settings';
+import { canonicalJson, orderIntakeRefusal, pricingSources, requestHash, taxModeFor } from './channels';
+import { DEFAULT_SETTINGS, settingValueProblem } from './settings';
 
 const base = { channels: DEFAULT_SETTINGS.channels, serviceTypes: DEFAULT_SETTINGS.serviceTypes };
 
@@ -76,5 +76,50 @@ describe('API keys', () => {
     const k = generateApiKey().key;
     expect(apiKeyTag(k)).toHaveLength(24);
     expect(k).not.toContain(apiKeyTag(k));
+  });
+});
+
+describe('where a channel takes its prices from', () => {
+  const s = { channelPricing: DEFAULT_SETTINGS.channelPricing };
+
+  it('prices intercity from the rate card on every channel, whatever the rule', () => {
+    const fareOnly = { channelPricing: { ...s.channelPricing, console: 'FARE_ENGINE' as const } };
+    expect(pricingSources(fareOnly, 'CONSOLE', 'INTERCITY_FTL')).toEqual(['RATE_CARD']);
+  });
+
+  it('defaults to the rate card then the fare engine, and the booking app to the fare engine', () => {
+    expect(pricingSources(s, 'API', 'CITY_ON_DEMAND')).toEqual(['RATE_CARD', 'FARE_ENGINE']);
+    expect(pricingSources(s, 'BOOKING', 'CITY_SCHEDULED')).toEqual(['FARE_ENGINE']);
+  });
+
+  it('follows the rule set for the channel', () => {
+    const api = { channelPricing: { ...s.channelPricing, api: 'RATE_CARD' as const } };
+    expect(pricingSources(api, 'API', 'CITY_ON_DEMAND')).toEqual(['RATE_CARD']);
+  });
+
+  it('prices from nothing on an unknown channel or rule', () => {
+    expect(pricingSources(s, 'FAX', 'CITY_ON_DEMAND')).toEqual([]);
+    const odd = { channelPricing: { ...s.channelPricing, api: 'CHEAPEST' as unknown as 'RATE_CARD' } };
+    expect(pricingSources(odd, 'API', 'CITY_ON_DEMAND')).toEqual([]);
+  });
+
+  it('gives each service type its own tax mode', () => {
+    const t = { taxModes: { intercityFtl: 'GTA' as const, cityOnDemand: 'DELIVERY' as const, cityScheduled: 'EXEMPT' as const } };
+    expect(taxModeFor(t, 'INTERCITY_FTL')).toBe('GTA');
+    expect(taxModeFor(t, 'CITY_ON_DEMAND')).toBe('DELIVERY');
+    expect(taxModeFor(t, 'CITY_SCHEDULED')).toBe('EXEMPT');
+  });
+});
+
+describe('setting values', () => {
+  it('allows only the GST rates in force and known modes and rules', () => {
+    expect(settingValueProblem('gst', 'forwardRateBps', 1800)).toBeNull();
+    expect(settingValueProblem('gst', 'forwardRateBps', 1200)).toMatch(/one of 500, 1800/);
+    expect(settingValueProblem('taxModes', 'cityOnDemand', 'DELIVERY')).toBeNull();
+    expect(settingValueProblem('taxModes', 'cityOnDemand', 'NONE')).toMatch(/one of/);
+    expect(settingValueProblem('channelPricing', 'api', 'FARE_ENGINE')).toBeNull();
+    expect(settingValueProblem('fares', 'quoteTtlMinutes', 0)).toMatch(/at least 1/);
+    expect(settingValueProblem('tds', 'noPanBps', 10_001)).toMatch(/at most/);
+    expect(settingValueProblem('company', 'name', 'Anything')).toBeNull();
   });
 });

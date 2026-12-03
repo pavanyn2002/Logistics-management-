@@ -178,18 +178,61 @@ describe('money', () => {
   });
 
   it('applies TDS by supplier category', () => {
-    expect(computeTds({ ...tds(), basePaise: 50_000_00 })).toEqual({ rateBps: 100, tdsPaise: 500_00 });
-    expect(computeTds({ ...tds({ category: 'OTHER' }), basePaise: 50_000_00 })).toEqual({ rateBps: 200, tdsPaise: 1000_00 });
+    expect(computeTds({ ...tds(), basePaise: 50_000_00 })).toEqual({ rateBps: 100, tdsPaise: 500_00, taxedPaise: 50_000_00, catchUpPaise: 0, reason: 'RATE' });
+    expect(computeTds({ ...tds({ category: 'OTHER' }), basePaise: 50_000_00 })).toEqual({ rateBps: 200, tdsPaise: 1000_00, taxedPaise: 50_000_00, catchUpPaise: 0, reason: 'RATE' });
   });
 
   it('charges the higher rate without PAN, even with a declaration', () => {
-    expect(computeTds({ ...tds({ hasPan: false, exempt: true }), basePaise: 10_000_00 })).toEqual({ rateBps: 2000, tdsPaise: 2000_00 });
+    expect(computeTds({ ...tds({ hasPan: false, exempt: true }), basePaise: 10_000_00 })).toEqual({ rateBps: 2000, tdsPaise: 2000_00, taxedPaise: 10_000_00, catchUpPaise: 0, reason: 'NO_PAN' });
   });
 
   it('honours a small-transporter declaration only while it is valid', () => {
     expect(computeTds({ ...tds({ exempt: true }), basePaise: 10_000_00 }).tdsPaise).toBe(0);
     expect(computeTds({ ...tds({ exempt: true, declarationValidUntil: new Date(now.getTime() + day) }), basePaise: 10_000_00 }).tdsPaise).toBe(0);
     expect(computeTds({ ...tds({ exempt: true, declarationValidUntil: new Date(now.getTime() - day) }), basePaise: 10_000_00 }).tdsPaise).toBe(100_00);
+  });
+
+  describe('TDS thresholds (Income-tax Act 2025)', () => {
+    const thresholds = { perPaymentPaise: 30_000_00, annualPaise: 1_00_000_00 };
+    const at = (basePaise: number, priorGrossPaise = 0, pendingUntaxedPaise = 0, over = {}) =>
+      computeTds({ ...tds(over), basePaise, thresholds, history: { priorGrossPaise, pendingUntaxedPaise } });
+
+    it('takes none on a payment up to ₹30,000 while the year stays within ₹1 lakh', () => {
+      expect(at(30_000_00)).toEqual({ rateBps: 0, tdsPaise: 0, taxedPaise: 0, catchUpPaise: 0, reason: 'BELOW_THRESHOLD' });
+      expect(at(25_000_00, 75_000_00, 75_000_00).reason).toBe('BELOW_THRESHOLD'); // exactly ₹1 lakh
+    });
+
+    it('taxes a single payment over ₹30,000 without catching up earlier ones while the year is within ₹1 lakh', () => {
+      expect(at(30_000_01, 20_000_00, 20_000_00)).toMatchObject({ rateBps: 100, taxedPaise: 30_000_01, catchUpPaise: 0, tdsPaise: 300_00, reason: 'RATE' });
+    });
+
+    it('catches up the untaxed earlier payments when the year first goes over ₹1 lakh', () => {
+      const r = at(25_000_00, 90_000_00, 90_000_00);
+      expect(r).toEqual({ rateBps: 100, catchUpPaise: 90_000_00, taxedPaise: 1_15_000_00, tdsPaise: 1_150_00, reason: 'RATE' });
+    });
+
+    it('taxes only the new payment once the earlier ones are caught up', () => {
+      expect(at(10_000_00, 1_15_000_00, 0)).toMatchObject({ taxedPaise: 10_000_00, tdsPaise: 100_00, catchUpPaise: 0 });
+    });
+
+    it('applies the thresholds before the no-PAN rate, and the no-PAN rate above them', () => {
+      expect(at(10_000_00, 0, 0, { hasPan: false }).reason).toBe('BELOW_THRESHOLD');
+      expect(at(40_000_00, 0, 0, { hasPan: false })).toMatchObject({ rateBps: 2000, tdsPaise: 8_000_00, reason: 'NO_PAN' });
+    });
+
+    it('keeps a valid declaration ahead of everything', () => {
+      expect(at(5_00_000_00, 2_00_000_00, 50_000_00, { exempt: true }).reason).toBe('DECLARATION');
+    });
+
+    it('says why nothing was taken on a nil amount', () => {
+      expect(at(0).reason).toBe('NIL');
+    });
+
+    it('carries the catch-up into the settlement, which still balances', () => {
+      const s = computeSettlement({ hirePaise: 20_000_00, additionsPaise: 0, deductionsPaise: 0, advancesPaise: 0, tds: { ...tds(), thresholds, history: { priorGrossPaise: 95_000_00, pendingUntaxedPaise: 95_000_00 } } });
+      expect(s).toMatchObject({ tdsCatchUpPaise: 95_000_00, tdsTaxedPaise: 1_15_000_00, tdsPaise: 1_150_00, tdsReason: 'RATE' });
+      expect(s.grossPaise).toBe(s.tdsPaise + s.advancesPaise + s.netPayablePaise);
+    });
   });
 
   it('computes a settlement and its identity always holds', () => {

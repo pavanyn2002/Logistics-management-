@@ -9,6 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../domain/compliance';
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
+import { FaresService } from './fares';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
@@ -21,7 +22,8 @@ const DRIVER_ONLY_CHECKS = new Set(['LICENCE_CLASS', 'HAZMAT_ENDORSEMENT']);
 class AssignDto {
   @IsUUID() vehicleId: string;
   @IsUUID() driverId: string;
-  @IsInt() @Min(1) @Max(MAX_PAISE) hirePricePaise: number;
+  /** Leave empty to pay the driver earning rule for the vehicle type (PRD FARE-4). */
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) hirePricePaise?: number;
   @IsOptional() @IsDateString() plannedEndAt?: string;
   /** Only compliance officers and admins may dispatch despite a failed blocking check, and must say why. */
   @IsOptional() @IsString() @MinLength(10) @MaxLength(500) overrideReason?: string;
@@ -57,6 +59,7 @@ export class SourcingService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly trips: TripsService,
+    private readonly fares: FaresService,
   ) {}
 
   plannedEnd(order: Order, override?: string): Date {
@@ -167,6 +170,8 @@ export class SourcingService {
         override = { byId: user.id, byName: user.name, reason: dto.overrideReason, at: new Date().toISOString(), failedRules: failed.map((f) => f.ruleCode) };
       }
 
+      const hire = dto.hirePricePaise != null ? { hirePricePaise: dto.hirePricePaise, earningRuleId: null } : await this.fares.hireFromEarningRule(order);
+
       const claimed = await db.order.updateMany({ where: { id: orderId, status: 'OPEN' }, data: { status: 'ASSIGNED' } });
       if (claimed.count !== 1) throw new DomainError('ORDER_NOT_OPEN', 'Order was assigned by someone else', 409);
 
@@ -175,7 +180,7 @@ export class SourcingService {
       const trip = await db.trip.create({
         data: {
           tripNo, orderId, vehicleId: dto.vehicleId, driverId: dto.driverId, supplierId: vehicle.ownerId,
-          customerPricePaise: order.pricePaise, hirePricePaise: dto.hirePricePaise,
+          customerPricePaise: order.pricePaise, hirePricePaise: hire.hirePricePaise, earningRuleId: hire.earningRuleId,
           plannedStartAt: order.reportingAt, plannedEndAt, trackingToken: randomToken(24),
           ewayRequired: ewayRequired(order.declaredValueRupees, settings.eway.thresholdRupees),
           complianceOverride: override, createdById: user.id,

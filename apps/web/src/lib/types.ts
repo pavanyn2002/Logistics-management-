@@ -386,7 +386,9 @@ export interface Invoice {
   freightPaise: number;
   chargesPaise: number;
   taxablePaise: number;
-  gstMode: GstMode;
+  /** Null when the supply is exempt (tax mode EXEMPT). */
+  gstMode: GstMode | null;
+  taxMode: 'GTA' | 'DELIVERY' | 'EXEMPT';
   gstRateBps: number;
   cgstPaise: number;
   sgstPaise: number;

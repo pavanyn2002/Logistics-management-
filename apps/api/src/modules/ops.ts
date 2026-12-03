@@ -157,13 +157,15 @@ export class AlertsService {
     }
   }
 
-  /** Housekeeping: expired OTPs and refresh tokens are of no further use. */
+  /** Housekeeping: expired OTPs, refresh tokens and unbooked quotes are of no further use. */
   @Cron('17 3 * * *')
   async cleanup() {
     if (process.env.NODE_ENV === 'test') return;
     const cutoff = new Date(Date.now() - 2 * 86_400_000);
     await this.prisma.otpChallenge.deleteMany({ where: { expiresAt: { lt: cutoff } } });
     await this.prisma.refreshToken.deleteMany({ where: { expiresAt: { lt: cutoff } } });
+    // Quotes nobody booked; a booked quote stays with its order.
+    await this.prisma.quote.deleteMany({ where: { orderId: null, expiresAt: { lt: cutoff } } });
   }
 }
 

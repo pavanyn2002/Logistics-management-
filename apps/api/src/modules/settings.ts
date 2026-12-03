@@ -4,7 +4,7 @@ import { IsObject } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { AppSettings, DEFAULT_SETTINGS } from '../domain/settings';
+import { AppSettings, DEFAULT_SETTINGS, settingValueProblem } from '../domain/settings';
 
 @Injectable()
 export class SettingsService {
@@ -35,6 +35,8 @@ export class SettingsService {
         ? Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0)
         : typeof v === typeof expected && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0));
       if (!okType) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" has the wrong type or a negative value`);
+      const problem = settingValueProblem(key, k, v);
+      if (problem) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" ${problem}`);
     }
     // Merge with what is already stored, so saving one field never resets the others in its group.
     const existing = await this.prisma.setting.findUnique({ where: { key } });

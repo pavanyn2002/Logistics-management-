@@ -10,6 +10,22 @@ export interface TdsRates {
   noPanBps: number;
 }
 
+/** No TDS on a payment up to the first amount, unless the payee's year total goes over the second (PRD TAX-2). */
+export interface TdsThresholds {
+  perPaymentPaise: number;
+  annualPaise: number;
+}
+
+/** What this payee was already paid this financial year, from approved settlements. */
+export interface TdsHistory {
+  /** Gross of every earlier approved settlement this year. */
+  priorGrossPaise: number;
+  /** Earlier amounts left untaxed under the thresholds and not yet caught up. */
+  pendingUntaxedPaise: number;
+}
+
+export type TdsReason = 'NIL' | 'DECLARATION' | 'BELOW_THRESHOLD' | 'RATE' | 'NO_PAN';
+
 export interface TdsInput {
   basePaise: number;
   category: TdsCategory;
@@ -19,19 +35,39 @@ export interface TdsInput {
   hasPan: boolean;
   rates: TdsRates;
   asOf: Date;
+  /** Without thresholds every payment is taxed (release 0 behaviour). */
+  thresholds?: TdsThresholds;
+  history?: TdsHistory;
 }
 
-export function computeTds(input: TdsInput): { rateBps: number; tdsPaise: number } {
-  if (input.basePaise <= 0) return { rateBps: 0, tdsPaise: 0 };
-  let rateBps: number;
-  if (!input.hasPan) {
-    rateBps = input.rates.noPanBps;
-  } else if (input.exempt && (!input.declarationValidUntil || input.declarationValidUntil.getTime() >= input.asOf.getTime())) {
-    rateBps = 0;
-  } else {
-    rateBps = input.category === 'INDIVIDUAL_HUF' ? input.rates.individualBps : input.rates.otherBps;
-  }
-  return { rateBps, tdsPaise: applyBps(input.basePaise, rateBps) };
+export interface TdsResult {
+  rateBps: number;
+  tdsPaise: number;
+  /** The amount TDS was worked out on: this payment plus any earlier untaxed amounts caught up. */
+  taxedPaise: number;
+  catchUpPaise: number;
+  reason: TdsReason;
+}
+
+/**
+ * TDS on a payment to a transporter. Order of the rules: a valid "ten or fewer goods carriages" declaration with PAN
+ * means none; then the thresholds; then the rate (the no-PAN rate without a PAN). When the year total first goes
+ * over the annual threshold, the earlier payments left untaxed under it are taxed too (the catch-up).
+ */
+export function computeTds(input: TdsInput): TdsResult {
+  const none = (reason: TdsReason): TdsResult => ({ rateBps: 0, tdsPaise: 0, taxedPaise: 0, catchUpPaise: 0, reason });
+  if (input.basePaise <= 0) return none('NIL');
+  const declared = input.exempt && (!input.declarationValidUntil || input.declarationValidUntil.getTime() >= input.asOf.getTime());
+  if (input.hasPan && declared) return none('DECLARATION');
+
+  const prior = input.history?.priorGrossPaise ?? 0;
+  const overYear = !!input.thresholds && prior + input.basePaise > input.thresholds.annualPaise;
+  if (input.thresholds && input.basePaise <= input.thresholds.perPaymentPaise && !overYear) return none('BELOW_THRESHOLD');
+
+  const rateBps = !input.hasPan ? input.rates.noPanBps : input.category === 'INDIVIDUAL_HUF' ? input.rates.individualBps : input.rates.otherBps;
+  const catchUpPaise = overYear ? Math.max(0, input.history?.pendingUntaxedPaise ?? 0) : 0;
+  const taxedPaise = input.basePaise + catchUpPaise;
+  return { rateBps, tdsPaise: applyBps(taxedPaise, rateBps), taxedPaise, catchUpPaise, reason: input.hasPan ? 'RATE' : 'NO_PAN' };
 }
 
 export interface SettlementInput {
@@ -50,22 +86,28 @@ export interface SettlementResult {
   grossPaise: number;
   tdsRateBps: number;
   tdsPaise: number;
+  tdsTaxedPaise: number;
+  tdsCatchUpPaise: number;
+  tdsReason: TdsReason;
   /** Negative means the supplier owes us (advances exceeded what was earned). */
   netPayablePaise: number;
 }
 
 export function computeSettlement(input: SettlementInput): SettlementResult {
   const grossPaise = Math.max(0, input.hirePaise + input.additionsPaise - input.deductionsPaise);
-  const { rateBps, tdsPaise } = computeTds({ ...input.tds, basePaise: grossPaise });
+  const tds = computeTds({ ...input.tds, basePaise: grossPaise });
   return {
     hirePaise: input.hirePaise,
     additionsPaise: input.additionsPaise,
     deductionsPaise: input.deductionsPaise,
     advancesPaise: input.advancesPaise,
     grossPaise,
-    tdsRateBps: rateBps,
-    tdsPaise,
-    netPayablePaise: grossPaise - tdsPaise - input.advancesPaise,
+    tdsRateBps: tds.rateBps,
+    tdsPaise: tds.tdsPaise,
+    tdsTaxedPaise: tds.taxedPaise,
+    tdsCatchUpPaise: tds.catchUpPaise,
+    tdsReason: tds.reason,
+    netPayablePaise: grossPaise - tds.tdsPaise - input.advancesPaise,
   };
 }
 

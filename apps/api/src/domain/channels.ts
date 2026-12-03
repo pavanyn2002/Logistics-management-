@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
-import type { AppSettings } from './settings';
+import type { AppSettings, PricingRule } from './settings';
+import type { TaxModeCode } from './tax';
 
 export type OrderChannelCode = 'CONSOLE' | 'API' | 'BOOKING' | 'UPLOAD';
 export type ServiceTypeCode = 'INTERCITY_FTL' | 'CITY_ON_DEMAND' | 'CITY_SCHEDULED';
@@ -51,6 +52,39 @@ export function orderIntakeRefusal(settings: Pick<AppSettings, 'channels' | 'ser
     return { code: 'SERVICE_TYPE_DISABLED', message: `${name} is not offered by this install.` };
   }
   return null;
+}
+
+export type PricingSourceCode = 'RATE_CARD' | 'FARE_ENGINE';
+
+const PRICING_SETTING: Record<OrderChannelCode, keyof AppSettings['channelPricing']> = {
+  CONSOLE: 'console',
+  API: 'api',
+  BOOKING: 'booking',
+  UPLOAD: 'upload',
+};
+
+const PRICING_ORDER: Record<PricingRule, PricingSourceCode[]> = {
+  RATE_CARD: ['RATE_CARD'],
+  FARE_ENGINE: ['FARE_ENGINE'],
+  RATE_CARD_THEN_FARE: ['RATE_CARD', 'FARE_ENGINE'],
+};
+
+/**
+ * Where an order's price may come from, in the order to try (PRD CHN-5, FARE-3). Fare rules are per city, so
+ * intercity orders always price from the customer's rate card. An unknown channel or rule prices from nothing:
+ * the order is refused for want of a rate rather than priced by a source nobody chose.
+ */
+export function pricingSources(settings: Pick<AppSettings, 'channelPricing'>, channel: string, serviceType: string): PricingSourceCode[] {
+  if (serviceType === 'INTERCITY_FTL') return ['RATE_CARD'];
+  const key = PRICING_SETTING[channel as OrderChannelCode];
+  const rule = key ? settings.channelPricing[key] : undefined;
+  const order = rule ? PRICING_ORDER[rule] : undefined;
+  return order ? [...order] : [];
+}
+
+/** The tax mode new orders of a service type take (PRD TAX-1); fixed on the order when it is created. */
+export function taxModeFor(settings: Pick<AppSettings, 'taxModes'>, serviceType: ServiceTypeCode): TaxModeCode {
+  return settings.taxModes[SERVICE_SETTING[serviceType]];
 }
 
 /** JSON with object keys sorted at every level and undefined values dropped, so equal content gives equal text. */
