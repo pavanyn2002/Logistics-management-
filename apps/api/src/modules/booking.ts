@@ -178,7 +178,7 @@ export class BookingService {
 
   /** Signs a customer in; a new number becomes an individual customer account (PRD BKG-1). */
   async verifyOtp(dto: BookingOtpVerifyDto) {
-    const settings = await this.openChannel();
+    await this.openChannel();
     const phone = normalisePhone(dto.phone);
     if (!phone) throw this.invalid();
     const user = await this.prisma.user.findUnique({ where: { phone } });
@@ -195,9 +195,9 @@ export class BookingService {
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         const name = dto.name?.trim() || 'Customer';
-        // An individual is not GST-registered: no reverse charge. Place of supply defaults to the operator's state.
+        // An individual is not GST-registered: no reverse charge, and each order's place of supply is its pickup state.
         const party = await tx.party.create({
-          data: { kind: 'PERSON', roles: ['CUSTOMER'], name, phone, status: 'ACTIVE', gstMode: 'FORWARD', stateCode: settings.company.stateCode, preferredLanguage: dto.language ?? 'en' },
+          data: { kind: 'PERSON', roles: ['CUSTOMER'], name, phone, status: 'ACTIVE', gstMode: 'FORWARD', preferredLanguage: dto.language ?? 'en' },
         });
         await tx.consent.create({ data: { partyId: party.id, purpose: 'BOOKING_TERMS', textVersion: dto.termsVersion!, language: dto.language ?? 'en' } });
         return tx.user.create({ data: { phone, name, role: Role.CUSTOMER, partyId: party.id } });
@@ -268,7 +268,7 @@ export class BookingService {
       dto.vehicleType,
       null,
     );
-    const tax = invoiceTaxFor(settings, party, taxModeFor(settings, dto.serviceType), quote.totalPaise);
+    const tax = invoiceTaxFor(settings, party, taxModeFor(settings, dto.serviceType, !!party.gstin), quote.totalPaise, city.stateCode);
     return { ...quoteView(quote, vehicle, priced), city: city.name, taxPaise: tax.totalPaise - quote.totalPaise, totalPayablePaise: tax.totalPaise, paymentMode: OrderPaymentMode.CASH };
   }
 
@@ -342,7 +342,7 @@ export class BookingService {
     const order = await this.prisma.order.findFirst({
       where: { id, customerId: party.id },
       select: {
-        orderNo: true, status: true, pricePaise: true, taxMode: true, paymentMode: true,
+        orderNo: true, status: true, pricePaise: true, taxMode: true, paymentMode: true, pickupState: true,
         trips: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, tripNo: true, customerPricePaise: true, invoice: true, cashCollection: { select: { amountPaise: true, collectedAt: true } } } },
       },
     });
@@ -361,8 +361,8 @@ export class BookingService {
       };
     }
     const figures = trip
-      ? await this.finance.invoiceFigures(this.prisma, { id: trip.id, customerPricePaise: trip.customerPricePaise, order: { taxMode: order.taxMode, customer: party } })
-      : { chargesPaise: 0, taxablePaise: order.pricePaise, gst: invoiceTaxFor(settings, party, order.taxMode, order.pricePaise) };
+      ? await this.finance.invoiceFigures(this.prisma, { id: trip.id, customerPricePaise: trip.customerPricePaise, order: { taxMode: order.taxMode, pickupState: order.pickupState, customer: party } })
+      : { chargesPaise: 0, taxablePaise: order.pricePaise, gst: invoiceTaxFor(settings, party, order.taxMode, order.pricePaise, order.pickupState) };
     const g = figures.gst;
     return {
       kind: 'PROVISIONAL' as const, issuer, orderNo: order.orderNo, tripNo: trip?.tripNo ?? null,

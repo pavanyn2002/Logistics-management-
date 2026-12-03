@@ -4,9 +4,20 @@ import { TaxModeCode, computeInvoiceTax, invoiceTaxFor } from './tax';
 describe('invoice tax from the settings', () => {
   it('uses the GTA and delivery rates and the company state', () => {
     const s = { ...DEFAULT_SETTINGS, company: { ...DEFAULT_SETTINGS.company, stateCode: '29' }, gst: { forwardRateBps: 1800, deliveryRateBps: 500 } };
-    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '29' }, 'GTA', 1_000_00)).toMatchObject({ rateBps: 1800, cgstPaise: 90_00, sgstPaise: 90_00, totalPaise: 1_180_00 });
-    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '27' }, 'DELIVERY', 1_000_00)).toMatchObject({ rateBps: 500, igstPaise: 50_00, totalPaise: 1_050_00 });
-    expect(invoiceTaxFor(s, { gstMode: 'RCM', stateCode: '29' }, 'GTA', 1_000_00).totalPaise).toBe(1_000_00);
+    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '29', gstin: '29AAACC1206D1ZO' }, 'GTA', 1_000_00)).toMatchObject({ rateBps: 1800, cgstPaise: 90_00, sgstPaise: 90_00, totalPaise: 1_180_00 });
+    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '27', gstin: '27AAACC1206D1ZM' }, 'DELIVERY', 1_000_00)).toMatchObject({ rateBps: 500, igstPaise: 50_00, totalPaise: 1_050_00 });
+    expect(invoiceTaxFor(s, { gstMode: 'RCM', stateCode: '29', gstin: '29AAACC1206D1ZO' }, 'GTA', 1_000_00).totalPaise).toBe(1_000_00);
+  });
+
+  it('taxes a customer without a GSTIN at the pickup state, under the charge set on the customer', () => {
+    const s = { ...DEFAULT_SETTINGS, company: { ...DEFAULT_SETTINGS.company, stateCode: '29' } };
+    const person = invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: null, gstin: null }, 'GTA', 1_000_00, '29');
+    expect(person).toMatchObject({ gstMode: 'FORWARD', cgstPaise: 25_00, sgstPaise: 25_00, totalPaise: 1_050_00 });
+    // Some unregistered recipients (a body corporate, a factory, a firm) still pay GTA tax under reverse charge.
+    expect(invoiceTaxFor(s, { gstMode: 'RCM', stateCode: null, gstin: null }, 'GTA', 1_000_00, '29')).toMatchObject({ gstMode: 'RCM', totalPaise: 1_000_00 });
+    // The place of supply is where the goods are handed over, not the customer's address.
+    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '29', gstin: null }, 'GTA', 1_000_00, '27')).toMatchObject({ igstPaise: 50_00, cgstPaise: 0 });
+    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: null, gstin: '' }, 'EXEMPT', 1_000_00, '29').totalPaise).toBe(1_000_00);
   });
 });
 

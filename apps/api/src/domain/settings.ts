@@ -18,6 +18,11 @@ export interface AppSettings {
   /** The tax mode each service type's orders take (TAX-1); the client's accountant chooses. */
   taxModes: { intercityFtl: TaxModeCode; cityOnDemand: TaxModeCode; cityScheduled: TaxModeCode };
   /**
+   * The same, for customers without a GSTIN (booking-app individuals, small shops). ⚠ Whether GTA services to an
+   * unregistered person are taxable is for the accountant: set EXEMPT here if they are not.
+   */
+  taxModesUnregistered: { intercityFtl: TaxModeCode; cityOnDemand: TaxModeCode; cityScheduled: TaxModeCode };
+  /**
    * Quotes stay valid this long, and book trips reporting within the tolerance of the quoted pickup time; trip time is
    * estimated at the city speed until a routing provider is connected.
    */
@@ -51,6 +56,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     section: '393(1) Table Sl. 6(i)', declarationSection: '393(4) Table Sl. 8', noPanSection: '397',
   },
   taxModes: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
+  taxModesUnregistered: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
   fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
@@ -77,6 +83,7 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'tds.otherBps': { max: 10_000 },
   'tds.noPanBps': { max: 10_000 },
   'taxModes.*': { choices: TAX_MODES },
+  'taxModesUnregistered.*': { choices: TAX_MODES },
   'channelPricing.*': { choices: PRICING_RULES },
   'fares.quoteTtlMinutes': { min: 1, max: 1440 },
   'fares.quoteTimeToleranceMinutes': { min: 0, max: 1440 },

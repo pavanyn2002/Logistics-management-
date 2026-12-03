@@ -109,6 +109,17 @@ describe('where a channel takes its prices from', () => {
     expect(taxModeFor(t, 'CITY_ON_DEMAND')).toBe('DELIVERY');
     expect(taxModeFor(t, 'CITY_SCHEDULED')).toBe('EXEMPT');
   });
+
+  it("takes the unregistered customers' tax mode for a customer without a GSTIN", () => {
+    const t = {
+      taxModes: { intercityFtl: 'GTA' as const, cityOnDemand: 'GTA' as const, cityScheduled: 'GTA' as const },
+      taxModesUnregistered: { intercityFtl: 'GTA' as const, cityOnDemand: 'EXEMPT' as const, cityScheduled: 'DELIVERY' as const },
+    };
+    expect(taxModeFor(t, 'CITY_ON_DEMAND', true)).toBe('GTA');
+    expect(taxModeFor(t, 'CITY_ON_DEMAND', false)).toBe('EXEMPT');
+    expect(taxModeFor(t, 'CITY_SCHEDULED', false)).toBe('DELIVERY');
+    expect(settingValueProblem('taxModesUnregistered', 'cityOnDemand', 'NONE')).toMatch(/one of/);
+  });
 });
 
 describe('setting values', () => {

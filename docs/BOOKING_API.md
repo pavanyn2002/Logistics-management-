@@ -65,7 +65,9 @@ company and is signed out; its earlier bookings stay with its own account. Staff
 
 The answer is the platform quote (`quoteId`, `expiresAt`, `vehicleType`, `pricePaise`, `lines`, `estimated`,
 `distanceKm`, `durationMin`; see `docs/PLATFORM_API.md`) plus `city`, `taxPaise`, `totalPayablePaise` (what the
-customer pays, GST included) and `paymentMode: "CASH"`. Refusals: `NOT_SERVICEABLE`, `NO_RATE`, `PICKUP_IN_PAST`,
+customer pays, GST included) and `paymentMode: "CASH"`. GST follows the install's settings: an individual (no GSTIN)
+takes the tax mode in `taxModesUnregistered` for the service type, is charged forward, and the place of supply is the
+pickup state; a company with a GSTIN takes `taxModes` and its own GST set-up. Refusals: `NOT_SERVICEABLE`, `NO_RATE`, `PICKUP_IN_PAST`,
 `OVER_CAPACITY`, `VEHICLE_NOT_OFFERED`, `SERVICE_TYPE_DISABLED`, `CUSTOMER_INACTIVE`.
 
 ## Booking

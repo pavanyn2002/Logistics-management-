@@ -83,8 +83,10 @@ export function pricingSources(settings: Pick<AppSettings, 'channelPricing'>, ch
 }
 
 /** The tax mode new orders of a service type take (PRD TAX-1); fixed on the order when it is created. */
-export function taxModeFor(settings: Pick<AppSettings, 'taxModes'>, serviceType: ServiceTypeCode): TaxModeCode {
-  return settings.taxModes[SERVICE_SETTING[serviceType]];
+/** A customer with a GSTIN takes `taxModes`; one without takes `taxModesUnregistered`, when the install has it. */
+export function taxModeFor(settings: Pick<AppSettings, 'taxModes'> & Partial<Pick<AppSettings, 'taxModesUnregistered'>>, serviceType: ServiceTypeCode, registered = true): TaxModeCode {
+  const modes = registered ? settings.taxModes : (settings.taxModesUnregistered ?? settings.taxModes);
+  return modes[SERVICE_SETTING[serviceType]];
 }
 
 /** JSON with object keys sorted at every level and undefined values dropped, so equal content gives equal text. */

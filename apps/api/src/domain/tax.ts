@@ -25,16 +25,24 @@ export interface InvoiceTaxInput {
   customerStateCode: string | null;
 }
 
-/** The GST an invoice to this customer would carry, from the install's settings. */
+/**
+ * The GST an invoice to this customer would carry, from the install's settings. For a customer without a GSTIN the
+ * place of supply is where the goods are handed over for transport, the pickup state (IGST Act s.12(8)(b); ⚠ verify
+ * with the accountant), rather than its address. The charge stays as set on the customer: individuals are forward
+ * charge, but some unregistered recipients (a body corporate, a factory, a firm) pay GTA tax under reverse charge.
+ */
 export function invoiceTaxFor(
   settings: Pick<AppSettings, 'gst' | 'company'>,
-  customer: { gstMode: GstMode; stateCode: string | null },
+  customer: { gstMode: GstMode; stateCode: string | null; gstin: string | null },
   taxMode: TaxModeCode,
   taxablePaise: number,
+  pickupState?: string,
 ) {
+  const registered = !!customer.gstin;
   return computeInvoiceTax({
     taxablePaise, taxMode, customerGstMode: customer.gstMode, gtaForwardRateBps: settings.gst.forwardRateBps,
-    deliveryRateBps: settings.gst.deliveryRateBps, ourStateCode: settings.company.stateCode, customerStateCode: customer.stateCode,
+    deliveryRateBps: settings.gst.deliveryRateBps, ourStateCode: settings.company.stateCode,
+    customerStateCode: registered ? customer.stateCode : (pickupState ?? customer.stateCode),
   });
 }
 

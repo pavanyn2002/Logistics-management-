@@ -167,12 +167,29 @@ describe('booking app and cash orders', () => {
 
       const receipt = (await C(mine.token).get(`/booking/orders/${order.id}/receipt`).expect(200)).body;
       expect(receipt).toMatchObject({ kind: 'PROVISIONAL', orderNo: order.orderNo, freightPaise: q.pricePaise, totalPaise: q.totalPayablePaise, paidInCashPaise: 0 });
+      // An individual's place of supply is the pickup state (Karnataka), not the operator's (Maharashtra here): IGST.
+      expect(receipt).toMatchObject({ cgstPaise: 0, sgstPaise: 0, igstPaise: q.taxPaise });
 
       const cancelled = (await C(mine.token).post(`/booking/orders/${order.id}/cancel`).expect(200)).body;
       expect(cancelled).toMatchObject({ status: 'CANCELLED', cancellationFeePaise: 0 });
       await C(mine.token).post(`/booking/orders/${order.id}/cancel`).expect(200); // a retry is fine
       expect((await C(mine.token).get(`/booking/orders/${order.id}/receipt`).expect(409)).body.code).toBe('NO_RECEIPT');
       expect((await C(mine.token).get('/booking/orders?status=CANCELLED').expect(200)).body.total).toBe(1);
+    });
+
+    it('taxes customers without a GSTIN by their own setting, which the accountant chooses', async () => {
+      const person = await signUp();
+      await A().put('/settings/taxModesUnregistered', { value: { cityOnDemand: 'EXEMPT' } }).expect(200);
+      await A().put('/settings/taxModesUnregistered', { value: { cityOnDemand: 'ZERO' } }).expect(422);
+      const exempt = await book(person.token);
+      expect(exempt.q).toMatchObject({ taxPaise: 0 });
+      expect(exempt.q.totalPayablePaise).toBe(exempt.q.pricePaise);
+      expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: exempt.order.id } })).taxMode).toBe('EXEMPT');
+      // A registered business keeps the general setting.
+      const company = await world.customer({ stateCode: '29', gstin: '29AAACC1206D1ZO', gstMode: 'FORWARD' });
+      const { externalRef: _r, ...fields } = { externalRef: 'x', serviceType: 'CITY_ON_DEMAND', pickupName: 'Yard', pickupAddress: 'Peenya', pickupCity: 'Bengaluru', pickupState: '29', pickupPincode: '560058', pickupLat: PEENYA.lat, pickupLng: PEENYA.lng, dropName: 'Site', dropAddress: 'Sampige Road', dropCity: 'Bengaluru', dropState: '29', dropPincode: '560003', dropLat: MALLESWARAM.lat, dropLng: MALLESWARAM.lng, material: 'Tiles', weightKg: 300, vehicleType: 'TATA_ACE', reportingAt: new Date(Date.now() + 30 * 60_000).toISOString() };
+      expect((await A().post('/orders', { ...fields, customerId: company.id }).expect(201)).body.taxMode).toBe('GTA');
+      await A().put('/settings/taxModesUnregistered', { value: { cityOnDemand: 'GTA' } }).expect(200);
     });
 
     it('lets staff give a company customer booking logins, which see the company bookings', async () => {

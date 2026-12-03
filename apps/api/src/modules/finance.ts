@@ -253,12 +253,12 @@ export class FinanceService {
    * What the customer's invoice for the trip comes to, or would if raised now: the price, customer charges (waiting,
    * tolls) and GST under the order's tax mode. A cash order's driver collects this.
    */
-  async invoiceFigures(db: Tx | PrismaService, trip: { id: string; customerPricePaise: number; order: { taxMode: Order['taxMode']; customer: Pick<Party, 'gstMode' | 'stateCode'> } }) {
+  async invoiceFigures(db: Tx | PrismaService, trip: { id: string; customerPricePaise: number; order: { taxMode: Order['taxMode']; pickupState: string; customer: Pick<Party, 'gstMode' | 'stateCode' | 'gstin'> } }) {
     const settings = await this.settings.get();
     const charges = await db.tripCharge.aggregate({ where: { tripId: trip.id, side: 'CUSTOMER', effect: 'ADD' }, _sum: { amountPaise: true } });
     const chargesPaise = charges._sum.amountPaise ?? 0;
     const taxablePaise = trip.customerPricePaise + chargesPaise;
-    return { chargesPaise, taxablePaise, gst: invoiceTaxFor(settings, trip.order.customer, trip.order.taxMode, taxablePaise) };
+    return { chargesPaise, taxablePaise, gst: invoiceTaxFor(settings, trip.order.customer, trip.order.taxMode, taxablePaise, trip.order.pickupState) };
   }
 
   async paySettlement(id: string, dto: PaidDto, user: AuthUser) {
