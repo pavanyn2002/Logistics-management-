@@ -7,7 +7,14 @@ export const PRICING_RULES: readonly PricingRule[] = ['RATE_CARD', 'FARE_ENGINE'
 
 /** Business parameters that change by notification, kept in the Setting table so no release is needed to change them. */
 export interface AppSettings {
-  company: { name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string; controlRoomPhone: string };
+  /**
+   * The business as customers see it. The booking app shows the legal name, address, customer-care contact and the
+   * grievance officer (PRD BKG-10; Consumer Protection (E-Commerce) Rules 2020, r.4).
+   */
+  company: {
+    name: string; gstin: string; stateCode: string; address: string; carrierRegistrationNo: string; controlRoomPhone: string;
+    legalName: string; carePhone: string; careEmail: string; grievanceOfficerName: string; grievanceOfficerPhone: string; grievanceOfficerEmail: string;
+  };
   /** GTA forward-charge rate (5% without credit or 18% with it), and the delivery-service rate (TAX-1). */
   gst: { forwardRateBps: number; deliveryRateBps: number };
   /** Rates, thresholds and section numbers under the Income-tax Act 2025 (TAX-2; Compliance §0.3, ⚠ verify with a CA). */
@@ -94,10 +101,27 @@ export interface AppSettings {
     arrivalCheck: boolean; arrivalRadiusM: number; positionMaxAgeSec: number;
     failedDeliveryWaitMin: number; dropChangeMinutes: number;
   };
+  /**
+   * Booking rules (PRD FARE-5, FARE-8, BKG-9, BKG-11, BKG-12). Cancelling after a vehicle is assigned costs
+   * `cancelFeeAssignedPaise`, after it reaches the pickup `cancelFeeArrivedPaise`, except in the first
+   * `cancelGraceMinutes`; when the operator cancels at those stages the customer gets the same amount as a credit.
+   * Liability is capped at `liabilityFreightMultiple` times the freight unless a higher value is declared at carrier's
+   * risk, which costs `riskRateBps` of that value (⚠ verify). `restrictedWords` add to the restricted goods list. A
+   * second booking for the same trip within `duplicateWindowHours` asks for confirmation. A driver may add a parking
+   * or other pass-through charge of up to `passThroughMaxPaise` with a receipt photo.
+   */
+  bookingRules: {
+    cancelFeeAssignedPaise: number; cancelFeeArrivedPaise: number; cancelGraceMinutes: number;
+    liabilityFreightMultiple: number; riskRateBps: number; restrictedWords: string[];
+    duplicateWindowHours: number; passThroughMaxPaise: number;
+  };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  company: { name: 'Your Transport Company', gstin: '', stateCode: '27', address: '', carrierRegistrationNo: '', controlRoomPhone: '' },
+  company: {
+    name: 'Your Transport Company', gstin: '', stateCode: '27', address: '', carrierRegistrationNo: '', controlRoomPhone: '',
+    legalName: '', carePhone: '', careEmail: '', grievanceOfficerName: '', grievanceOfficerPhone: '', grievanceOfficerEmail: '',
+  },
   gst: { forwardRateBps: 500, deliveryRateBps: 500 },
   tds: {
     individualBps: 100, otherBps: 200, noPanBps: 2000,
@@ -129,7 +153,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
     arrivalCheck: true, arrivalRadiusM: 200, positionMaxAgeSec: 90,
     failedDeliveryWaitMin: 20, dropChangeMinutes: 10,
   },
+  bookingRules: {
+    cancelFeeAssignedPaise: 0, cancelFeeArrivedPaise: 0, cancelGraceMinutes: 3,
+    liabilityFreightMultiple: 10, riskRateBps: 0, restrictedWords: [],
+    duplicateWindowHours: 24, passThroughMaxPaise: 1000_00,
+  },
 };
+
+/** Settings that are lists of words; every other list setting is a list of numbers. */
+export const STRING_LIST_SETTINGS = new Set(['bookingRules.restrictedWords']);
 
 interface ValueRule {
   choices?: readonly (string | number)[];
@@ -168,6 +200,13 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'safeguards.positionMaxAgeSec': { min: 15, max: 600 },
   'safeguards.failedDeliveryWaitMin': { min: 0, max: 240 },
   'safeguards.dropChangeMinutes': { min: 1, max: 60 },
+  'bookingRules.cancelFeeAssignedPaise': { min: 0, max: 5000_00 },
+  'bookingRules.cancelFeeArrivedPaise': { min: 0, max: 5000_00 },
+  'bookingRules.cancelGraceMinutes': { min: 0, max: 30 },
+  'bookingRules.liabilityFreightMultiple': { min: 1, max: 100 },
+  'bookingRules.riskRateBps': { min: 0, max: 1000 },
+  'bookingRules.duplicateWindowHours': { min: 1, max: 168 },
+  'bookingRules.passThroughMaxPaise': { min: 0, max: 10_000_00 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };
@@ -192,6 +231,11 @@ export function settingGroupProblem(group: string, values: Record<string, unknow
     const digits = String(values.controlRoomPhone).replace(/\D/g, '');
     const ten = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
     if (!/^[6-9]\d{9}$/.test(ten)) return 'controlRoomPhone must be a 10-digit mobile number (SOS alerts go by SMS)';
+  }
+  if (group === 'bookingRules') {
+    const words = values.restrictedWords as unknown[];
+    if (words.length > 200 || words.some((w) => typeof w !== 'string' || w.trim().length < 2 || w.length > 40)) return 'restrictedWords are up to 200 words of 2 to 40 letters';
+    if ((values.cancelFeeArrivedPaise as number) < (values.cancelFeeAssignedPaise as number)) return 'cancelFeeArrivedPaise cannot be less than cancelFeeAssignedPaise';
   }
   if (group === 'messaging') {
     const steps = values.retryMinutes as number[];

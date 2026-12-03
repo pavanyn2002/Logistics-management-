@@ -333,7 +333,16 @@ export function OrderDetail() {
             actions={
               o.status === 'OPEN' &&
               can(user.role, 'order.cancel') && (
-                <ConfirmButton label="Cancel order" title={`Cancel order ${o.orderNo}?`} message="Open offers for this order will be withdrawn. This cannot be undone." confirmLabel="Cancel order" danger className="btn btn-danger" action={() => api.post(`/orders/${o.id}/cancel`)} success="Order cancelled" />
+                o.channel === 'BOOKING' ? (
+                  // An app booking whose vehicle had set out: the operator's cancellation credits the customer the stage's fee,
+                  // one they asked for costs them the fee (PRD FARE-5).
+                  <div className="row">
+                    <ConfirmButton label="Cancel order" title={`Cancel booking ${o.orderNo}?`} message="We are cancelling it. If a vehicle had already set out, the customer is credited the cancellation fee on their next booking." confirmLabel="Cancel order" danger className="btn btn-danger" reason={{ label: 'Reason (the customer sees it)', min: 2, max: 300 }} action={(reason) => api.post(`/orders/${o.id}/cancel`, { reason })} success="Order cancelled" />
+                    <ConfirmButton label="Customer asked to cancel" title={`Cancel booking ${o.orderNo} for the customer?`} message="The customer asked for this. If a vehicle had already set out, the cancellation fee is added to their next booking." confirmLabel="Cancel order" danger reason={{ label: 'What the customer said', min: 2, max: 300 }} action={(reason) => api.post(`/orders/${o.id}/cancel`, { customerAsked: true, reason })} success="Order cancelled" />
+                  </div>
+                ) : (
+                  <ConfirmButton label="Cancel order" title={`Cancel order ${o.orderNo}?`} message="Open offers for this order will be withdrawn. This cannot be undone." confirmLabel="Cancel order" danger className="btn btn-danger" action={() => api.post(`/orders/${o.id}/cancel`)} success="Order cancelled" />
+                )
               )
             }
           />

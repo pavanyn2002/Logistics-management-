@@ -206,6 +206,23 @@ export const en = {
   msgSent: 'Message sent',
   msgYou: 'You',
   langSaveFailed: 'Language changed on this phone only: could not save it to your account',
+  paidTitle: 'Paid for the customer?',
+  paidHint: 'Parking, toll or another fee you paid for this trip. Add it with a photo of the receipt: the customer pays it with the fare and you get it back.',
+  paidKind: 'What did you pay?',
+  paidParking: 'Parking',
+  paidToll: 'Toll',
+  paidOther: 'Other fee',
+  paidAmount: 'Amount (₹)',
+  paidAmountInvalid: 'Enter the amount in rupees',
+  paidPhoto: 'Photo of the receipt',
+  paidPhotoAgain: 'Take the photo again',
+  paidPhotoNeeded: 'Add a photo of the receipt',
+  paidNote: 'Note (optional)',
+  paidAdd: 'Add the charge',
+  paidAdded: 'Charge added',
+  err_OVER_LIMIT: 'This amount is over your limit. Call the office to add it.',
+  err_RECEIPT_USED: 'That receipt is already on a charge.',
+  err_RECEIPT_REQUIRED: 'Add a photo of the receipt first.',
 };
 
 export type Key = keyof typeof en;

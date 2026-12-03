@@ -163,9 +163,10 @@ model Party {
   consents       Consent[]
   laneRates      LaneRate[]
   orders         Order[]
+  adjustments    AccountAdjustment[]
   offers         Offer[]
-  driverTrips    Trip[]          @relation("TripDriver")
-  supplyTrips    Trip[]          @relation("TripSupplier")
+  driverTrips    Trip[]              @relation("TripDriver")
+  supplyTrips    Trip[]              @relation("TripSupplier")
   carrierAccount CarrierAccount?
   settlements    Settlement[]
   invoices       Invoice[]
@@ -475,10 +476,10 @@ enum OrderStatus {
 }
 
 model Order {
-  id                  String           @id @default(uuid())
-  orderNo             String           @unique
+  id                  String              @id @default(uuid())
+  orderNo             String              @unique
   customerId          String
-  customer            Party            @relation(fields: [customerId], references: [id])
+  customer            Party               @relation(fields: [customerId], references: [id])
   pickupName          String
   pickupAddress       String
   pickupCity          String
@@ -497,9 +498,15 @@ model Order {
   material            String
   weightKg            Int
   packages            Int?
-  declaredValueRupees Int              @default(0)
-  isHazmat            Boolean          @default(false)
-  isOdc               Boolean          @default(false)
+  declaredValueRupees Int                 @default(0)
+  /// The customer chose carrier's risk for a declared value above the standard cap (PRD BKG-12); never pre-selected.
+  carrierRisk         Boolean             @default(false)
+  /// The carrier's liability for the goods, fixed at booking: a multiple of the freight, or the declared value at carrier's risk.
+  liabilityCapPaise   Int?
+  /// The version of the restricted goods list the customer accepted at booking (PRD BKG-11).
+  goodsTermsVersion   String?
+  isHazmat            Boolean             @default(false)
+  isOdc               Boolean             @default(false)
   vehicleType         String
   reportingAt         DateTime
   expectedDeliveryAt  DateTime?
@@ -514,33 +521,35 @@ model Order {
   /// The quote the order was booked on, if any.
   quoteId             String?
   /// Loading or unloading helpers asked for.
-  helpers             Int              @default(0)
+  helpers             Int                 @default(0)
   /// Fixed when the order is created; its invoice follows it.
-  taxMode             TaxMode          @default(GTA)
-  paymentMode         OrderPaymentMode @default(CREDIT)
-  status              OrderStatus      @default(OPEN)
+  taxMode             TaxMode             @default(GTA)
+  paymentMode         OrderPaymentMode    @default(CREDIT)
+  status              OrderStatus         @default(OPEN)
   notes               String?
-  channel             OrderChannel     @default(CONSOLE)
-  serviceType         ServiceType      @default(INTERCITY_FTL)
+  channel             OrderChannel        @default(CONSOLE)
+  serviceType         ServiceType         @default(INTERCITY_FTL)
   /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
   cityId              String?
-  city                City?            @relation(fields: [cityId], references: [id])
+  city                City?               @relation(fields: [cityId], references: [id])
   /// Set for orders created through the platform API; with externalRef it makes a repeated create idempotent.
   apiClientId         String?
-  apiClient           ApiClient?       @relation(fields: [apiClientId], references: [id])
+  apiClient           ApiClient?          @relation(fields: [apiClientId], references: [id])
   externalRef         String?
   /// Hash of the request that created the order, to tell a true retry from a different order reusing a reference.
   externalRequestHash String?
   /// A staff user id, or the API client id when channel is API.
   createdById         String
-  createdAt           DateTime         @default(now())
-  updatedAt           DateTime         @updatedAt
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
   offers              Offer[]
   trips               Trip[]
   dispatch            Dispatch?
   driverOffers        DriverOffer[]
   carrierBookings     CarrierBooking[]
   dropChanges         DropChange[]
+  adjustments         AccountAdjustment[] @relation("AdjustmentSource")
+  appliedAdjustments  AccountAdjustment[] @relation("AdjustmentApplied")
 
   @@unique([apiClientId, externalRef])
   @@index([customerId])
@@ -1003,10 +1012,41 @@ model TripCharge {
   kind        String
   amountPaise Int
   note        String?
+  /// The receipt photo of a charge the driver paid on the customer's behalf (parking, toll; PRD FARE-8).
+  fileId      String?
   createdById String
   createdAt   DateTime     @default(now())
 
   @@index([tripId])
+}
+
+enum AdjustmentKind {
+  CANCELLATION_FEE
+  CANCELLATION_CREDIT
+}
+
+/// What a customer owes or is owed from a cancelled booking (PRD FARE-5): a fee when they cancel after a vehicle is
+/// assigned, the same amount as a credit when the operator cancels. Settled on their next booking.
+model AccountAdjustment {
+  id             String         @id @default(uuid())
+  partyId        String
+  party          Party          @relation(fields: [partyId], references: [id])
+  kind           AdjustmentKind
+  amountPaise    Int
+  /// The cancelled booking it came from.
+  orderId        String
+  order          Order          @relation("AdjustmentSource", fields: [orderId], references: [id])
+  stage          String
+  note           String?
+  /// The booking it was settled on.
+  appliedOrderId String?
+  appliedOrder   Order?         @relation("AdjustmentApplied", fields: [appliedOrderId], references: [id])
+  appliedAt      DateTime?
+  createdById    String
+  createdAt      DateTime       @default(now())
+
+  @@index([orderId])
+  @@index([partyId, appliedOrderId])
 }
 
 enum SettlementStatus {

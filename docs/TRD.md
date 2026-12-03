@@ -749,3 +749,47 @@ keys). The driver app saves the choice to the login and opens in it at sign-in; 
   trip yet, open driver offers (priced on the old fare) are withdrawn and the search runs again. A drop that had
   coordinates must keep them (the arrival check measures against them), and a change after the fare was collected in
   cash is refused. Platform orders show the pickup code in their order view until loading.
+
+### 16.16 Booking rules (L22)
+
+**As built (L22, 4 Dec 2026).** Settings group `bookingRules` (`src/domain/settings.ts`): `cancelFeeAssignedPaise`
+and `cancelFeeArrivedPaise` (0 until the client sets them; the arrival fee is at least the assigned fee),
+`cancelGraceMinutes` (3), `liabilityFreightMultiple` (10), `riskRateBps` (0), `restrictedWords` (up to 200 words of
+the install's own), `duplicateWindowHours` (24), `passThroughMaxPaise` (₹1,000). The `company` group gains the legal
+name, customer-care phone and email, and the grievance officer. Pure rules are in `src/domain/booking-rules.ts`; the
+service and routes in `src/modules/booking-rules.ts`.
+
+- **Cancellation (FARE-5, BKG-6).** The stage comes from the live trip: none or within the grace minutes of the
+  assignment is free, ASSIGNED and AT_PICKUP have their fees, anything later is locked; a trip with a courier
+  partner is refused. The customer's cancel runs under the order lock, works the stage out again, needs the fee they
+  were shown, cancels the trip through `TripsService.step` (which reopens the order), closes the order (offers,
+  driver offers and the search withdrawn) and records an `AccountAdjustment` (`CANCELLATION_FEE`). Staff cancelling
+  an app booking after its trip was cancelled record a `CANCELLATION_CREDIT` of the stage's fee (worked out from the
+  trip's events), or a fee when the customer asked (`customerAsked`) and the trip was cancelled in the last 30
+  minutes. Open adjustments are claimed by the customer's next booking in its own transaction (a guarded update; a
+  clash answers `TRY_AGAIN`) and become a fare line; a credit takes the price to zero at most and the rest is a new
+  `CARRIED` credit. When a booking that settled them is cancelled, their net comes back as a `RESTORED` adjustment.
+  The quote shows the whole price (`bookingPricePaise`, taxed), and a booking whose price came out different from
+  the `expectedPricePaise` sent is refused (`PRICE_CHANGED`). The driver's earning (`hireFromEarningRule`) is worked
+  out on the fare alone (`fareOnlyPaise`: the price less the booking's own lines).
+- **Duplicates (BKG-9).** A live order (OPEN, ASSIGNED, IN_PROGRESS) by the same account in the window whose two ends
+  are within 150 m (or, without coordinates, the same PIN codes) answers `POSSIBLE_DUPLICATE` unless confirmed. A
+  booking on a quote already used answers `QUOTE_USED` first.
+- **Terms and restricted goods (BKG-10, BKG-11).** `GET /public/booking-terms` gives the business details, fees,
+  liability terms and the restricted list (seven categories, named in English, Hindi and Kannada, version `v1`).
+  A booking must carry the accepted version (`goodsTermsVersion` on the order) and its goods description is matched
+  against the list's words and the install's own, as whole words in any script, a hyphen joining words (so "gunny
+  bags", "cashew", "cattle feed", "glue gun" and "acid-free paper" pass). Staff can still book any goods from the
+  console.
+- **Liability (BKG-12).** The cap is `liabilityFreightMultiple` times the fare, kept on the order
+  (`liabilityCapPaise`); carrier's risk on a higher declared value lifts it to that value and adds a `CARRIER_RISK`
+  line at `riskRateBps`; with no rate set carrier's risk is not offered. The declared value is at most ₹2 crore, so
+  the cap fits the database. A drop change keeps the booking's own lines (carrier's risk, cancellation fee or
+  credit) on the new price, gives back credit a cheaper fare cannot use (a `CARRIED` credit at acceptance) and moves
+  the cap with the fare. Goods cover is not offered (no insurer partner).
+- **Pass-through charges (FARE-8).** The driver adds parking, a toll or another fee on an app booking with an image
+  file of the trip, from AT_PICKUP to UNLOADED and before the fare is collected in cash, up to `passThroughMaxPaise`
+  (staff without a limit, on any order); each receipt once, checked under the trip's lock. It becomes a
+  customer ADD and a supplier ADD charge (`TripCharge.fileId`), so it reaches the invoice, the cash to collect and the
+  settlement, and a `PASS_THROUGH` trip event. The customer lists the charges and opens the receipts of their own
+  booking.

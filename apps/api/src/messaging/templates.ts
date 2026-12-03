@@ -47,6 +47,7 @@ export const TEMPLATES = {
     (p) => `Order ${p.orderNo} could not be delivered: the receiver was not available. The goods are being returned to ${p.pickupName}.${p.charge ? ` Return charge: ${p.charge}.` : ''}`),
   DELIVERY_HELD: t(['orderNo'], 'Delivery not completed',
     (p) => `Order ${p.orderNo} could not be delivered: the receiver was not available. We are holding the goods and will call you to arrange delivery.`),
+  TRIP_CANCELLED: t(['tripNo'], 'Trip cancelled', (p) => `Trip ${p.tripNo} was cancelled by the customer. Do not go to the pickup.`),
   DROP_CHANGED: t(['tripNo', 'dropName', 'dropAddress'], 'Drop changed',
     (p) => `Trip ${p.tripNo}: the drop has changed to ${p.dropName}, ${p.dropAddress}. Open the app for the new route.`),
 } as const satisfies Record<string, MessageTemplate>;

@@ -43,7 +43,7 @@ describe('trip safeguards', () => {
     }).expect(200)).body;
     const consigneePhone = opts.consigneePhone ?? phone();
     const order = (await C(c.token).post('/booking/orders', {
-      quoteId: q.quoteId, pickupName: 'Asha', pickupAddress: '12, 2nd Stage, Peenya', dropName: 'Ravi', dropAddress: '4, Sampige Road', consigneePhone, material: 'Household goods',
+      quoteId: q.quoteId, pickupName: 'Asha', pickupAddress: '12, 2nd Stage, Peenya', dropName: 'Ravi', dropAddress: '4, Sampige Road', consigneePhone, material: 'Household goods', goodsAccepted: 'v1',
     }).expect(201)).body;
     const owner = await world.ownerDriver(opts.driver);
     const vehicle = await world.vehicle(owner.id, { over: { vehicleType: 'TATA_ACE', gvwKg: 2500 } });
@@ -491,7 +491,7 @@ describe('trip safeguards', () => {
         serviceType: 'CITY_ON_DEMAND', weightKg: 300, vehicleType: 'TATA_ACE',
         pickupLat: PEENYA.lat, pickupLng: PEENYA.lng, pickupPincode: '560058', dropLat: MALLESWARAM.lat, dropLng: MALLESWARAM.lng, dropPincode: '560003',
       }).expect(200)).body;
-      const order = (await C(c.token).post('/booking/orders', { quoteId: q.quoteId, pickupName: 'Asha', pickupAddress: 'Peenya', dropName: 'Ravi', dropAddress: 'Sampige Road', material: 'Boxes' }).expect(201)).body;
+      const order = (await C(c.token).post('/booking/orders', { quoteId: q.quoteId, pickupName: 'Asha', pickupAddress: 'Peenya', dropName: 'Ravi', dropAddress: 'Sampige Road', material: 'Boxes', goodsAccepted: 'v1' }).expect(201)).body;
       const proposal = (await A().post(`/orders/${order.id}/drop-change`, { ...JAYANAGAR_DROP, consigneePhone: '98450 12345' }).expect(201)).body;
       expect(proposal).toMatchObject({ oldHirePaise: null, newHirePaise: null });
       expect((await A().post(`/orders/${order.id}/drop-change/${proposal.id}/accept`, {}).expect(400)).body.code).toBe('REASON_REQUIRED');

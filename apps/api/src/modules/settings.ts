@@ -4,7 +4,7 @@ import { IsObject } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { AppSettings, DEFAULT_SETTINGS, settingGroupProblem, settingValueProblem } from '../domain/settings';
+import { AppSettings, DEFAULT_SETTINGS, STRING_LIST_SETTINGS, settingGroupProblem, settingValueProblem } from '../domain/settings';
 
 @Injectable()
 export class SettingsService {
@@ -32,7 +32,7 @@ export class SettingsService {
       if (!(k in defaults)) throw new DomainError('UNKNOWN_SETTING', `Unknown setting "${key}.${k}"`);
       const expected = defaults[k];
       const okType = Array.isArray(expected)
-        ? Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0)
+        ? Array.isArray(v) && (STRING_LIST_SETTINGS.has(`${key}.${k}`) ? v.every((x) => typeof x === 'string') : v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0))
         : typeof v === typeof expected && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0));
       if (!okType) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" has the wrong type or a negative value`);
       const problem = settingValueProblem(key, k, v);

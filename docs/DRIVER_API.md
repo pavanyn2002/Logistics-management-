@@ -63,6 +63,18 @@ rule's return charge, and the driver marks `RETURNED` at the pickup (an arrival,
 with the code sent to the sender (`POST /trips/:id/pod/otp`, `POST /trips/:id/pod`). A hold moves it to `HELD`;
 staff send it out again (`IN_TRANSIT`) or return it. The answer is `{trip, returnCharge}` (paise, customer side).
 
+## Paid for the customer (task L22)
+
+`POST /trips/:id/pass-through {kind: "PARKING" | "TOLL" | "OTHER_PAID", amountPaise, fileId, note?}` (the trip's
+driver or supplier, staff; 20 an hour). First upload the receipt photo to the trip (`POST /files?tripId=`). Allowed
+from `AT_PICKUP` to `UNLOADED` (`409 TRIP_NOT_ACTIVE`), on app bookings (`422 OFFICE_ADDS_CHARGES` for other orders;
+staff add those). The amount goes on the customer's bill and back to the driver in their settlement, and the
+customer sees it with the receipt. Refusals: `422 RECEIPT_REQUIRED` (no image of this trip), `422 OVER_LIMIT` above
+`passThroughMaxPaise` (₹1,000; staff add larger ones), `409 RECEIPT_USED`, `409 CASH_COLLECTED` (the fare was
+already collected in cash: the office adds it).
+
+When the customer cancels, the driver gets a `TRIP_CANCELLED` push and the trip shows `CANCELLED`.
+
 ## Preset messages (task L21)
 
 `GET /trips/:id/messages?lang=` gives `{presets: [{code, text}], items: [{id, side, preset, at, from, text, mine}]}`

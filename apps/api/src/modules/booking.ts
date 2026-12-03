@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { OrderChannel, OrderPaymentMode, OrderStatus, Prisma, Role, ServiceType, User } from '@prisma/client';
-import { IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
@@ -12,10 +12,12 @@ import { orderIntakeRefusal, taxModeFor } from '../domain/channels';
 import { consentProblem } from '../domain/consent-texts';
 import { LANGUAGES, Language } from '../domain/languages';
 import { PINCODE } from '../domain/service-area';
+import { liability } from '../domain/booking-rules';
 import { invoiceTaxFor } from '../domain/tax';
 import { AuthService, OtpService } from './auth';
 import { CitiesService } from './cities';
 import { FaresService, quoteView } from './fares';
+import { BookingRulesService } from './booking-rules';
 import { FinanceService } from './finance';
 import { Notifier } from './notify';
 import { OrdersService } from './orders';
@@ -67,6 +69,9 @@ class BookingQuoteDto {
   @IsOptional() @IsInt() @Min(0) @Max(6) helpers?: number;
   /** When the vehicle should arrive; defaults to now. */
   @IsOptional() @IsDateString() pickupAt?: string;
+  /** The goods' value, to see the liability cap and the carrier's risk charge (PRD BKG-12). */
+  @IsOptional() @IsInt() @Min(0) @Max(20_000_000) declaredValueRupees?: number;
+  @IsOptional() @IsBoolean() carrierRisk?: boolean;
 }
 
 /** The trip comes from the quote; the order adds who and where exactly. */
@@ -81,6 +86,21 @@ class BookingOrderDto {
   @IsString() @MinLength(2) @MaxLength(160) material: string;
   @IsOptional() @IsInt() @Min(1) @Max(100000) packages?: number;
   @IsOptional() @IsString() @MaxLength(500) notes?: string;
+  /** The version of the list of goods the operator does not carry, which the customer accepted (PRD BKG-11). */
+  @IsString() @MaxLength(20) goodsAccepted: string;
+  /** The goods' value (PRD BKG-12). */
+  @IsOptional() @IsInt() @Min(0) @Max(20_000_000) declaredValueRupees?: number;
+  /** Carrier's risk for a value above the standard cap, at the risk rate; never chosen for the customer. */
+  @IsOptional() @IsBoolean() carrierRisk?: boolean;
+  /** Book even though a booking for the same trip is still live (PRD BKG-9). */
+  @IsOptional() @IsBoolean() confirmDuplicate?: boolean;
+  /** The price the customer was shown (the quote's `bookingPricePaise`); the booking is refused if it changed. */
+  @IsOptional() @IsInt() @Min(0) expectedPricePaise?: number;
+}
+
+class CancelBookingDto {
+  /** The fee the customer was shown and agreed to; must match when there is one (PRD BKG-6). */
+  @IsOptional() @IsInt() @Min(0) feePaise?: number;
 }
 
 class BookingOrderQuery extends PageQuery {
@@ -100,6 +120,7 @@ const BOOKING_ORDER_SELECT = {
   pickupName: true, pickupAddress: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropPincode: true, dropLat: true, dropLng: true, consigneePhone: true,
   material: true, weightKg: true, packages: true, notes: true, reportingAt: true, createdAt: true, updatedAt: true,
+  declaredValueRupees: true, carrierRisk: true, liabilityCapPaise: true,
   trips: {
     select: {
       tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, pickupCode: { select: { code: true } },
@@ -150,6 +171,7 @@ export class BookingService {
     private readonly fares: FaresService,
     private readonly orders: OrdersService,
     private readonly finance: FinanceService,
+    private readonly rules: BookingRulesService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -235,7 +257,9 @@ export class BookingService {
   async me(user: AuthUser) {
     const party = await this.account(user);
     const row = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    return { id: row.id, name: row.name, phone: row.phone, language: row.language, account: { id: party.id, name: party.name, kind: party.kind, status: party.status } };
+    // Fees owed (positive) or credit (negative) from cancellations, settled on the next booking (PRD FARE-5).
+    const balancePaise = await this.rules.balance(party.id);
+    return { id: row.id, name: row.name, phone: row.phone, language: row.language, account: { id: party.id, name: party.name, kind: party.kind, status: party.status, balancePaise } };
   }
 
   /** The person's own name; an individual's account takes it too, a company account keeps its own. */
@@ -277,8 +301,18 @@ export class BookingService {
       dto.vehicleType,
       null,
     );
-    const tax = invoiceTaxFor(settings, party, taxModeFor(settings, dto.serviceType, !!party.gstin), quote.totalPaise, city.stateCode);
-    return { ...quoteView(quote, vehicle, priced), city: city.name, taxPaise: tax.totalPaise - quote.totalPaise, totalPayablePaise: tax.totalPaise, paymentMode: OrderPaymentMode.CASH };
+    const declaredValuePaise = dto.declaredValueRupees != null ? dto.declaredValueRupees * 100 : null;
+    const owed = liability(quote.totalPaise, declaredValuePaise, !!dto.carrierRisk, settings.bookingRules);
+    // The whole price before booking (BKG-10): the fare, carrier's risk if chosen, and earlier cancellations it settles.
+    const booking = await this.rules.bookingPrice(party.id, quote.totalPaise, owed.riskChargePaise);
+    const tax = invoiceTaxFor(settings, party, taxModeFor(settings, dto.serviceType, !!party.gstin), booking.pricePaise, city.stateCode);
+    return {
+      ...quoteView(quote, vehicle, priced), city: city.name, paymentMode: OrderPaymentMode.CASH,
+      bookingPricePaise: booking.pricePaise, earlierCancellationsPaise: booking.earlierCancellationsPaise,
+      taxPaise: tax.totalPaise - booking.pricePaise, totalPayablePaise: tax.totalPaise,
+      // What the carrier answers for, and what carrier's risk on a higher declared value would add (PRD BKG-12).
+      liability: { capPaise: owed.capPaise, riskChargePaise: owed.riskChargePaise, standardCapPaise: quote.totalPaise * settings.bookingRules.liabilityFreightMultiple },
+    };
   }
 
   /** Books on a quote: the trip is the quote's, so it cannot differ from what was priced. Paid in cash to the driver. */
@@ -289,6 +323,14 @@ export class BookingService {
     await this.openChannel(quote.serviceType);
     const city = await this.prisma.city.findUniqueOrThrow({ where: { id: quote.cityId } });
     const t = quote.terms as { pickupPincode: string | null; dropPincode: string | null; pickupLat: number | null; pickupLng: number | null; dropLat: number | null; dropLng: number | null; weightKg: number; helpers: number; distanceKm: number | null };
+    // A retry on a booked quote says so, rather than looking like a second booking for the same trip.
+    if (quote.orderId) throw conflict('QUOTE_USED', 'That quote has already been booked; ask for a new one');
+    await this.rules.checkGoods(dto.material, dto.goodsAccepted);
+    if (!dto.confirmDuplicate) {
+      const same = await this.rules.duplicateOf(party.id, t);
+      if (same) throw new DomainError('POSSIBLE_DUPLICATE', `You already have booking ${same.orderNo} for this trip. Book again only if you need a second vehicle.`, 409, { orderId: same.id, orderNo: same.orderNo });
+    }
+    const extras = { declaredValuePaise: dto.declaredValueRupees != null ? dto.declaredValueRupees * 100 : null, carrierRisk: !!dto.carrierRisk, expectedPricePaise: dto.expectedPricePaise };
     const order = await this.orders.create(
       {
         customerId: party.id, quoteId: quote.id, paymentMode: OrderPaymentMode.CASH, serviceType: quote.serviceType, vehicleType: quote.vehicleType,
@@ -297,9 +339,15 @@ export class BookingService {
         dropName: dto.dropName, dropAddress: dto.dropAddress, dropCity: city.name, dropState: city.stateCode,
         dropPincode: t.dropPincode ?? undefined, dropLat: t.dropLat ?? undefined, dropLng: t.dropLng ?? undefined,
         consigneePhone: dto.consigneePhone, material: dto.material, weightKg: t.weightKg, packages: dto.packages, helpers: t.helpers,
-        distanceKm: t.distanceKm ?? undefined, reportingAt: quote.pickupAt.toISOString(), notes: dto.notes,
+        distanceKm: t.distanceKm ?? undefined, reportingAt: quote.pickupAt.toISOString(), notes: dto.notes, declaredValueRupees: dto.declaredValueRupees,
       },
-      { channel: OrderChannel.BOOKING, createdById: user.id },
+      {
+        channel: OrderChannel.BOOKING, createdById: user.id,
+        onCreate: async (tx, created) => {
+          await this.rules.atBooking(tx, created, extras, user.id);
+          await tx.order.update({ where: { id: created.id }, data: { goodsTermsVersion: dto.goodsAccepted } });
+        },
+      },
     );
     return this.getOrder(user, order.id);
   }
@@ -326,23 +374,12 @@ export class BookingService {
   }
 
   /**
-   * Cancels a booking while no vehicle is assigned, free of charge (cancellation fees, FARE-5, come later). Once a
-   * vehicle is on its way the customer calls support. Cancelling twice is fine.
+   * Cancels a booking (PRD BKG-6): free until a vehicle is assigned and for the grace minutes after, then the stage's
+   * fee, which the customer confirms (`feePaise`); after loading they call. Cancelling twice is fine.
    */
-  async cancel(user: AuthUser, id: string) {
-    const row = await this.findOrder(user, id);
-    if (row.status === 'CANCELLED') return { ...toBookingOrder(row, this.config.publicBaseUrl), cancellationFeePaise: 0 };
-    const refuse = () => conflict('NOT_CANCELLABLE', 'A vehicle is already assigned to this booking. Call us to cancel it.');
-    if (row.channel !== OrderChannel.BOOKING) throw conflict('NOT_CANCELLABLE', 'This order was not booked in the app. Call us to cancel it.');
-    if (row.status !== 'OPEN') throw refuse();
-    try {
-      await this.orders.cancel(id);
-    } catch (err) {
-      const now = await this.findOrder(user, id);
-      if (now.status !== 'CANCELLED') throw refuse();
-      void err;
-    }
-    return { ...(await this.getOrder(user, id)), cancellationFeePaise: 0 };
+  async cancel(user: AuthUser, id: string, dto: CancelBookingDto) {
+    const done = await this.rules.cancelByCustomer(user, id, dto);
+    return { ...(await this.getOrder(user, id)), cancellationFeePaise: done.feePaise };
   }
 
   /** The tax invoice once raised; before that, what it will come to (PRD BKG-5). */
@@ -506,8 +543,8 @@ export class BookingController {
   @HttpCode(200)
   @Roles(Role.CUSTOMER)
   @RateLimit({ name: 'booking-cancel', limit: 20, windowSec: 600, by: 'user' })
-  cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.booking.cancel(user, id);
+  cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelBookingDto) {
+    return this.booking.cancel(user, id, dto);
   }
 
   @Get('orders/:id/receipt')

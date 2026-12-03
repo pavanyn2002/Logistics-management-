@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { OrderChannel, OrderPaymentMode, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
+import { Order, OrderChannel, OrderPaymentMode, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
@@ -14,6 +14,7 @@ import { lanePricePaise } from '../domain/money';
 import { CitiesService } from './cities';
 import { FaresService, quoteTerms } from './fares';
 import { SettingsService } from './settings';
+import { BookingRulesService, StaffCancelDto } from './booking-rules';
 
 const STATE = /^[0-9]{2}$/;
 
@@ -85,6 +86,8 @@ export interface OrderSource {
   apiClientId?: string;
   externalRef?: string;
   externalRequestHash?: string;
+  /** Runs in the order's own transaction, after it is created (the booking app adds liability and earlier cancellations). */
+  onCreate?: (tx: Prisma.TransactionClient, order: Order) => Promise<unknown>;
 }
 class OrderQuery extends PageQuery {
   @IsOptional() @IsEnum(OrderStatus) status?: OrderStatus;
@@ -197,6 +200,7 @@ export class OrdersService {
         },
       });
       if (dto.quoteId) await this.fares.claimQuote(tx, dto.quoteId, order.id);
+      if (source.onCreate) await source.onCreate(tx, order);
       return order;
     });
   }
@@ -266,6 +270,7 @@ export class OrdersController {
   constructor(
     private readonly orders: OrdersService,
     private readonly prisma: PrismaService,
+    private readonly rules: BookingRulesService,
   ) {}
 
   @Post('lane-rates')
@@ -315,9 +320,11 @@ export class OrdersController {
     return this.orders.get(id);
   }
 
+  /** An app booking cancelled by staff credits the customer, or charges them if they asked for it (PRD FARE-5). */
   @Post('orders/:id/cancel')
   @Roles(Role.ADMIN, Role.OPS)
-  cancel(@Param('id', ParseUUIDPipe) id: string) {
-    return this.orders.cancel(id);
+  async cancel(@Param('id', ParseUUIDPipe) id: string, @Body() dto: StaffCancelDto, @CurrentUser() user: AuthUser) {
+    const adjustment = await this.rules.cancelByStaff(id, dto, user);
+    return { ...(await this.orders.get(id)), adjustment };
   }
 }

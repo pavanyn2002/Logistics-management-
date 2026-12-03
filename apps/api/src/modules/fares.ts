@@ -14,6 +14,7 @@ import { PINCODE } from '../domain/service-area';
 import { CitiesService } from './cities';
 import { FinanceService } from './finance';
 import { SettingsService } from './settings';
+import { fareOnlyPaise } from '../domain/booking-rules';
 
 type Tx = Prisma.TransactionClient;
 
@@ -336,10 +337,11 @@ export class FaresService {
   }
 
   /** The hire price from the driver earning rule, when staff leave it empty (PRD FARE-4). */
-  async hireFromEarningRule(order: { vehicleType: string; pricePaise: number; distanceKm: number | null; reportingAt: Date }) {
+  async hireFromEarningRule(order: { vehicleType: string; pricePaise: number; fareLines: Prisma.JsonValue | null; distanceKm: number | null; reportingAt: Date }) {
     const rule = await this.findEarningRule(order.vehicleType, order.reportingAt);
     if (!rule) throw new DomainError('HIRE_PRICE_REQUIRED', 'Enter the hire price: there is no driver earning rule for this vehicle type');
-    const hirePricePaise = driverEarning(rule, order.pricePaise, order.distanceKm);
+    // On the fare alone: carrier's risk and another booking's cancellation fee or credit are not the driver's (L22).
+    const hirePricePaise = driverEarning(rule, fareOnlyPaise(order.pricePaise, order.fareLines), order.distanceKm);
     if (hirePricePaise == null) throw new DomainError('DISTANCE_REQUIRED', 'The earning rule pays per km and the order has no distance; enter the hire price');
     if (hirePricePaise < 1 || hirePricePaise > MAX_PAISE) throw new DomainError('HIRE_PRICE_REQUIRED', 'The earning rule gives no usable amount for this order; enter the hire price');
     return { hirePricePaise, earningRuleId: rule.id };

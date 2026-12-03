@@ -8,8 +8,9 @@ import { lockOrder } from '../common/order-lock';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { RealtimeService } from '../common/realtime.service';
-import { driverEarning } from '../domain/fares';
+import { FareLine, driverEarning } from '../domain/fares';
 import { LANGUAGES, Language, isLanguage } from '../domain/languages';
+import { BOOKING_EXTRA_LINES, fareOnlyPaise } from '../domain/booking-rules';
 import { returnChargePaise, supplierReturnPaise } from '../domain/safeguards';
 import { PINCODE } from '../domain/service-area';
 import { MessageSide, PRESETS, PRESET_TEXTS, SIDE_NAMES, canSend, driverAudience, messagingOpen } from '../domain/trip-messages';
@@ -295,6 +296,14 @@ export class TripSafeguardsService {
     });
     if (!outcome.ok) throw new DomainError(outcome.code, outcome.code === 'NO_RATE' ? 'There is no price for the new drop; call us' : 'The new drop needs a location to be priced', 422);
     const priced = outcome.priced;
+    // The booking's own lines (carrier's risk, an earlier cancellation's fee or credit) stay on the new price (PRD FARE-5,
+    // BKG-12); the driver's earning is worked out on the fare alone. A credit never takes the price below zero.
+    const kept = ((order.fareLines as unknown as FareLine[] | null) ?? []).filter((l) => BOOKING_EXTRA_LINES.includes(l.code));
+    // A credit larger than the new fare uses only what the fare allows; the rest goes back on the account at acceptance.
+    const keptSum = kept.reduce((sum, l) => sum + l.amountPaise, 0);
+    const clipped = Math.max(0, -(priced.totalPaise + keptSum));
+    const newLines = [...priced.lines, ...kept.map((l) => (clipped && l.code === 'CANCELLATION_CREDIT' ? { ...l, amountPaise: l.amountPaise + clipped } : l))];
+    const newPricePaise = priced.totalPaise + keptSum + clipped;
     const distanceKm = priced.distanceM != null ? Math.max(1, Math.round(priced.distanceM / 1000)) : order.distanceKm;
     let newHire = trip?.hirePricePaise ?? null;
     if (trip?.earningRuleId) {
@@ -306,8 +315,8 @@ export class TripSafeguardsService {
       await tx.dropChange.updateMany({ where: { orderId, status: 'PROPOSED' }, data: { status: 'SUPERSEDED' } });
       return tx.dropChange.create({
         data: {
-          orderId, tripId: trip?.id ?? null, drop: drop as unknown as Prisma.InputJsonValue, oldPricePaise: order.pricePaise, newPricePaise: priced.totalPaise,
-          lines: priced.lines as unknown as Prisma.InputJsonValue, fareRuleId: priced.fareRuleId, distanceKm,
+          orderId, tripId: trip?.id ?? null, drop: drop as unknown as Prisma.InputJsonValue, oldPricePaise: order.pricePaise, newPricePaise,
+          lines: newLines as unknown as Prisma.InputJsonValue, fareRuleId: priced.fareRuleId, distanceKm,
           oldHirePaise: trip?.hirePricePaise ?? null, newHirePaise: newHire, requestedById: user.id,
           expiresAt: new Date(Date.now() + safeguards.dropChangeMinutes * 60_000),
         },
@@ -327,6 +336,12 @@ export class TripSafeguardsService {
     const trip = await this.changeableTrip(order);
     if ((trip?.id ?? null) !== change.tripId) throw conflict('DROP_CHANGE_STALE', 'The trip changed since this price was given; ask for it again');
     const drop = change.drop as unknown as NewDrop;
+    const { bookingRules } = await this.settings.get();
+    const creditOf = (lines: unknown) => ((lines as FareLine[] | null) ?? []).filter((l) => l.code === 'CANCELLATION_CREDIT').reduce((sum, l) => sum - l.amountPaise, 0);
+    // Credit the new price could not use (see proposeDropChange) goes back on the account.
+    const unused = creditOf(order.fareLines) - creditOf(change.lines);
+    // The liability cap follows the new fare, unless carrier's risk fixed it at the declared value.
+    const capPaise = order.carrierRisk ? order.liabilityCapPaise : order.liabilityCapPaise == null ? null : fareOnlyPaise(change.newPricePaise, change.lines) * bookingRules.liabilityFreightMultiple;
     await this.prisma.$transaction(async (tx) => {
       // Taken with the dispatch lock, so a driver accepting an offer at the old fare cannot land in between.
       await lockOrder(tx, orderId);
@@ -339,9 +354,12 @@ export class TripSafeguardsService {
         data: {
           dropName: drop.dropName, dropAddress: drop.dropAddress, dropPincode: drop.dropPincode, dropLat: drop.dropLat, dropLng: drop.dropLng,
           ...(drop.consigneePhone ? { consigneePhone: drop.consigneePhone } : {}),
-          pricePaise: change.newPricePaise, fareLines: change.lines as Prisma.InputJsonValue, fareRuleId: change.fareRuleId, distanceKm: change.distanceKm,
+          pricePaise: change.newPricePaise, fareLines: change.lines as Prisma.InputJsonValue, fareRuleId: change.fareRuleId, distanceKm: change.distanceKm, liabilityCapPaise: capPaise,
         },
       });
+      if (unused > 0) {
+        await tx.accountAdjustment.create({ data: { partyId: order.customerId, kind: 'CANCELLATION_CREDIT', amountPaise: unused, orderId, stage: 'CARRIED', note: 'Credit the new drop\'s price could not use', createdById: user.id } });
+      }
       if (!trip) {
         // Offers out to drivers carry the old fare's earning: withdraw them, and the search offers the new one.
         const withdrawn = await tx.driverOffer.updateMany({ where: { orderId, status: 'OFFERED' }, data: { status: 'WITHDRAWN', note: 'DROP_CHANGED', respondedAt: new Date() } });

@@ -6,9 +6,9 @@ import { ApiError, api, errorMessage } from '../lib/api';
 import { RE, fmtDateTime, label, localInputToIso, mapsUrl } from '../lib/format';
 import { useLang, type Key } from '../lib/i18n';
 import { en } from '../lib/i18n/en';
-import { bpsToPercent, formatPaise } from '../lib/money';
+import { bpsToPercent, formatPaise, parseRupees } from '../lib/money';
 import { ACTIVE_TRIP_STATUSES, ARRIVAL_STATUSES, type TripDetail, type TripMessages, type TripStatus } from '../lib/types';
-import { Button, ErrorBanner, Modal, TextAreaField, TextField, useAction } from '../ui';
+import { Button, ErrorBanner, Modal, SelectField, TextAreaField, TextField, useAction } from '../ui';
 import { currentPosition } from './geo';
 import { StatusPill } from './Trips';
 
@@ -320,6 +320,92 @@ function FailedDelivery({ trip }: { trip: TripDetail }) {
   );
 }
 
+/** Where a driver may add a charge they paid for the customer (FARE-8): from arriving at the pickup to unloading. */
+const PAID_LIVE: TripStatus[] = ['AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'];
+const PAID_KINDS = [
+  { value: 'PARKING', key: 'paidParking' },
+  { value: 'TOLL', key: 'paidToll' },
+  { value: 'OTHER_PAID', key: 'paidOther' },
+] as const;
+
+/** Parking, a toll or another fee the driver paid for the customer, with the receipt photo (L22). */
+function PaidForCustomer({ trip }: { trip: TripDetail }) {
+  const { t } = useLang();
+  const [kind, setKind] = useState<string>('PARKING');
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const [receipt, setReceipt] = useState<Photo | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const paise = parseRupees(amount);
+  const add = useAction(
+    () => api.post(`/trips/${trip.id}/pass-through`, { kind, amountPaise: paise, fileId: receipt?.id, ...(note.trim() ? { note: note.trim() } : {}) }),
+    {
+      success: t('paidAdded'),
+      onSuccess: () => {
+        setAmount('');
+        setNote('');
+        setReceipt(null);
+        setTried(false);
+      },
+    },
+  );
+
+  const onFiles = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (fileInput.current) fileInput.current.value = '';
+    if (!file) return;
+    setUploadError(null);
+    const problem = file.type.startsWith('image/') ? null : (fileError(file) ?? t('paidPhotoNeeded'));
+    if (problem) return setUploadError(problem);
+    setUploading(true);
+    try {
+      const small = await shrinkImage(file);
+      const stored = await api.upload(small, file.name || 'receipt.jpg', trip.id);
+      setReceipt({ id: stored.id, name: stored.originalName });
+    } catch (err) {
+      setUploadError(`${t('uploadFailed')}: ${errorMessage(err)}`);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const amountError = paise == null || paise < 1 ? t('paidAmountInvalid') : undefined;
+  const photoError = receipt ? undefined : t('paidPhotoNeeded');
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    if (amountError || photoError || uploading) return;
+    add.run();
+  };
+  return (
+    <section className="dcard" data-testid="paid-for-customer">
+      <h2 className="dh2">{t('paidTitle')}</h2>
+      <p className="muted small">{t('paidHint')}</p>
+      <form onSubmit={submit} noValidate className="dstack">
+        <SelectField label={t('paidKind')} value={kind} onChange={(e) => setKind(e.target.value)} options={PAID_KINDS.map((k) => ({ value: k.value, label: t(k.key) }))} />
+        <TextField label={t('paidAmount')} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} error={tried ? amountError : undefined} maxLength={9} autoComplete="off" data-testid="paid-amount" />
+        <div className="field">
+          <input ref={fileInput} id="paid-photo" className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} disabled={uploading} />
+          <label htmlFor="paid-photo" className={uploading ? 'btn btn-big btn-block btn-disabled' : 'btn btn-big btn-block'}>
+            {uploading ? t('podUploading') : receipt ? t('paidPhotoAgain') : t('paidPhoto')}
+          </label>
+          {receipt && <div className="small">✓ {receipt.name}</div>}
+          {uploadError && <div className="field-error">{uploadError}</div>}
+          {tried && photoError && !uploadError && <div className="field-error">{photoError}</div>}
+        </div>
+        <TextField label={t('paidNote')} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+        <DriverError error={add.error} />
+        <Button type="submit" className="btn btn-primary btn-big btn-block" pending={add.pending} disabled={uploading} data-testid="paid-add">
+          {t('paidAdd')}
+        </Button>
+      </form>
+    </section>
+  );
+}
+
 const MESSAGE_LIVE: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'HELD', 'RETURNING'];
 
 /** Preset messages to the sender or receiver (L21): no typing, and nobody's number is shown. */
@@ -583,6 +669,7 @@ export function TripScreen() {
       <NextStep trip={trip} />
       {trip.status === 'AT_DROP' && <FailedDelivery trip={trip} />}
       {showPod && <PodSection trip={trip} />}
+      {PAID_LIVE.includes(trip.status) && <PaidForCustomer trip={trip} />}
       {MESSAGE_LIVE.includes(trip.status) && <QuickMessages trip={trip} />}
       {trip.status === 'POD_SUBMITTED' && (
         <div className="banner banner-success" data-testid="pod-waiting">

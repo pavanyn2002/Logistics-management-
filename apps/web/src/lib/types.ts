@@ -167,6 +167,8 @@ export type OrderStatus = 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'DELIVERED' | 'R
 export interface Order {
   id: string;
   orderNo: string;
+  /** Where the order came from: the console, the customer app, a marketplace. */
+  channel?: string;
   customerId: string;
   pickupName: string;
   pickupAddress: string;

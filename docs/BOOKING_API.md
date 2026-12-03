@@ -68,12 +68,19 @@ company and is signed out; its earlier bookings stay with its own account. Staff
 | `vehicleType` | no | Without it, the smallest type that can carry the weight and has a fare. |
 | `helpers` | no | 0–6. |
 | `pickupAt` | no | When the vehicle should arrive; defaults to now. |
+| `declaredValueRupees`, `carrierRisk` | no | The goods' value (up to ₹2 crore) and whether to take carrier's risk on it (task L22), to see the liability before booking. |
 
 The answer is the platform quote (`quoteId`, `expiresAt`, `vehicleType`, `pricePaise`, `lines`, `estimated`,
 `distanceKm`, `durationMin`; see `docs/PLATFORM_API.md`) plus `city`, `taxPaise`, `totalPayablePaise` (what the
 customer pays, GST included) and `paymentMode: "CASH"`. GST follows the install's settings: an individual (no GSTIN)
 takes the tax mode in `taxModesUnregistered` for the service type, is charged forward, and the place of supply is the
-pickup state; a company with a GSTIN takes `taxModes` and its own GST set-up. Refusals: `NOT_SERVICEABLE`, `NO_RATE`, `PICKUP_IN_PAST`,
+pickup state; a company with a GSTIN takes `taxModes` and its own GST set-up. The tax is worked out on
+`bookingPricePaise` (task L22): the fare (`pricePaise`) plus carrier's risk if chosen plus `earlierCancellationsPaise`
+(fees owed from earlier cancellations, or credit taken off, down to zero), so `totalPayablePaise` is the whole price
+before booking. `liability: {capPaise, riskChargePaise, standardCapPaise}` is what the operator answers for if the
+goods are lost or damaged: `standardCapPaise` is `liabilityFreightMultiple` (10) times the fare; with `carrierRisk`, a
+risk rate set (`carrierRiskOffered` in the terms) and a declared value above that, the cap is the declared value and
+`riskChargePaise` (`riskRateBps` of it) is added. Refusals: `NOT_SERVICEABLE`, `NO_RATE`, `PICKUP_IN_PAST`,
 `OVER_CAPACITY`, `VEHICLE_NOT_OFFERED`, `SERVICE_TYPE_DISABLED`, `CUSTOMER_INACTIVE`.
 
 ## Booking
@@ -81,10 +88,22 @@ pickup state; a company with a GSTIN takes `taxModes` and its own GST set-up. Re
 `POST /booking/orders` books on a quote: the trip (service, vehicle, both ends, weight, helpers, time) is the
 quote's, so it cannot differ from what was priced. The body adds the details:
 
-`{quoteId, pickupName, pickupAddress, dropName, dropAddress, consigneePhone?, material, packages?, notes?}`
+`{quoteId, pickupName, pickupAddress, dropName, dropAddress, consigneePhone?, material, packages?, notes?,
+goodsAccepted, declaredValueRupees?, carrierRisk?, confirmDuplicate?, expectedPricePaise?}`
 
 `consigneePhone` is who receives the goods; they get the delivery code. The booking is paid in cash to the driver.
-Refusals: `404` (not your quote, or a quote asked for elsewhere), `409 QUOTE_USED`, `422 QUOTE_EXPIRED`.
+`goodsAccepted` is the version of the list of goods the operator does not carry that the customer was shown and
+accepted (from `GET /public/booking-terms`); `carrierRisk` is never set for the customer (task L22). The price
+includes, as fare lines, `CARRIER_RISK` when chosen and `CANCELLATION_FEE` / `CANCELLATION_CREDIT` for earlier
+cancellations not yet settled (a credit takes the price down to zero at most, and the rest is kept for the next
+booking). The order carries `declaredValueRupees`, `carrierRisk` and `liabilityCapPaise`. Send `expectedPricePaise`
+(the quote's `bookingPricePaise`): if the price came out different, for example because a cancellation was settled
+meanwhile, `409 PRICE_CHANGED` gives `details.pricePaise` to show, and nothing is booked.
+Refusals: `404` (not your quote, or a quote asked for elsewhere), `409 QUOTE_USED`, `422 QUOTE_EXPIRED`,
+`422 GOODS_TERMS_OUTDATED` (`details.version`: show the list again), `422 RESTRICTED_GOODS` (`details.word`: the word
+in `material` that is on the list), `409 POSSIBLE_DUPLICATE` (`details: {orderId, orderNo}`: a booking for the same
+trip, both ends within 150 m or the same PIN code, is still live from the last `duplicateWindowHours`; send again
+with `confirmDuplicate: true` to book a second vehicle).
 
 The booking as the customer sees it: id, number, status, service and vehicle type, `pricePaise` and its `lines`,
 `paymentMode`, both ends, goods, times, and once a vehicle is assigned `trip: {tripNo, status, vehicleRegNo,
@@ -92,8 +111,19 @@ driverName, trackingUrl}`. It never carries the hire price, the supplier or the 
 
 - `GET /booking/orders?status=&page=&pageSize=`: the account's bookings, newest first.
 - `GET /booking/orders/:id`.
-- `POST /booking/orders/:id/cancel`: free while no vehicle is assigned (`cancellationFeePaise: 0`; fees come with
-  FARE-5). After that, `409 NOT_CANCELLABLE` asks the customer to call. Cancelling twice is fine.
+- `GET /booking/orders/:id/cancellation` (task L22): `{cancellable, stage, feePaise}`. Stages: `FREE` (no vehicle
+  yet, or within `cancelGraceMinutes` of one being assigned), `ASSIGNED` (on its way: `cancelFeeAssignedPaise`),
+  `ARRIVED` (at the pickup: `cancelFeeArrivedPaise`), `LOCKED` (goods loaded: call us), `CARRIER` (a courier partner
+  has it: call us). Show the fee before the customer confirms.
+- `POST /booking/orders/:id/cancel {feePaise?}`: cancels, the trip too if a vehicle was assigned (the driver is told
+  by push). When there is a fee, `feePaise` must be the fee shown, or `409 FEE_NOT_CONFIRMED` gives
+  `details: {feePaise, stage}` to show again. The answer is the booking with `cancellationFeePaise`. The fee is added
+  to the customer's next booking. `409 NOT_CANCELLABLE` once the goods are loaded, for a courier booking, or for an
+  order not booked in the app. Cancelling twice is fine and costs nothing more. Fees or credit from earlier
+  cancellations that the cancelled booking had settled go back on the account.
+- `GET /booking/orders/:id/charges` (task L22): charges the driver paid for the customer (parking, tolls) and the
+  other additions the customer pays with the fare: `[{id, kind, amountPaise, note, hasReceipt, at}]`.
+  `GET /booking/orders/:id/charges/:chargeId/receipt` gives the receipt photo.
 - **Pickup code** (task L21): while the trip is `ASSIGNED` or `AT_PICKUP`, `trip.pickupCode` is the four-digit code
   to give the driver at handover (it is also sent by SMS). Status `RETURNED` means the receiver was not available
   and the goods came back.
@@ -111,6 +141,25 @@ driverName, trackingUrl}`. It never carries the hire price, the supplier or the 
 - `GET /booking/orders/:id/receipt`: `kind: "INVOICE"` with the tax invoice once it is raised, otherwise
   `kind: "PROVISIONAL"` with what it will come to; both show `paidInCashPaise`. A cancelled booking has none
   (`409 NO_RECEIPT`).
+
+## Terms, fees and credits (task L22)
+
+`GET /public/booking-terms?lang=en|hi|kn` (no sign-in; 60 a minute) is what the app shows before booking (PRD BKG-10
+to BKG-12, FARE-5):
+
+- `business`: `name`, `legalName`, `address`, `gstin`, `customerCare {phone, email}`, `grievanceOfficer {name, phone,
+  email}` (null until set), from the `company` settings.
+- `cancellation`: `{freeUntil: "ASSIGNED", graceMinutes, afterAssignedPaise, afterArrivedPaise, operatorCancelCredit:
+  true}`. When the operator cancels a booking whose vehicle had set out, the customer gets the same amount as a
+  credit (Consumer Protection (E-Commerce) Rules 2020, r.4(8)).
+- `liability`: `{freightMultiple, carrierRiskOffered, carrierRiskRateBps}`; carrier's risk is offered only once a
+  risk rate is set.
+- `restrictedGoods`: `{version, items: [{code, name}], extraWords}`; the customer accepts `version` when booking.
+
+Nothing is pre-selected for the customer: carrier's risk is off unless they choose it, and goods cover is not offered
+(no insurer partner yet). `GET /booking/me` carries `account.balancePaise`: fees owed (positive) or credit (negative)
+from cancellations, settled on the next booking. The release record against the Dark Patterns Guidelines is
+`docs/DARK_PATTERNS.md`.
 
 ## Cash (PRD PAY-1)
 

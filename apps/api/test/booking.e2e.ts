@@ -22,7 +22,7 @@ describe('booking app and cash orders', () => {
   });
   const orderBody = (quoteId: string, over: object = {}) => ({
     quoteId, pickupName: 'Asha', pickupAddress: '12, 2nd Stage, Peenya', dropName: 'Ravi', dropAddress: '4, Sampige Road', consigneePhone: phone(),
-    material: 'Household goods', packages: 6, ...over,
+    material: 'Household goods', packages: 6, goodsAccepted: 'v1', ...over,
   });
 
   async function signUp(over: object = {}) {
@@ -149,7 +149,10 @@ describe('booking app and cash orders', () => {
       await A().put('/settings/channels', { value: { bookingEnabled: false } }).expect(200);
       expect((await C(token).post('/booking/orders', orderBody(q2.quoteId)).expect(403)).body.code).toBe('CHANNEL_CLOSED');
       await A().put('/settings/channels', { value: { bookingEnabled: true } }).expect(200);
-      await C(token).post('/booking/orders', orderBody(q2.quoteId)).expect(201);
+      // The same trip again while the first booking is live asks first (PRD BKG-9), then books a second vehicle.
+      const dup = (await C(token).post('/booking/orders', orderBody(q2.quoteId)).expect(409)).body;
+      expect(dup).toMatchObject({ code: 'POSSIBLE_DUPLICATE', details: { orderId: order.id, orderNo: order.orderNo } });
+      await C(token).post('/booking/orders', orderBody(q2.quoteId, { confirmDuplicate: true })).expect(201);
     });
 
     it('shows a customer only their own bookings, cancels an open one free, and gives a receipt', async () => {

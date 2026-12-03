@@ -36,6 +36,7 @@ const hi: Record<TranslatedKind, LocalText> = {
   TRIP_MESSAGE: { title: 'आपकी ट्रिप के बारे में संदेश', render: (p) => `${p.from} (ट्रिप ${p.tripNo}): ${p.text}` },
   DELIVERY_RETURNING: { title: 'डिलीवरी नहीं हो सकी', render: (p) => `ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी: प्राप्तकर्ता उपलब्ध नहीं था। सामान ${p.pickupName} को वापस भेजा जा रहा है।${p.charge ? ` वापसी शुल्क: ${p.charge}।` : ''}` },
   DELIVERY_HELD: { title: 'डिलीवरी नहीं हो सकी', render: (p) => `ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी: प्राप्तकर्ता उपलब्ध नहीं था। सामान हमारे पास सुरक्षित है; डिलीवरी तय करने के लिए हम आपको कॉल करेंगे।` },
+  TRIP_CANCELLED: { title: 'ट्रिप रद्द', render: (p) => `ट्रिप ${p.tripNo} ग्राहक ने रद्द कर दी है। पिकअप पर न जाएं।` },
   DROP_CHANGED: { title: 'ड्रॉप बदला गया', render: (p) => `ट्रिप ${p.tripNo}: ड्रॉप बदलकर ${p.dropName}, ${p.dropAddress} हो गया है। नया रास्ता देखने के लिए ऐप खोलें।` },
 };
 
@@ -63,6 +64,7 @@ const kn: Record<TranslatedKind, LocalText> = {
   TRIP_MESSAGE: { title: 'ನಿಮ್ಮ ಟ್ರಿಪ್ ಕುರಿತು ಸಂದೇಶ', render: (p) => `${p.from} (ಟ್ರಿಪ್ ${p.tripNo}): ${p.text}` },
   DELIVERY_RETURNING: { title: 'ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ', render: (p) => `ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ: ಸ್ವೀಕರಿಸುವವರು ಲಭ್ಯವಿರಲಿಲ್ಲ. ಸರಕನ್ನು ${p.pickupName} ಗೆ ಹಿಂತಿರುಗಿಸಲಾಗುತ್ತಿದೆ.${p.charge ? ` ಹಿಂತಿರುಗಿಸುವ ಶುಲ್ಕ: ${p.charge}.` : ''}` },
   DELIVERY_HELD: { title: 'ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ', render: (p) => `ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ: ಸ್ವೀಕರಿಸುವವರು ಲಭ್ಯವಿರಲಿಲ್ಲ. ಸರಕು ನಮ್ಮ ಬಳಿ ಸುರಕ್ಷಿತವಾಗಿದೆ; ಡೆಲಿವರಿ ಏರ್ಪಡಿಸಲು ನಾವು ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇವೆ.` },
+  TRIP_CANCELLED: { title: 'ಟ್ರಿಪ್ ರದ್ದಾಗಿದೆ', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo} ಅನ್ನು ಗ್ರಾಹಕರು ರದ್ದು ಮಾಡಿದ್ದಾರೆ. ಪಿಕಪ್‌ಗೆ ಹೋಗಬೇಡಿ.` },
   DROP_CHANGED: { title: 'ಡ್ರಾಪ್ ಬದಲಾಗಿದೆ', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo}: ಡ್ರಾಪ್ ಅನ್ನು ${p.dropName}, ${p.dropAddress} ಗೆ ಬದಲಾಯಿಸಲಾಗಿದೆ. ಹೊಸ ಮಾರ್ಗಕ್ಕಾಗಿ ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
 };
 

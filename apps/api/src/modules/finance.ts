@@ -14,7 +14,7 @@ import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
-type ChargeInput = ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: 'WAITING' });
+type ChargeInput = (ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: string })) & { fileId?: string };
 
 /** Kinds staff may add by hand. WAITING is not one: it comes from the order's fare rule, once (FaresService). */
 const CHARGE_KINDS = ['DETENTION', 'LOADING', 'UNLOADING', 'EXPENSE_CLAIM', 'SHORTAGE', 'DAMAGE', 'LATE_DELIVERY', 'TOLL', 'OTHER'];
