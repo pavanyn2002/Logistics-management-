@@ -65,12 +65,12 @@ describe('booking app and cash orders', () => {
       // Without the terms the code is not used up, so the person can accept and try again with it.
       expect((await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: first.devCode }).expect(400)).body.code).toBe('TERMS_REQUIRED');
       await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: first.devCode === '000000' ? '111111' : '000000', termsVersion: 'v1' }).expect(401);
-      const signed = (await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: first.devCode, name: 'Asha Rao', termsVersion: 'v3' }).expect(200)).body;
+      const signed = (await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: first.devCode, name: 'Asha Rao', termsVersion: 'v1' }).expect(200)).body;
       expect(signed.user).toMatchObject({ role: 'CUSTOMER', phone: ph, name: 'Asha Rao' });
       const party = await ctx.prisma.party.findUniqueOrThrow({ where: { id: signed.user.partyId }, include: { consents: true } });
       expect(party).toMatchObject({ kind: 'PERSON', roles: ['CUSTOMER'], status: 'ACTIVE', gstMode: 'FORWARD', phone: ph });
-      expect(party.consents).toEqual([expect.objectContaining({ purpose: 'BOOKING_TERMS', textVersion: 'v3' })]);
-      await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: first.devCode, termsVersion: 'v3' }).expect(401); // used
+      expect(party.consents).toEqual([expect.objectContaining({ purpose: 'BOOKING_TERMS', textVersion: 'v1' })]);
+      await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: first.devCode, termsVersion: 'v1' }).expect(401); // used
 
       const again = (await ctx.api().post('/booking/auth/otp/request', { phone: ph }).expect(200)).body;
       const back = (await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: again.devCode }).expect(200)).body;

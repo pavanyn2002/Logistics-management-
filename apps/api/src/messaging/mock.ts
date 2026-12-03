@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { safeEqual } from '../common/crypto';
-import { DeliveryReport, MessagingError, MessagingProvider, OutboundText, ProviderConfig, TextChannel } from './types';
+import { LANGUAGES, Language, isLanguage } from '../domain/languages';
+import { DeliveryReport, MessagingError, MessagingProvider, OutboundText, ProviderConfig, TextChannel, withEnglish } from './types';
 
 export interface MockSent {
   reference: string;
@@ -9,6 +10,7 @@ export interface MockSent {
   /** The number as the platform stores it (10 digits), so tests can match it with a party's phone. */
   to: string;
   kind: string;
+  language: Language;
   message: string;
 }
 
@@ -32,14 +34,20 @@ export class MockMessaging implements MessagingProvider {
     const failChannels = raw.failChannels ?? [];
     if (!Array.isArray(failChannels) || failChannels.some((c) => c !== 'SMS' && c !== 'WHATSAPP')) return 'failChannels lists SMS or WHATSAPP';
     if (raw.unreachable !== undefined && typeof raw.unreachable !== 'boolean') return 'unreachable is true or false';
-    return { failChannels, unreachable: raw.unreachable === true };
+    const languages = raw.languages ?? [...LANGUAGES];
+    if (!Array.isArray(languages) || !languages.every(isLanguage)) return `languages lists ${LANGUAGES.join(', ')}`;
+    return { failChannels, unreachable: raw.unreachable === true, languages };
+  }
+
+  languages(config: ProviderConfig): Language[] {
+    return withEnglish(config.languages);
   }
 
   async send(msg: OutboundText, config: ProviderConfig): Promise<{ providerRef: string }> {
     if (config.unreachable) throw new MessagingError('The test provider is unreachable', false);
     if ((config.failChannels as string[]).includes(msg.channel)) throw new MessagingError(`The test provider refuses ${msg.channel}`, true);
     const providerRef = `MOCK-${randomUUID()}`;
-    MockMessaging.outbox.push({ reference: msg.reference, providerRef, channel: msg.channel, to: msg.to.slice(2), kind: msg.kind, message: msg.text });
+    MockMessaging.outbox.push({ reference: msg.reference, providerRef, channel: msg.channel, to: msg.to.slice(2), kind: msg.kind, language: msg.language, message: msg.text });
     return { providerRef };
   }
 

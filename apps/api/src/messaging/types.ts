@@ -5,6 +5,8 @@
  * each kind to its registered template.
  */
 
+import type { Language } from '../domain/languages';
+
 export type TextChannel = 'SMS' | 'WHATSAPP';
 
 export interface ProviderConfig {
@@ -18,7 +20,9 @@ export interface OutboundText {
   channel: TextChannel;
   to: string;
   kind: string;
-  /** The rendered English text (what an SMS template with these parameters reads as). */
+  /** The language of `text` (pick the template registered for it). */
+  language: Language;
+  /** The rendered text (what the SMS template with these parameters reads as). */
   text: string;
   params: Record<string, string>;
 }
@@ -45,10 +49,18 @@ export interface MessagingProvider {
   readonly channels: readonly TextChannel[];
   /** Checks and completes the settings; a string is the reason they are refused. */
   checkConfig(raw: Record<string, unknown>): ProviderConfig | string;
+  /** The languages this set-up has templates for (English always); others are sent in English. */
+  languages(config: ProviderConfig): Language[];
   send(msg: OutboundText, config: ProviderConfig): Promise<{ providerRef: string }>;
   verifyWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>, secret: string): boolean;
   /** Throws on a body it cannot read. */
   parseWebhook(body: unknown): DeliveryReport[];
+}
+
+/** A configured language list, always with English. */
+export function withEnglish(list: unknown): Language[] {
+  const langs = Array.isArray(list) ? (list as Language[]) : [];
+  return langs.includes('en') ? langs : ['en', ...langs];
 }
 
 /** 10-digit Indian mobile number to the form providers want. */

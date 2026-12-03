@@ -20,6 +20,7 @@ import { PushController, PushService } from './modules/push';
 import { VoiceController, VoiceService } from './modules/voice';
 import { RealtimeService } from './common/realtime.service';
 import { CitiesController, CitiesService } from './modules/cities';
+import { ConsentTextsController } from './modules/consent-texts';
 import { DocumentsController, FilesController } from './modules/documents';
 import { EarningRulesController, FareRulesController, FaresController, FaresService } from './modules/fares';
 import { FinanceController, FinanceService } from './modules/finance';
@@ -50,6 +51,7 @@ import { VehiclesController } from './modules/vehicles';
     MessagingController,
     PushController,
     VoiceController,
+    ConsentTextsController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },

@@ -672,3 +672,32 @@ driver, consignee, customer and active booking logins, most recently updated tri
 virtual number while the trip is in progress. Settings group `voice`; the call log is purged hourly past
 `retentionDays`.
 
+
+### 16.14 Languages (L20)
+
+**As built (L20, 4 Dec 2026).** The languages are a list in `src/domain/languages.ts` (`en`, `hi`, `kn`). `User.language`
+(nullable) is a login's own choice, set by any role through `PUT /auth/me/language`; for a login whose party is a
+person it also sets `Party.preferredLanguage`, which is now nullable with no default (null means the install's
+`messaging.defaultLanguage`, default `en`). `Message.language` records what each message was written in.
+
+English wording stays with each kind in `src/messaging/templates.ts`; Hindi and Kannada are in
+`src/messaging/locales.ts`, keyed by kind (every kind but the staff-only SOS). `renderMessage(kind, params, lang)`
+and `messageTitle(kind, lang)` fall back to English. Providers declare their template languages
+(`MessagingProvider.languages`): the gateway takes a `languages` list and `KIND.<lang>` template ids, refuses a
+set-up that lists a language without the `KIND.<lang>` entry of every kind it has an English entry for, and never
+sends a text with another language's template. `Notifier.send` chooses the language (named, else the login's, else
+its party's; for a number with no login, the earliest party with that number that has one; else the default), keeps
+English when the provider lacks it, and stores it on the row; each attempt renders again in the row's language if
+the provider still has it. `localParams` gives the parameters as they read in the language (document names from
+`DOCUMENT_NAMES`, tracking links with `?lang=`), for the text and for the provider. Push picks the language per login
+the same way. The migration cleared every existing `Party.preferredLanguage` (the old `'hi'` default was never used).
+
+Consent texts are a versioned catalogue per purpose in all three languages (`src/domain/consent-texts.ts`), served
+without login at `GET /public/consent-texts/:purpose?lang=`. Staff can record a consent only against the current
+version and a known language (`422 UNKNOWN_CONSENT_TEXT`), and not `BOOKING_TERMS`, which the customer accepts at
+sign-up; sign-up with an older terms version is refused the same way without using up the code.
+
+The web app's texts are one file per language (`apps/web/src/lib/i18n/{en,hi,kn}.ts`, typed against the English
+keys). The driver app saves the choice to the login and opens in it at sign-in; the public tracking page takes
+`?lang=` or the device's last choice and has a language menu. The staff console stays in English. Completeness tests
+(API `languages.spec`, web `i18n.test`) fail on a missing key, a lost placeholder or number, or untranslated text.

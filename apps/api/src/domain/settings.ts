@@ -1,3 +1,4 @@
+import { LANGUAGES } from './languages';
 import { TAX_MODES, type TaxModeCode } from './tax';
 
 /** How a channel prices a same-city order (PRD CHN-5, FARE-3). Intercity orders always use the rate card. */
@@ -74,7 +75,7 @@ export interface AppSettings {
    * `codesOverWhatsapp`. A message that fails for a temporary reason is tried again after each `retryMinutes` step, up
    * to `maxAttempts`. The message log is kept for `retentionDays` (it holds phone numbers).
    */
-  messaging: { whatsappFirst: boolean; codesOverWhatsapp: boolean; maxAttempts: number; retryMinutes: number[]; retentionDays: number; push: boolean };
+  messaging: { whatsappFirst: boolean; codesOverWhatsapp: boolean; maxAttempts: number; retryMinutes: number[]; retentionDays: number; push: boolean; defaultLanguage: string };
   /** Masked calling (L15b). Recording stays off unless the client switches it on and tells callers (a notice is played). */
   voice: { recording: boolean; maxCallMinutes: number; retentionDays: number };
   /** Which order channels accept new orders (PRD CHN-1). Booking and upload take effect when those channels are built. */
@@ -107,7 +108,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
-  messaging: { whatsappFirst: false, codesOverWhatsapp: false, maxAttempts: 3, retryMinutes: [1, 5, 15], retentionDays: 90, push: true },
+  messaging: { whatsappFirst: false, codesOverWhatsapp: false, maxAttempts: 3, retryMinutes: [1, 5, 15], retentionDays: 90, push: true, defaultLanguage: 'en' },
   voice: { recording: false, maxCallMinutes: 15, retentionDays: 180 },
   channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
   serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
@@ -141,6 +142,8 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'dispatch.retrySec': { min: 5, max: 300 },
   'messaging.maxAttempts': { min: 1, max: 10 },
   'messaging.retentionDays': { min: 7, max: 3650 },
+  /** For people whose language is not known (a consignee, a party with none set). */
+  'messaging.defaultLanguage': { choices: [...LANGUAGES] },
   'voice.maxCallMinutes': { min: 1, max: 60 },
   'voice.retentionDays': { min: 7, max: 3650 },
   'cash.dailyCapPaise': { min: 0 },

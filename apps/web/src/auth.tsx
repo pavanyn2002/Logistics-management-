@@ -15,6 +15,8 @@ interface AuthState {
 interface AuthValue extends AuthState {
   isStaff: boolean;
   signIn: (user: User) => void;
+  /** The signed-in user as the API now returns it (after a change they made). */
+  updateUser: (user: User) => void;
   signOut: (notice?: string) => Promise<void>;
   retry: () => void;
   clearNotice: () => void;
@@ -66,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         queryClient.clear();
         setState({ status: 'ready', user, notice: null, problem: null });
       },
+      updateUser: (user) => setState((s) => (s.user && s.user.id === user.id ? { ...s, user } : s)),
       signOut: async (notice) => {
         await api.logout();
         queryClient.clear();

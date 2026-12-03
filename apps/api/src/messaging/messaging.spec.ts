@@ -23,7 +23,7 @@ function fakeGateway(...replies: Array<{ status: number; body?: string } | Error
   return { gw: new WebhookMessaging(http as never), calls };
 }
 
-const msg: OutboundText = { reference: 'm-1', channel: 'SMS', to: '919845012345', kind: 'LOGIN_CODE', text: '123456 is your login code.', params: { code: '123456' } };
+const msg: OutboundText = { reference: 'm-1', channel: 'SMS', to: '919845012345', kind: 'LOGIN_CODE', language: 'en', text: '123456 is your login code.', params: { code: '123456' } };
 
 describe('webhook gateway', () => {
   const raw = { url: 'https://sms.example.com/send', token: 'gateway-token-12345678', templates: { LOGIN_CODE: { dlt: '1107161234567890' } }, senderId: 'TRNSPT' };

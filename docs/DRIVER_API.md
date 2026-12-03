@@ -6,6 +6,17 @@ All paths are under `/api/v1`. Errors use the usual body `{code, message, detail
 Drivers sign in with the partner OTP (`POST /auth/otp/request`, `POST /auth/otp/verify`). An owner-driver's login has
 the supplier role; an agency's own login (no driver role) cannot go online.
 
+## Language (task L20)
+
+| Call | Body | Answer |
+|---|---|---|
+| `PUT /auth/me/language` | `{language}`: `en`, `hi`, `kn`, or `null` for the install's default | the login (`GET /auth/me` shape), with `language` |
+
+The driver's messages, push notifications and app screens follow it. `POST /auth/otp/request` takes an optional
+`language` too, so the sign-in code comes in the language the app is in. For an individual (an owner-driver, a driver)
+it also becomes the language on their party record; an agency's own login changes only itself. The app opens in
+the saved language at sign-in.
+
 ## Presence
 
 | Call | Body | Answer |

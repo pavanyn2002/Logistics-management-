@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { safeEqual } from '../common/crypto';
-import { DeliveryReport, MessagingError, MessagingProvider, OutboundText, ProviderConfig } from './types';
+import { LANGUAGES, Language, isLanguage } from '../domain/languages';
+import { DeliveryReport, MessagingError, MessagingProvider, OutboundText, ProviderConfig, withEnglish } from './types';
 
 type Http = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
 
@@ -29,15 +30,34 @@ export class WebhookMessaging implements MessagingProvider {
     const templates = raw.templates ?? {};
     if (typeof templates !== 'object' || templates === null || Array.isArray(templates)) return 'templates maps a message kind to its registered template ids';
     for (const [kind, ids] of Object.entries(templates as Record<string, unknown>)) {
-      if (!/^[A-Z_]{2,40}$/.test(kind) || typeof ids !== 'object' || ids === null) return `templates.${kind} is not valid`;
+      // `KIND` for English, `KIND.hi` / `KIND.kn` for the template registered in that language.
+      const lang = kind.split('.')[1];
+      if (!/^[A-Z_]{2,40}(\.[a-z]{2})?$/.test(kind) || (lang !== undefined && (!isLanguage(lang) || lang === 'en')) || typeof ids !== 'object' || ids === null) return `templates.${kind} is not valid`;
       for (const v of Object.values(ids as Record<string, unknown>)) if (typeof v !== 'string' || v.length > 100) return `templates.${kind} ids are text`;
     }
-    return { url, token: raw.token, channels, templates, senderId: typeof raw.senderId === 'string' ? raw.senderId.slice(0, 11) : '' };
+    const languages = raw.languages ?? ['en'];
+    if (!Array.isArray(languages) || !languages.every(isLanguage)) return `languages lists the languages with registered templates: ${LANGUAGES.join(', ')}`;
+    // A kind registered in English must be registered in every other language too, or its text would go against the
+    // English template and be refused.
+    const keys = Object.keys(templates as object);
+    for (const lang of languages as Language[]) {
+      if (lang === 'en') continue;
+      const missing = keys.filter((k) => !k.includes('.') && !keys.includes(`${k}.${lang}`));
+      if (missing.length) return `templates needs ${missing.map((k) => `${k}.${lang}`).join(', ')} for language ${lang}`;
+    }
+    return { url, token: raw.token, channels, templates, languages, senderId: typeof raw.senderId === 'string' ? raw.senderId.slice(0, 11) : '' };
+  }
+
+  /** Only languages whose templates are registered: DLT refuses a Hindi text against an English template. */
+  languages(config: ProviderConfig): Language[] {
+    return withEnglish(config.languages);
   }
 
   async send(msg: OutboundText, config: ProviderConfig): Promise<{ providerRef: string }> {
     if (!(config.channels as string[]).includes(msg.channel)) throw new MessagingError(`The gateway does not send ${msg.channel}`, true);
-    const template = ((config.templates as Record<string, Record<string, string>>)[msg.kind] ?? {}) as Record<string, string>;
+    const all = config.templates as Record<string, Record<string, string>>;
+    // Never another language's template: DLT refuses a text that does not match the template it names.
+    const template = (msg.language === 'en' ? all[msg.kind] : all[`${msg.kind}.${msg.language}`]) ?? {};
     // `message` repeats the text under the original contract's field name, for adapters written for NOTIFY_WEBHOOK_URL.
     const body = JSON.stringify({ ...msg, message: msg.text, template, senderId: config.senderId || undefined });
     let res: { status: number; text(): Promise<string> };

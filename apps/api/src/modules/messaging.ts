@@ -83,7 +83,7 @@ export class MessagingService {
   /** Staff see who, what kind and what happened, never the parameters (they can hold one-time codes). */
   private view(m: Awaited<ReturnType<PrismaService['message']['findUniqueOrThrow']>>) {
     return {
-      id: m.id, kind: m.kind, channel: m.channel, to: maskPhone(m.toPhone), userId: m.userId, status: m.status, attempts: m.attempts,
+      id: m.id, kind: m.kind, channel: m.channel, language: m.language, to: maskPhone(m.toPhone), userId: m.userId, status: m.status, attempts: m.attempts,
       nextAttemptAt: m.nextAttemptAt, lastError: m.lastError, providerCode: m.providerCode, fallbackOfId: m.fallbackOfId,
       relatedType: m.relatedType, relatedId: m.relatedId, createdAt: m.createdAt, sentAt: m.sentAt, deliveredAt: m.deliveredAt,
     };

@@ -42,7 +42,7 @@ client can open; the code is built and tested against a mock until then.
 | L17 | Mappls routing and geocoding adapter; live map in console and booking app | RTE-1, CTL-1 | Account |
 | L18 | Porter adapter (two-wheeler only, enterprise account) | CAR-2 | Account |
 | L19 | Install kit, versioned releases, upgrade and rollback procedure | INS-1, INS-2 | — |
-| L20 | (3 Dec 2026) Languages: English, Hindi and Kannada for messages, consent text and every screen; translation files per language | CTL-7, CMP-7 | Translations checked by a native speaker |
+| L20 | (3 Dec 2026) Languages: English, Hindi and Kannada for messages, consent text and every screen; translation files per language (built 4 Dec 2026: messages, push, consent texts, driver app and tracking page; the staff console stays in English) | CTL-7, CMP-7 | Translations checked by a native speaker |
 | L21 | (3 Dec 2026) Trip safeguards: pickup handover code, arrival check that refuses (distance and position age, mock-location flag), preset driver–customer messages, failed delivery and return, drop change (server side; screens come with L10, L11 and L12) | TRP-11 to TRP-15 | — |
 | L22 | (3 Dec 2026) Booking rules: cancellation fee by stage with the matching credit when the operator cancels, duplicate-booking guard, restricted goods, declared value and liability cap, business and grievance-officer details, no pre-ticked add-ons, parking and pass-through charges | FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12 | Client's terms and liability wording (lawyer) |
 | L23 | (3 Dec 2026) Customer help desk: tickets per booking with the 48-hour and one-month clocks, damage and loss claims | CTL-6, SAF-6 | — |

@@ -1,36 +1,43 @@
 import { useQuery } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, api, errorMessage } from '../lib/api';
-import { fmtAgo, fmtDateTime, mapsUrl } from '../lib/format';
+import { fmtAgo, fmtDateTimeIn, mapsUrl } from '../lib/format';
+import { LANGS, LANG_NAMES, LangProvider, isLang, useLang, type Key } from '../lib/i18n';
 import type { PublicTrack, TripStatus } from '../lib/types';
 import { Loading } from '../ui';
 
-const STEPS: { status: TripStatus; label: string }[] = [
-  { status: 'ASSIGNED', label: 'Vehicle assigned' },
-  { status: 'AT_PICKUP', label: 'Reached pickup point' },
-  { status: 'LOADED', label: 'Goods loaded' },
-  { status: 'IN_TRANSIT', label: 'On the way' },
-  { status: 'AT_DROP', label: 'Reached destination' },
-  { status: 'UNLOADED', label: 'Goods unloaded' },
-  { status: 'POD_VERIFIED', label: 'Delivery confirmed' },
-];
+const STEPS: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_VERIFIED'];
+const stepKey = (s: TripStatus) => `step_${s}` as Key;
+const headlineKey = (s: TripStatus) => `hl_${s}` as Key;
 
-const HEADLINE: Record<TripStatus, string> = {
-  ASSIGNED: 'Vehicle assigned',
-  AT_PICKUP: 'At the pickup point',
-  LOADED: 'Loaded, about to leave',
-  IN_TRANSIT: 'On the way',
-  AT_DROP: 'At the destination',
-  UNLOADED: 'Unloaded',
-  POD_SUBMITTED: 'Delivered, awaiting confirmation',
-  POD_VERIFIED: 'Delivered',
-  SETTLED: 'Delivered',
-  CLOSED: 'Delivered',
-  CANCELLED: 'Trip cancelled',
-};
-
-/** Public page behind the link sent to customers and consignees. No login, no prices, no phone numbers. */
+/**
+ * Public page behind the link sent to customers and consignees. No login, no prices, no phone numbers. Opens in the
+ * link's `?lang=`, else the language last chosen on this device (task L20).
+ */
 export function Track() {
+  const [params] = useSearchParams();
+  return (
+    <LangProvider initial={params.get('lang')}>
+      <TrackPage />
+    </LangProvider>
+  );
+}
+
+function LanguagePicker() {
+  const { t, lang, setLang } = useLang();
+  return (
+    <select className="track-lang" aria-label={t('language')} value={lang} onChange={(e) => isLang(e.target.value) && setLang(e.target.value)} data-testid="track-lang">
+      {LANGS.map((l) => (
+        <option key={l} value={l} lang={l}>
+          {LANG_NAMES[l]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function TrackPage() {
+  const { t, lang } = useLang();
   const { token = '' } = useParams();
   const query = useQuery({
     queryKey: ['public-track', token],
@@ -40,41 +47,44 @@ export function Track() {
   });
 
   return (
-    <main className="track">
+    <main className="track" lang={lang}>
       <header className="track-brand">
         <img src="/icon.svg" alt="" width="28" height="28" />
-        <span>Shipment tracking</span>
+        <span>{t('trBrand')}</span>
+        <LanguagePicker />
       </header>
-      {query.isPending && <Loading />}
+      {query.isPending && <Loading text={t('loading')} />}
       {query.isError && query.error instanceof ApiError && query.error.status === 404 && (
         <section className="track-card track-expired">
-          <h1>This link has expired</h1>
-          <p>Tracking links stop working shortly after delivery, or when a trip is cancelled. Please ask the sender for an update.</p>
+          <h1>{t('trExpired')}</h1>
+          <p>{t('trExpiredText')}</p>
         </section>
       )}
       {query.isError && !(query.error instanceof ApiError && query.error.status === 404) && (
         <section className="track-card">
-          <h1>Tracking is unavailable right now</h1>
+          <h1>{t('trUnavailable')}</h1>
           <p>{errorMessage(query.error)}</p>
           <button type="button" className="btn btn-primary" onClick={() => void query.refetch()}>
-            Try again
+            {t('retry')}
           </button>
         </section>
       )}
       {query.data && <TrackBody data={query.data} updatedAt={query.dataUpdatedAt} />}
-      <footer className="track-foot">This page refreshes every minute.</footer>
+      <footer className="track-foot">{t('trRefresh')}</footer>
     </main>
   );
 }
 
 function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }) {
+  const { t, lang } = useLang();
+  const fmtDateTime = (v: string | null | undefined) => fmtDateTimeIn(v, lang);
   const times = new Map<TripStatus, string>();
   for (const m of data.milestones) if (m.toStatus && !times.has(m.toStatus)) times.set(m.toStatus, m.createdAt);
   const cancelled = data.status === 'CANCELLED';
   // The furthest step that has happened; later steps are still to come.
   let reached = -1;
   STEPS.forEach((s, i) => {
-    if (times.has(s.status)) reached = i;
+    if (times.has(s)) reached = i;
   });
   const loc = data.lastLocation;
   return (
@@ -82,56 +92,56 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
       <section className="track-card">
         <div className="track-top">
           <div>
-            <div className="muted small">Trip</div>
+            <div className="muted small">{t('trTrip')}</div>
             <h1 data-testid="track-trip-no">{data.tripNo}</h1>
           </div>
           <span className={`badge badge-big ${cancelled ? 'badge-red' : 'badge-blue'}`} data-testid="track-status" data-status={data.status}>
-            {HEADLINE[data.status]}
+            {t(headlineKey(data.status))}
           </span>
         </div>
         <div className="track-route">
           <span>{data.from}</span>
-          <span className="track-arrow" aria-label="to">
+          <span className="track-arrow" aria-label={t('trTo')}>
             →
           </span>
           <span>{data.to}</span>
         </div>
         <dl className="info-grid">
           <div className="info">
-            <dt>Vehicle</dt>
+            <dt>{t('vehicle')}</dt>
             <dd className="mono">{data.vehicleRegNo}</dd>
           </div>
           <div className="info">
-            <dt>Expected by</dt>
+            <dt>{t('trExpectedBy')}</dt>
             <dd>{fmtDateTime(data.expectedBy)}</dd>
           </div>
           <div className="info">
-            <dt>Last location</dt>
+            <dt>{t('trLastLocation')}</dt>
             <dd>
               {loc ? (
                 <>
-                  {fmtAgo(loc.at, updatedAt)}{' '}
+                  {fmtAgo(loc.at, updatedAt, lang)}{' '}
                   <a href={mapsUrl(loc.lat, loc.lng)} target="_blank" rel="noopener noreferrer">
-                    Open in maps
+                    {t('openMaps')}
                   </a>
                 </>
               ) : (
-                'Not received yet'
+                t('trNoLocation')
               )}
             </dd>
           </div>
         </dl>
       </section>
       <section className="track-card">
-        <h2>Progress</h2>
+        <h2>{t('trProgress')}</h2>
         <ol className="stepper">
           {STEPS.map((s, i) => {
-            const at = times.get(s.status);
+            const at = times.get(s);
             const state = at ? 'done' : i === reached + 1 && !cancelled ? 'next' : 'todo';
             return (
-              <li key={s.status} className={`step step-${state}`}>
+              <li key={s} className={`step step-${state}`}>
                 <span className="step-dot" aria-hidden="true" />
-                <span className="step-label">{s.label}</span>
+                <span className="step-label">{t(stepKey(s))}</span>
                 <span className="step-time">{at ? fmtDateTime(at) : ''}</span>
               </li>
             );
@@ -139,7 +149,7 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
           {cancelled && (
             <li className="step step-cancelled">
               <span className="step-dot" aria-hidden="true" />
-              <span className="step-label">Trip cancelled</span>
+              <span className="step-label">{t('hl_CANCELLED')}</span>
               <span className="step-time">{fmtDateTime(times.get('CANCELLED'))}</span>
             </li>
           )}

@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUser } from '../auth';
 import { downloadJson } from '../files';
 import { api } from '../lib/api';
-import { CONSENT_PURPOSES, RE, STATE_OPTIONS, fmtDate, fmtDateTime, label, phoneError, stateName, textError } from '../lib/format';
+import { CONSENT_PURPOSES, LANGUAGE_LABELS, RE, STATE_OPTIONS, type ConsentText, fmtDate, fmtDateTime, label, phoneError, stateName, textError } from '../lib/format';
 import { can } from '../lib/perm';
 import type { Consent, Page, Party, PartyDetail as PartyDetailData, PartyKind, PartyRole } from '../lib/types';
 import {
@@ -132,7 +132,7 @@ function blankParty(role: PartyRole | null): PartyForm {
   return {
     kind: person ? 'PERSON' : 'ORG', roles: role ? [role] : [], name: '', phone: '', email: '', addressLine: '', city: '', stateCode: '', pan: '', gstin: '',
     gstMode: 'RCM', tdsCategory: person ? 'INDIVIDUAL_HUF' : 'OTHER', tdsExempt: false, tdsDeclarationValidUntil: '', udyamNumber: '', bankAccount: '', bankIfsc: '',
-    upiId: '', aadhaarLast4: '', preferredLanguage: 'hi', parent: null,
+    upiId: '', aadhaarLast4: '', preferredLanguage: '', parent: null,
   };
 }
 
@@ -140,7 +140,7 @@ function fromParty(p: Party): PartyForm {
   return {
     kind: p.kind, roles: p.roles, name: p.name, phone: p.phone ?? '', email: p.email ?? '', addressLine: p.addressLine ?? '', city: p.city ?? '', stateCode: p.stateCode ?? '',
     pan: p.pan ?? '', gstin: p.gstin ?? '', gstMode: p.gstMode, tdsCategory: p.tdsCategory, tdsExempt: p.tdsExempt, tdsDeclarationValidUntil: p.tdsDeclarationValidUntil?.slice(0, 10) ?? '',
-    udyamNumber: p.udyamNumber ?? '', bankAccount: '', bankIfsc: p.bankIfsc ?? '', upiId: p.upiId ?? '', aadhaarLast4: p.aadhaarLast4 ?? '', preferredLanguage: p.preferredLanguage, parent: null,
+    udyamNumber: p.udyamNumber ?? '', bankAccount: '', bankIfsc: p.bankIfsc ?? '', upiId: p.upiId ?? '', aadhaarLast4: p.aadhaarLast4 ?? '', preferredLanguage: p.preferredLanguage ?? '', parent: null,
   };
 }
 
@@ -186,7 +186,9 @@ function toBody(v: PartyForm, mode: 'create' | 'edit'): Record<string, unknown> 
   put('bankAccount', v.bankAccount);
   put('bankIfsc', v.bankIfsc);
   put('upiId', v.upiId);
-  put('preferredLanguage', v.preferredLanguage);
+  // Empty: the install's default language (and on an edit, clears a language chosen before).
+  if (v.preferredLanguage) body.preferredLanguage = v.preferredLanguage;
+  else if (mode === 'edit') body.preferredLanguage = null;
   if (v.kind === 'PERSON') put('aadhaarLast4', v.aadhaarLast4);
   if (v.roles.includes('CUSTOMER')) body.gstMode = v.gstMode;
   if (supplier) {
@@ -252,9 +254,12 @@ function PartyFormFields({ initial, mode, submitLabel, onSubmit, pending, error,
           <SelectField
             label="Preferred language"
             options={[
-              { value: 'hi', label: 'Hindi' },
+              { value: '', label: 'Install default' },
               { value: 'en', label: 'English' },
+              { value: 'hi', label: 'हिन्दी (Hindi)' },
+              { value: 'kn', label: 'ಕನ್ನಡ (Kannada)' },
             ]}
+            hint="Messages go in this language; a driver can change it in the app."
             value={v.preferredLanguage}
             onChange={(e) => form.set('preferredLanguage', e.target.value)}
           />
@@ -326,10 +331,16 @@ export function PartyNew() {
 
 function Consents({ party }: { party: PartyDetailData }) {
   const user = useUser();
-  const form = useForm({ purpose: 'TRIP_TRACKING', textVersion: 'v1', language: party.preferredLanguage || 'hi' }, (v) =>
-    errs<typeof v>({ textVersion: textError(v.textVersion, 1, 20), language: textError(v.language, 2, 5) }),
+  const form = useForm({ purpose: 'TRIP_TRACKING', language: party.preferredLanguage || 'en' }, () => ({}));
+  // The words the person is shown and agrees to, in the language chosen; the consent records their version.
+  const text = useQuery({
+    queryKey: ['consent-text', form.values.purpose, form.values.language],
+    queryFn: () => api.get<ConsentText>(`/public/consent-texts/${form.values.purpose}`, { lang: form.values.language }),
+  });
+  const add = useAction(
+    (v: typeof form.values) => api.post<Consent>(`/parties/${party.id}/consents`, { purpose: v.purpose, textVersion: text.data?.version ?? '', language: v.language }),
+    { success: 'Consent recorded' },
   );
-  const add = useAction((v: typeof form.values) => api.post<Consent>(`/parties/${party.id}/consents`, { purpose: v.purpose, textVersion: v.textVersion.trim(), language: v.language.trim() }), { success: 'Consent recorded' });
   return (
     <Card title="Consents" testId="consents">
       {party.consents.length === 0 ? (
@@ -351,7 +362,7 @@ function Consents({ party }: { party: PartyDetailData }) {
               <tr key={c.id}>
                 <td>{label(c.purpose)}</td>
                 <td>{c.textVersion}</td>
-                <td>{c.language}</td>
+                <td>{LANGUAGE_LABELS[c.language] ?? c.language}</td>
                 <td>{fmtDateTime(c.givenAt)}</td>
                 <td>{c.withdrawnAt ? <Badge code="WITHDRAWN" text={`Withdrawn ${fmtDate(c.withdrawnAt)}`} /> : <Badge code="ACTIVE" text="In force" />}</td>
                 <td>
@@ -369,19 +380,27 @@ function Consents({ party }: { party: PartyDetailData }) {
           <h3>Record consent</h3>
           <div className="form-grid form-grid-3">
             <SelectField label="Purpose" options={options(CONSENT_PURPOSES)} value={form.values.purpose} onChange={(e) => form.set('purpose', e.target.value)} />
-            <TextField label="Consent text version" required value={form.values.textVersion} onChange={(e) => form.set('textVersion', e.target.value)} error={form.errors.textVersion} maxLength={20} />
             <SelectField
               label="Language shown"
               options={[
-                { value: 'hi', label: 'Hindi' },
                 { value: 'en', label: 'English' },
+                { value: 'hi', label: 'हिन्दी (Hindi)' },
+                { value: 'kn', label: 'ಕನ್ನಡ (Kannada)' },
               ]}
               value={form.values.language}
               onChange={(e) => form.set('language', e.target.value)}
             />
           </div>
+          <QueryView query={text}>
+            {(t) => (
+              <blockquote className="consent-text" lang={t.language} data-testid="consent-text">
+                <strong>{t.title}</strong> <span className="muted small">({t.version})</span>
+                <p>{t.text}</p>
+              </blockquote>
+            )}
+          </QueryView>
           <ErrorBanner error={add.error} />
-          <Button type="submit" className="btn" pending={add.pending}>
+          <Button type="submit" className="btn" pending={add.pending} disabled={!text.data}>
             Record consent
           </Button>
         </form>
@@ -500,7 +519,7 @@ export function PartyDetail() {
                       </>
                     )}
                     {p.kind === 'PERSON' && <Info label="Aadhaar">{p.aadhaarLast4 ? <span className="mono">•••• •••• {p.aadhaarLast4}</span> : '—'}</Info>}
-                    <Info label="Language">{p.preferredLanguage === 'hi' ? 'Hindi' : p.preferredLanguage === 'en' ? 'English' : p.preferredLanguage}</Info>
+                    <Info label="Language">{p.preferredLanguage ? (LANGUAGE_LABELS[p.preferredLanguage] ?? p.preferredLanguage) : 'Install default'}</Info>
                     {p.parentId && (
                       <Info label="Works for">
                         <Link to={`/parties/${p.parentId}`}>Open agency / owner</Link>

@@ -244,7 +244,8 @@ export function createApiClient(opts: ApiClientOptions) {
       return session.user;
     },
 
-    requestOtp: (phone: string) => request<{ sent: boolean; devCode?: string }>('POST', '/auth/otp/request', { body: { phone } }),
+    /** `language`: the one chosen on this phone, so the code comes in it. */
+    requestOtp: (phone: string, language?: string) => request<{ sent: boolean; devCode?: string }>('POST', '/auth/otp/request', { body: language ? { phone, language } : { phone } }),
 
     async verifyOtp(phone: string, code: string): Promise<User> {
       const session = await request<Session>('POST', '/auth/otp/verify', { body: { phone, code } });

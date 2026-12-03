@@ -23,15 +23,25 @@ export const fmtTime = (value: string | null | undefined): string => {
   return d ? TIME.format(d) : '—';
 };
 
-/** "3 min ago", "2 h ago", then the date. */
-export function fmtAgo(value: string | null | undefined, now = Date.now()): string {
+/** A date and time in a screen language (`en`, `hi`, `kn`), Indian style. */
+export function fmtDateTimeIn(value: string | null | undefined, lang: string): string {
+  const d = parse(value);
+  return d ? new Intl.DateTimeFormat(`${lang}-IN`, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).format(d) : '—';
+}
+
+/** "3 min ago", "2 h ago", then the date; in another screen language through the browser's own wording. */
+export function fmtAgo(value: string | null | undefined, now = Date.now(), lang = 'en'): string {
   const d = parse(value);
   if (!d) return '—';
   const mins = Math.round((now - d.getTime()) / 60_000);
+  if (lang !== 'en' && mins < 60 * 24) {
+    const rel = new Intl.RelativeTimeFormat(`${lang}-IN`, { numeric: 'auto' });
+    return mins < 60 ? rel.format(-Math.max(mins, 0), 'minute') : rel.format(-Math.round(mins / 60), 'hour');
+  }
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins} min ago`;
   if (mins < 60 * 24) return `${Math.round(mins / 60)} h ago`;
-  return fmtDateTime(value);
+  return lang === 'en' ? fmtDateTime(value) : fmtDateTimeIn(value, lang);
 }
 
 /** Whole days from now until the date (negative when past). */
@@ -126,6 +136,16 @@ export const PARTY_DOC_TYPES: DocType[] = ['DRIVING_LICENCE', 'PAN', 'AADHAAR', 
 export const LICENCE_CLASSES = ['LMV', 'TRANS', 'HMV', 'HGMV'] as const;
 export const CHARGE_KINDS = ['DETENTION', 'LOADING', 'UNLOADING', 'EXPENSE_CLAIM', 'SHORTAGE', 'DAMAGE', 'LATE_DELIVERY', 'TOLL', 'OTHER'] as const;
 export const CONSENT_PURPOSES = ['ONBOARDING', 'TRIP_TRACKING', 'PAYMENTS', 'MARKETING'] as const;
+export const LANGUAGE_LABELS: Record<string, string> = { en: 'English', hi: 'हिन्दी (Hindi)', kn: 'ಕನ್ನಡ (Kannada)' };
+
+/** A consent text as the API serves it (`GET /public/consent-texts/:purpose`). */
+export interface ConsentText {
+  purpose: string;
+  version: string;
+  language: string;
+  title: string;
+  text: string;
+}
 
 /** GST state codes (first two digits of a GSTIN). */
 export const STATES: Record<string, string> = {

@@ -1,19 +1,24 @@
 /**
  * Every message the platform sends, with its parameters and its English wording. The wording is what the client
- * registers on DLT (SMS) and with Meta (WhatsApp); the provider settings map each kind to the registered template id.
- * Translations come with L20.
+ * registers on DLT (SMS) and with Meta (WhatsApp); the provider settings map each kind (and language) to the
+ * registered template id. Hindi and Kannada are in `locales.ts` (L20).
  */
+import type { Language } from '../domain/languages';
+import { DOCUMENT_NAMES, LOCALES } from './locales';
+
 export interface MessageTemplate {
   params: readonly string[];
   /** A one-time code: sent over SMS unless the install allows WhatsApp for codes, never retried after it expires. */
   oneTimeCode?: boolean;
   /** Title for a push notification. */
   title: string;
+  /** Sent to staff (the control room), so always in English. */
+  staffOnly?: boolean;
   render(p: Record<string, string>): string;
 }
 
-const t = <P extends string>(params: readonly P[], title: string, render: (p: Record<P, string>) => string, oneTimeCode = false): MessageTemplate =>
-  ({ params, title, oneTimeCode, render: render as (p: Record<string, string>) => string });
+const t = <P extends string>(params: readonly P[], title: string, render: (p: Record<P, string>) => string, oneTimeCode = false, staffOnly = false): MessageTemplate =>
+  ({ params, title, oneTimeCode, staffOnly, render: render as (p: Record<string, string>) => string });
 
 export const TEMPLATES = {
   LOGIN_CODE: t(['code'], 'Login code', (p) => `${p.code} is your login code. It is valid for 5 minutes. Do not share it.`, true),
@@ -27,20 +32,52 @@ export const TEMPLATES = {
   DELIVERED: t(['orderNo', 'from', 'to', 'consignment'], 'Delivered',
     (p) => `Delivered: order ${p.orderNo} (${p.from} to ${p.to}), consignment ${p.consignment}. Proof of delivery is available in your account.`),
   DOCUMENT_EXPIRING: t(['document', 'subject', 'days'], 'Document expiring',
-    (p) => `Reminder: ${p.document} of ${p.subject} expires in ${p.days} day(s). Please renew it and share the new copy, or trips cannot be assigned.`),
+    (p) => `Reminder: the ${p.document} of ${p.subject} expires in ${p.days} day(s). Please renew it and share the new copy, or trips cannot be assigned.`),
   DOCUMENT_EXPIRED: t(['document', 'subject'], 'Document expired',
-    (p) => `Reminder: ${p.document} of ${p.subject} has expired. Please renew it and share the new copy, or trips cannot be assigned.`),
+    (p) => `Reminder: the ${p.document} of ${p.subject} has expired. Please renew it and share the new copy, or trips cannot be assigned.`),
   SOS: t(['who', 'phone', 'vehicle', 'tripNo', 'note', 'where'], 'SOS',
-    (p) => `SOS from ${p.who} (${p.phone}), vehicle ${p.vehicle}, trip ${p.tripNo}.${p.note ? ' ' + p.note : ''}${p.where}`),
+    (p) => `SOS from ${p.who} (${p.phone}), vehicle ${p.vehicle}, trip ${p.tripNo}.${p.note ? ' ' + p.note : ''}${p.where}`, false, true),
   NEW_OFFER: t(['from', 'to', 'earning'], 'New order offer', (p) => `New order: ${p.from} to ${p.to}, you earn ${p.earning}. Open the app to accept.`),
 } as const satisfies Record<string, MessageTemplate>;
 
 export type MessageKind = keyof typeof TEMPLATES;
 export const MESSAGE_KINDS = Object.keys(TEMPLATES) as MessageKind[];
+/** The kinds people receive in their own language (SOS goes to the control room in English). */
+export type TranslatedKind = Exclude<MessageKind, 'SOS'>;
 
-/** The text for a kind, with every declared parameter present (missing ones read as empty). */
-export function renderMessage(kind: MessageKind, params: Record<string, string>): string {
+/** The language a kind is actually sent in: staff messages stay in English. */
+export const languageFor = (kind: MessageKind, wanted: Language): Language => ((TEMPLATES[kind] as MessageTemplate).staffOnly ? 'en' : wanted);
+
+function local(kind: MessageKind, lang: Language) {
+  if (lang === 'en' || kind === 'SOS') return null;
+  return LOCALES[lang][kind];
+}
+
+/**
+ * The parameters as they read in a language: a document type becomes its name, and a tracking link opens the page in
+ * that language. What a provider is given to fill a registered template with, and what `renderMessage` is given.
+ */
+export function localParams(params: Record<string, string>, lang: Language): Record<string, string> {
+  const out = { ...params };
+  if (out.document && Object.hasOwn(DOCUMENT_NAMES[lang], out.document)) out.document = DOCUMENT_NAMES[lang][out.document];
+  if (out.trackUrl && lang !== 'en') {
+    try {
+      const url = new URL(out.trackUrl);
+      url.searchParams.set('lang', lang);
+      out.trackUrl = url.toString();
+    } catch {
+      /* not a full address: left as it is */
+    }
+  }
+  return out;
+}
+
+/** The text for a kind in a language, with every declared parameter present (missing ones read as empty). */
+export function renderMessage(kind: MessageKind, params: Record<string, string>, lang: Language = 'en'): string {
   const tpl: MessageTemplate = TEMPLATES[kind];
   const full = Object.fromEntries(tpl.params.map((k) => [k, params[k] ?? '']));
-  return tpl.render(full);
+  return (local(kind, lang) ?? tpl).render(full);
 }
+
+/** The push title for a kind in a language. */
+export const messageTitle = (kind: MessageKind, lang: Language = 'en'): string => (local(kind, lang) ?? (TEMPLATES[kind] as MessageTemplate)).title;

@@ -1,14 +1,15 @@
-import { Body, Controller, Get, HttpCode, Inject, Injectable, Ip, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Ip, Post, Put, UnauthorizedException } from '@nestjs/common';
 import { OtpPurpose, Role, User } from '@prisma/client';
-import { IsEmail, IsOptional, IsString, Length, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, Length, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { randomUUID } from 'node:crypto';
-import { AnyUser, AuthUser, CurrentUser, Public, signAccessToken } from '../common/auth';
+import { AnyUser, AuthUser, CurrentUser, Public, Roles, signAccessToken } from '../common/auth';
 import { hashPassword, randomOtp, randomToken, safeEqual, sha256, verifyPassword } from '../common/crypto';
 import { normalisePhone } from '../common/dto';
 import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit, RateLimiter } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
+import { LANGUAGES, Language } from '../domain/languages';
 import { Notifier } from './notify';
 
 /** The messages that carry a one-time code. */
@@ -26,7 +27,7 @@ export class OtpService {
   ) {}
 
   /** Creates a one-time code, invalidating earlier ones for the same phone, purpose and reference. */
-  async issue(phone: string, purpose: OtpPurpose, refId: string, kind: CodeKind, params: Record<string, string> = {}): Promise<string | undefined> {
+  async issue(phone: string, purpose: OtpPurpose, refId: string, kind: CodeKind, params: Record<string, string> = {}, language?: Language): Promise<string | undefined> {
     const code = randomOtp();
     await this.prisma.$transaction([
       this.prisma.otpChallenge.updateMany({ where: { phone, purpose, refId, consumedAt: null }, data: { consumedAt: new Date() } }),
@@ -34,7 +35,7 @@ export class OtpService {
         data: { phone, purpose, refId, codeHash: sha256(`${phone}:${purpose}:${refId}:${code}`), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
       }),
     ]);
-    await this.notifier.send(kind, phone, { ...params, code }, { type: 'OTP', id: purpose });
+    await this.notifier.send(kind, phone, { ...params, code }, { type: 'OTP', id: purpose }, language);
     return this.config.otpDevEcho ? code : undefined;
   }
 
@@ -57,7 +58,7 @@ export class OtpService {
   }
 }
 
-const publicUser = (u: User) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, partyId: u.partyId });
+const publicUser = (u: User) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, partyId: u.partyId, language: u.language });
 
 @Injectable()
 export class AuthService {
@@ -114,13 +115,13 @@ export class AuthService {
     return { ok: true };
   }
 
-  async requestOtp(rawPhone: string) {
+  async requestOtp(rawPhone: string, language?: Language) {
     const phone = normalisePhone(rawPhone);
     if (!phone) throw new DomainError('BAD_PHONE', 'Enter a valid 10-digit mobile number', 400);
     const user = await this.prisma.user.findUnique({ where: { phone } });
     // Same answer whether or not the number is registered, so numbers cannot be probed.
     if (!user || !user.active || (user.role !== Role.DRIVER && user.role !== Role.SUPPLIER)) return { sent: true };
-    const devCode = await this.otp.issue(phone, 'LOGIN', '', 'LOGIN_CODE');
+    const devCode = await this.otp.issue(phone, 'LOGIN', '', 'LOGIN_CODE', {}, language);
     return { sent: true, ...(devCode ? { devCode } : {}) };
   }
 
@@ -138,6 +139,24 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user || !user.active) throw this.invalid();
     return publicUser(user);
+  }
+
+  /**
+   * The language a person reads the app and their messages in (PRD CTL-7). For someone who is their own account (a
+   * driver, an individual customer) it is the account's language too; a company's language stays as staff set it.
+   */
+  async setLanguage(id: string, language: Language | null) {
+    const user = await this.prisma.user.findUnique({ where: { id }, include: { party: { select: { id: true, kind: true } } } });
+    if (!user || !user.active) throw this.invalid();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // The person's other logins follow, as when staff change it on the party.
+      if (user.party?.kind === 'PERSON') {
+        await tx.party.update({ where: { id: user.party.id }, data: { preferredLanguage: language } });
+        await tx.user.updateMany({ where: { partyId: user.party.id, id: { not: id } }, data: { language } });
+      }
+      return tx.user.update({ where: { id }, data: { language } });
+    });
+    return publicUser(updated);
   }
 
   async changePassword(id: string, current: string, next: string) {
@@ -163,10 +182,16 @@ class LogoutDto extends RefreshDto {
 }
 class OtpRequestDto {
   @IsString() @Length(10, 15) phone: string;
+  /** The language the app is in: the code is sent in it. */
+  @IsOptional() @IsIn([...LANGUAGES]) language?: Language;
 }
 class OtpVerifyDto {
   @IsString() @Length(10, 15) phone: string;
   @IsString() @Length(6, 6) code: string;
+}
+class LanguageDto {
+  /** null: the install's default. */
+  @ValidateIf((o: LanguageDto) => o.language !== null) @IsIn([...LANGUAGES]) language: Language | null;
 }
 export class ChangePasswordDto {
   @IsString() @MaxLength(200) currentPassword: string;
@@ -213,7 +238,7 @@ export class AuthController {
   @HttpCode(200)
   @RateLimit({ name: 'otp-req-ip', limit: Number(process.env.RATE_LIMIT_OTP_PER_IP ?? 30), windowSec: 600 }, { name: 'otp-req-phone', limit: 3, windowSec: 600, by: 'body', field: 'phone' })
   requestOtp(@Body() dto: OtpRequestDto) {
-    return this.auth.requestOtp(dto.phone);
+    return this.auth.requestOtp(dto.phone, dto.language);
   }
 
   @Public()
@@ -228,6 +253,12 @@ export class AuthController {
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return this.auth.me(user.id);
+  }
+
+  @Roles(...Object.values(Role))
+  @Put('me/language')
+  setLanguage(@CurrentUser() user: AuthUser, @Body() dto: LanguageDto) {
+    return this.auth.setLanguage(user.id, dto.language);
   }
 
   @AnyUser()

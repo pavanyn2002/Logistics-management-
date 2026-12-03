@@ -34,7 +34,13 @@ PUT /api/v1/messaging/providers/webhook
 - `url` must be `https://` (plain `http://` only for `localhost` / `127.0.0.1`, for an adapter on the same machine).
 - `token` is at least 16 characters; it is stored encrypted and shown masked (`…5678`) in `GET messaging/providers`.
 - `templates` maps a message kind to whatever ids your vendor needs (the DLT template id, the WhatsApp template
-  name); the gateway passes the entry through untouched.
+  name); the gateway passes the entry through untouched. `KIND.hi` and `KIND.kn` name the template registered in
+  Hindi or Kannada (§7); the plain `KIND` is English (`KIND.en` is refused). A message is only ever sent with its own
+  language's entry, never another language's (DLT refuses that); a kind with no entry in its language goes with `{}`.
+  `params` carry the values as they read in the message's language (a document's name, a tracking link with
+  `?lang=`), ready for the registered template's variables.
+- `languages` lists the languages you have registered templates for (default `["en"]`; English is always included).
+  Every kind listed in English must then be listed in each other language too, or the set-up is refused.
 - Switching one provider on switches the others off. An install with no enabled provider falls back to the
   `NOTIFY_WEBHOOK_URL` / `NOTIFY_WEBHOOK_TOKEN` environment variables (SMS only, the original set-up), and with
   neither, production records each message as failed with "No messaging provider is set up" and logs an error.
@@ -51,6 +57,7 @@ Content-Type: application/json
   "channel": "SMS",                 // or "WHATSAPP"
   "to": "919876543210",             // country code + 10 digits
   "kind": "LOGIN_CODE",
+  "language": "en",                 // or "hi", "kn": the language of text (pick that language's template)
   "text": "123456 is your login code. It is valid for 5 minutes. Do not share it.",
   "message": "…",                   // the same as text (the original contract's field name)
   "params": { "code": "123456" },   // the template's variables, for vendors that fill templates themselves
@@ -85,7 +92,7 @@ platform has your id is not matched (and is counted in `received` but not `appli
 ## 3. Message kinds
 
 The English wording is what the client registers: on DLT for SMS (`docs/COMPLIANCE.md` §5) and with Meta for
-WhatsApp. Variables are in braces. Hindi and Kannada come with L20.
+WhatsApp. Variables are in braces. The Hindi and Kannada wording is in `apps/api/src/messaging/locales.ts` (§7).
 
 | Kind | Sent to | Wording |
 |---|---|---|
@@ -165,3 +172,32 @@ with L10 (customer app) and L12 (driver app).
 | `retryMinutes` | [1, 5, 15] | Wait before each retry; 1 to 6 steps, each 1–1440 whole minutes. |
 | `retentionDays` | 90 | How long the log keeps a message (7–3650). |
 | `push` | true | Send push notifications (when VAPID keys are set). |
+| `defaultLanguage` | `en` | The language for people who have not chosen one: `en`, `hi` or `kn`. |
+
+## 7. Languages (task L20)
+
+Messages go in English, Hindi or Kannada (PRD CTL-7). For each message the language is, in order: the language a
+caller names (a sign-in code goes in the language the app sends with `POST /auth/otp/request` or
+`/booking/auth/otp/request`); the login's own choice (`PUT /auth/me/language`, any role); its account's
+`preferredLanguage` (set by staff on the party, or at booking sign-up); for a number with no login (a consignee),
+the language on the earliest party with that number that has one; else `defaultLanguage`. The message log
+(`GET /messages`) shows the language of each message.
+
+- When staff change an individual's language (a driver, a person customer), their logins change with it; a
+  company's logins keep their own choices. A person changing their own language changes it on their party too.
+- Parties that existed before L20 start with no language (the install's default): the old default of Hindi was
+  never acted on, so nobody is switched to Hindi unasked.
+- Document reminders name the document in the language (`insurance`, `बीमा`, `ವಿಮೆ`) and the vehicle by its number.
+
+- **SOS alerts always go in English**: they are for the control room, not the driver.
+- **Templates first.** A provider sends a language only when its set-up lists it (`languages`); otherwise the message
+  goes in English. DLT refuses a text that does not match its registered template, so register each language's
+  wording (the texts in `locales.ts`) before listing the language. A retry is rendered again: in its language if the
+  provider still lists it, else in English. A WhatsApp message that falls back to SMS keeps its language.
+- **Unicode SMS.** Hindi and Kannada SMS are sent as Unicode: 70 characters a part (67 in a multi-part message)
+  instead of 160, so each costs two to three parts. The texts were kept short; check the part count with the vendor.
+- **Push** titles and bodies use the login's language the same way.
+- **Tracking links** in a Hindi or Kannada message open the tracking page in that language (`?lang=hi`).
+- The translations are drafts (⚠ to be checked by a native speaker before they are registered on DLT).
+- To add a language: its code in `src/domain/languages.ts`, its texts in `src/messaging/locales.ts`,
+  `src/domain/consent-texts.ts` and the web app's `src/lib/i18n/`; the completeness tests name every missing text.

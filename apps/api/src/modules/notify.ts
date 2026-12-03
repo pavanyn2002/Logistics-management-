@@ -7,7 +7,8 @@ import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfig, CONFIG } from '../config';
 import { MockMessaging, MockSent } from '../messaging/mock';
-import { MessageKind, TEMPLATES, renderMessage } from '../messaging/templates';
+import { Language, isLanguage } from '../domain/languages';
+import { MessageKind, TEMPLATES, languageFor, localParams, renderMessage } from '../messaging/templates';
 import { MessagingError, MessagingProvider, ProviderConfig, TextChannel, withCountryCode } from '../messaging/types';
 import { WebhookMessaging } from '../messaging/webhook';
 import { SettingsService } from './settings';
@@ -32,6 +33,7 @@ interface Active {
 const DEV_LOG: MessagingProvider = {
   code: 'log', name: 'Development log', channels: ['SMS', 'WHATSAPP'],
   checkConfig: () => ({}),
+  languages: () => ['en', 'hi', 'kn'],
   send: async (m) => {
     new Logger('Notifier').log(`[dev] ${m.channel} to ${m.to}: ${m.text}`);
     return { providerRef: `log:${m.reference}` };
@@ -82,8 +84,8 @@ export class Notifier {
       return null;
     }
     const url = process.env.NOTIFY_WEBHOOK_URL;
-    if (url) return { adapter: this.adapters.get('webhook')!, config: { url, token: process.env.NOTIFY_WEBHOOK_TOKEN ?? '', channels: ['SMS'], templates: {}, senderId: '' } };
-    if (this.config.env === 'test') return { adapter: this.adapters.get('mock')!, config: { failChannels: [], unreachable: false } };
+    if (url) return { adapter: this.adapters.get('webhook')!, config: { url, token: process.env.NOTIFY_WEBHOOK_TOKEN ?? '', channels: ['SMS'], templates: {}, languages: ['en'], senderId: '' } };
+    if (this.config.env === 'test') return { adapter: this.adapters.get('mock')!, config: { failChannels: [], unreachable: false, languages: ['en', 'hi', 'kn'] } };
     if (this.config.env === 'development') return { adapter: DEV_LOG, config: {} };
     return null;
   }
@@ -97,7 +99,7 @@ export class Notifier {
    * Sends one message to a mobile number. Resolves true when the provider accepted it (on any channel), false when it
    * failed or is waiting to be tried again; it never throws for a delivery problem.
    */
-  async send(kind: MessageKind, phone: string, params: Record<string, string> = {}, related?: { type: string; id: string }): Promise<boolean> {
+  async send(kind: MessageKind, phone: string, params: Record<string, string> = {}, related?: { type: string; id: string }, language?: Language): Promise<boolean> {
     try {
       const ten = normalisePhone(phone);
       const { messaging } = await this.settings.get();
@@ -107,6 +109,9 @@ export class Notifier {
       const whatsappAllowed = messaging.whatsappFirst && (!tpl.oneTimeCode || messaging.codesOverWhatsapp);
       const available = active ? this.channelsOf(active) : ['SMS' as const];
       const channel: TextChannel = whatsappAllowed && available.includes('WHATSAPP') ? 'WHATSAPP' : 'SMS';
+      // The person's language (as told, else their login's or party's, else the install's), if the provider has templates for it.
+      const wanted = languageFor(kind, language ?? (ten ? await this.languageOf(ten) : null) ?? (isLanguage(messaging.defaultLanguage) ? messaging.defaultLanguage : 'en'));
+      const lang: Language = !active || active.adapter.languages(active.config).includes(wanted) ? wanted : 'en';
       // A new code makes any older one still waiting to be retried useless: it is not sent late.
       if (tpl.oneTimeCode && ten) {
         await this.prisma.message.updateMany({ where: { toPhone: ten, kind, status: 'QUEUED' }, data: { status: 'FAILED', lastError: 'A newer code was sent', nextAttemptAt: null } });
@@ -114,7 +119,7 @@ export class Notifier {
       // Created already claimed (SENDING, first attempt), so the worker cannot pick it up while it is being sent here.
       const row = await this.prisma.message.create({
         data: {
-          kind, channel, toPhone: ten ?? phone.replace(/\D/g, '').slice(-15), paramsEnc: this.seal(params),
+          kind, channel, language: lang, toPhone: ten ?? phone.replace(/\D/g, '').slice(-15), paramsEnc: this.seal(params),
           expiresAt: tpl.oneTimeCode ? new Date(Date.now() + CODE_TTL_MS) : null,
           relatedType: related?.type ?? null, relatedId: related?.id ?? null,
           ...(ten ? { status: 'SENDING' as const, attempts: 1 } : { status: 'FAILED' as const, lastError: 'Not an Indian mobile number' }),
@@ -125,6 +130,14 @@ export class Notifier {
       this.logger.error(`Message ${kind} not sent: ${(err as Error).message}`);
       return false;
     }
+  }
+
+  /** The language of whoever holds this number: their login's choice, else their party's. */
+  private async languageOf(phone: string): Promise<Language | null> {
+    const user = await this.prisma.user.findUnique({ where: { phone }, select: { language: true, party: { select: { preferredLanguage: true } } } });
+    const party = user ? null : await this.prisma.party.findFirst({ where: { phone, preferredLanguage: { not: null } }, orderBy: { createdAt: 'asc' }, select: { preferredLanguage: true } });
+    const found = user?.language ?? user?.party?.preferredLanguage ?? party?.preferredLanguage;
+    return isLanguage(found) ? found : null;
   }
 
   private seal(params: Record<string, string>) {
@@ -160,9 +173,12 @@ export class Notifier {
       return this.fail(m, 'No messaging provider is set up', false);
     }
     const kind = m.kind as MessageKind;
+    // A provider switched since the message was written may lack its language's template: send English then.
+    const language: Language = isLanguage(m.language) && active.adapter.languages(active.config).includes(m.language) ? m.language : 'en';
     let providerRef: string;
     try {
-      ({ providerRef } = await active.adapter.send({ reference: m.id, channel: m.channel as TextChannel, to: withCountryCode(m.toPhone!), kind, text: renderMessage(kind, params), params }, active.config));
+      const local = localParams(params, language);
+      ({ providerRef } = await active.adapter.send({ reference: m.id, channel: m.channel as TextChannel, to: withCountryCode(m.toPhone!), kind, language, text: renderMessage(kind, local, language), params: local }, active.config));
     } catch (err) {
       const permanent = err instanceof MessagingError && err.permanent;
       if (!(err instanceof MessagingError)) this.logger.error(`Provider ${active.adapter.code} failed unexpectedly: ${(err as Error).message}`);
@@ -197,7 +213,7 @@ export class Notifier {
     if (!active || !this.channelsOf(active).includes('SMS')) return false;
     try {
       const sms = await this.prisma.message.create({
-        data: { kind: m.kind, channel: 'SMS', toPhone: m.toPhone, paramsEnc: m.paramsEnc, expiresAt: m.expiresAt, status: 'SENDING', attempts: 1, fallbackOfId: m.id, relatedType: m.relatedType, relatedId: m.relatedId },
+        data: { kind: m.kind, channel: 'SMS', language: m.language, toPhone: m.toPhone, paramsEnc: m.paramsEnc, expiresAt: m.expiresAt, status: 'SENDING', attempts: 1, fallbackOfId: m.id, relatedType: m.relatedType, relatedId: m.relatedId },
       });
       return await this.attempt(sms);
     } catch (err) {

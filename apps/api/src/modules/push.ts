@@ -10,7 +10,8 @@ import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
-import { MessageKind, TEMPLATES, renderMessage } from '../messaging/templates';
+import { Language, isLanguage } from '../domain/languages';
+import { MessageKind, languageFor, localParams, messageTitle, renderMessage } from '../messaging/templates';
 import { SettingsService } from './settings';
 
 /**
@@ -127,14 +128,23 @@ export class PushService {
 
   /** One message row per login; sent to each of its browsers. Returns how many logins it reached. */
   async send(userIds: string[], kind: MessageKind, params: Record<string, string>, url: string | null = null): Promise<number> {
-    if (!this.transport || !userIds.length || !(await this.settings.get()).messaging.push) return 0;
-    const subs = await this.prisma.pushSubscription.findMany({ where: { userId: { in: [...new Set(userIds)] }, user: { active: true } } });
+    const { messaging } = await this.settings.get();
+    if (!this.transport || !userIds.length || !messaging.push) return 0;
+    const subs = await this.prisma.pushSubscription.findMany({
+      where: { userId: { in: [...new Set(userIds)] }, user: { active: true } },
+      include: { user: { select: { language: true, party: { select: { preferredLanguage: true } } } } },
+    });
     const byUser = new Map<string, typeof subs>();
     for (const s of subs) byUser.set(s.userId, [...(byUser.get(s.userId) ?? []), s]);
-    const payload = JSON.stringify({ title: TEMPLATES[kind].title, body: renderMessage(kind, params), url, kind });
+    const fallback: Language = isLanguage(messaging.defaultLanguage) ? messaging.defaultLanguage : 'en';
     let reached = 0;
     for (const [userId, list] of byUser) {
-      const msg = await this.prisma.message.create({ data: { kind, channel: 'PUSH', userId, paramsEnc: encryptField(JSON.stringify(params), this.config.dataKey), status: 'SENDING', attempts: 1 } });
+      const chosen = list[0].user.language ?? list[0].user.party?.preferredLanguage;
+      const lang = languageFor(kind, isLanguage(chosen) ? chosen : fallback);
+      // The link opens the page in the same language.
+      const link = url ? localParams({ trackUrl: url }, lang).trackUrl : null;
+      const payload = JSON.stringify({ title: messageTitle(kind, lang), body: renderMessage(kind, localParams(params, lang), lang), url: link, kind });
+      const msg = await this.prisma.message.create({ data: { kind, channel: 'PUSH', language: lang, userId, paramsEnc: encryptField(JSON.stringify(params), this.config.dataKey), status: 'SENDING', attempts: 1 } });
       let ok = 0;
       let lastError: string | null = null;
       for (const sub of list) {

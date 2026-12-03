@@ -31,6 +31,8 @@ model User {
   partyId           String?
   party             Party?             @relation(fields: [partyId], references: [id])
   active            Boolean            @default(true)
+  /// The login's own language for messages and screens (en, hi, kn); null falls back to its party's.
+  language          String?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
   refreshTokens     RefreshToken[]
@@ -146,7 +148,8 @@ model Party {
   upiId                    String?
   bankVerified             Boolean      @default(false)
   aadhaarLast4             String?
-  preferredLanguage        String       @default("hi")
+  /// en, hi or kn; null uses the install's default language (settings messaging.defaultLanguage).
+  preferredLanguage        String?
   status                   RecordStatus @default(PENDING)
   parentId                 String?
   parent                   Party?       @relation("PartyParent", fields: [parentId], references: [id])
@@ -1189,6 +1192,8 @@ model Message {
   toPhone       String?
   userId        String?
   paramsEnc     String
+  /// The language the text was rendered in.
+  language      String         @default("en")
   status        MessageStatus  @default(QUEUED)
   attempts      Int            @default(0)
   nextAttemptAt DateTime?

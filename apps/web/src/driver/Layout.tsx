@@ -4,7 +4,8 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { useUser } from '../auth';
 import { api } from '../lib/api';
 import { fmtTime } from '../lib/format';
-import { useLang, type Key } from '../lib/i18n';
+import { LANGS, LANG_NAMES, useLang, type Key } from '../lib/i18n';
+import { useChooseLanguage, useSavedLanguage } from './language';
 import type { Page, TripListItem } from '../lib/types';
 import { Modal } from '../ui';
 import { useLocationSharing, type SharingState } from './useLocationSharing';
@@ -82,7 +83,10 @@ function useOnline(): boolean {
 
 export function DriverLayout() {
   const user = useUser();
-  const { t, lang, setLang } = useLang();
+  const { t, lang } = useLang();
+  const choose = useChooseLanguage();
+  useSavedLanguage();
+  const nextLang = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length];
   const online = useOnline();
   // Location is shared only for a trip this person is driving themselves, and only while it is active.
   const active = useQuery({
@@ -106,8 +110,8 @@ export function DriverLayout() {
         <header className="dapp-top">
           <span className="dapp-title">{t('appName')}</span>
           <SharingIndicator sharing={sharing} />
-          <button type="button" className="lang-btn" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')} aria-label={t('language')} data-testid="lang-toggle">
-            {lang === 'en' ? 'हिन्दी' : 'English'}
+          <button type="button" className="lang-btn" lang={nextLang} onClick={() => choose(nextLang)} aria-label={`${t('language')}: ${LANG_NAMES[nextLang]}`} data-testid="lang-toggle">
+            {LANG_NAMES[nextLang]}
           </button>
         </header>
         {!online && <div className="dapp-offline">{t('offline')}</div>}

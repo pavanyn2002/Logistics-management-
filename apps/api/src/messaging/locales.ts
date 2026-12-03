@@ -1,0 +1,78 @@
+/**
+ * Hindi and Kannada wording of the messages (task L20). English lives with each kind in `templates.ts`. Each text is
+ * what the client registers on DLT (SMS in Hindi or Kannada goes as Unicode: 70 characters a part instead of 160) and
+ * with Meta (WhatsApp). ⚠ Draft translations: to be checked by a native speaker before they are registered.
+ * Place names, vehicle numbers, times and document names stay as they are.
+ */
+import type { TranslatedKind } from './templates';
+
+type P = Record<string, string>;
+export interface LocalText {
+  title: string;
+  render(p: P): string;
+}
+
+const hi: Record<TranslatedKind, LocalText> = {
+  LOGIN_CODE: { title: 'लॉगिन कोड', render: (p) => `${p.code} आपका लॉगिन कोड है। यह 5 मिनट तक मान्य है। इसे किसी के साथ साझा न करें।` },
+  BOOKING_CODE: { title: 'बुकिंग कोड', render: (p) => `${p.code} आपका बुकिंग कोड है। यह 5 मिनट तक मान्य है। इसे किसी के साथ साझा न करें।` },
+  DELIVERY_CODE: { title: 'डिलीवरी कोड', render: (p) => `${p.tripNo} का डिलीवरी कोड: ${p.code}। सामान मिलने के बाद ही इसे ड्राइवर को बताएं।` },
+  PARTNER_NUMBER: { title: 'साइन इन नहीं हुआ', render: () => 'यह नंबर पार्टनर लॉगिन से जुड़ा है, इसलिए इससे बुकिंग के लिए साइन इन नहीं हो सकता। कोई दूसरा नंबर इस्तेमाल करें।' },
+  TRIP_ASSIGNED: { title: 'नई ट्रिप', render: (p) => `ट्रिप ${p.tripNo}: ${p.from} से ${p.to}, वाहन ${p.vehicle}। ${p.reportBy} तक ${p.pickupName} पहुंचें।` },
+  IN_TRANSIT: {
+    title: 'रास्ते में',
+    render: (p) => `कंसाइनमेंट ${p.consignment} ${p.from} से वाहन ${p.vehicle} में रवाना हो गया है। ${p.expectedBy} तक पहुंचने की उम्मीद है।${p.trackUrl ? ` ट्रैक करें: ${p.trackUrl}` : ''}`,
+  },
+  DELIVERED: { title: 'डिलीवर हो गया', render: (p) => `डिलीवर हो गया: ऑर्डर ${p.orderNo} (${p.from} से ${p.to}), कंसाइनमेंट ${p.consignment}। डिलीवरी का प्रमाण आपके खाते में उपलब्ध है।` },
+  DOCUMENT_EXPIRING: {
+    title: 'दस्तावेज़ की अवधि खत्म होने वाली है',
+    render: (p) => `अनुस्मारक: ${p.subject} का ${p.document} ${p.days} दिन में खत्म हो रहा है। कृपया इसे नवीनीकृत करके नई कॉपी भेजें, नहीं तो ट्रिप असाइन नहीं हो सकेंगी।`,
+  },
+  DOCUMENT_EXPIRED: {
+    title: 'दस्तावेज़ की अवधि खत्म',
+    render: (p) => `अनुस्मारक: ${p.subject} का ${p.document} खत्म हो गया है। कृपया इसे नवीनीकृत करके नई कॉपी भेजें, नहीं तो ट्रिप असाइन नहीं हो सकेंगी।`,
+  },
+  NEW_OFFER: { title: 'नया ऑर्डर', render: (p) => `नया ऑर्डर: ${p.from} से ${p.to}, आपकी कमाई ${p.earning}। स्वीकार करने के लिए ऐप खोलें।` },
+};
+
+const kn: Record<TranslatedKind, LocalText> = {
+  LOGIN_CODE: { title: 'ಲಾಗಿನ್ ಕೋಡ್', render: (p) => `${p.code} ನಿಮ್ಮ ಲಾಗಿನ್ ಕೋಡ್. ಇದು 5 ನಿಮಿಷಗಳವರೆಗೆ ಮಾನ್ಯವಾಗಿರುತ್ತದೆ. ಯಾರೊಂದಿಗೂ ಹಂಚಿಕೊಳ್ಳಬೇಡಿ.` },
+  BOOKING_CODE: { title: 'ಬುಕಿಂಗ್ ಕೋಡ್', render: (p) => `${p.code} ನಿಮ್ಮ ಬುಕಿಂಗ್ ಕೋಡ್. ಇದು 5 ನಿಮಿಷಗಳವರೆಗೆ ಮಾನ್ಯವಾಗಿರುತ್ತದೆ. ಯಾರೊಂದಿಗೂ ಹಂಚಿಕೊಳ್ಳಬೇಡಿ.` },
+  DELIVERY_CODE: { title: 'ಡೆಲಿವರಿ ಕೋಡ್', render: (p) => `${p.tripNo} ಡೆಲಿವರಿ ಕೋಡ್: ${p.code}. ಸರಕು ಕೈಸೇರಿದ ನಂತರವೇ ಇದನ್ನು ಚಾಲಕರಿಗೆ ತಿಳಿಸಿ.` },
+  PARTNER_NUMBER: { title: 'ಸೈನ್ ಇನ್ ಆಗಲಿಲ್ಲ', render: () => 'ಈ ಸಂಖ್ಯೆಗೆ ಪಾಲುದಾರ ಲಾಗಿನ್ ಇದೆ, ಆದ್ದರಿಂದ ಬುಕಿಂಗ್‌ಗಾಗಿ ಸೈನ್ ಇನ್ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಬೇರೆ ಸಂಖ್ಯೆಯನ್ನು ಬಳಸಿ.' },
+  TRIP_ASSIGNED: { title: 'ಹೊಸ ಟ್ರಿಪ್', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo}: ${p.from} ರಿಂದ ${p.to}, ವಾಹನ ${p.vehicle}. ${p.reportBy} ರೊಳಗೆ ${p.pickupName} ತಲುಪಿ.` },
+  IN_TRANSIT: {
+    title: 'ದಾರಿಯಲ್ಲಿದೆ',
+    render: (p) => `ಕನ್ಸೈನ್‌ಮೆಂಟ್ ${p.consignment} ${p.from} ರಿಂದ ವಾಹನ ${p.vehicle} ನಲ್ಲಿ ಹೊರಟಿದೆ. ${p.expectedBy} ರೊಳಗೆ ತಲುಪುವ ನಿರೀಕ್ಷೆ ಇದೆ.${p.trackUrl ? ` ಟ್ರ್ಯಾಕ್ ಮಾಡಿ: ${p.trackUrl}` : ''}`,
+  },
+  DELIVERED: { title: 'ಡೆಲಿವರಿ ಆಗಿದೆ', render: (p) => `ಡೆಲಿವರಿ ಆಗಿದೆ: ಆರ್ಡರ್ ${p.orderNo} (${p.from} ರಿಂದ ${p.to}), ಕನ್ಸೈನ್‌ಮೆಂಟ್ ${p.consignment}. ಡೆಲಿವರಿ ಪುರಾವೆ ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಲಭ್ಯವಿದೆ.` },
+  DOCUMENT_EXPIRING: {
+    title: 'ದಾಖಲೆಯ ಅವಧಿ ಮುಗಿಯುತ್ತಿದೆ',
+    render: (p) => `ಜ್ಞಾಪನೆ: ${p.subject} ಅವರ ${p.document} ${p.days} ದಿನಗಳಲ್ಲಿ ಅವಧಿ ಮುಗಿಯುತ್ತದೆ. ದಯವಿಟ್ಟು ನವೀಕರಿಸಿ ಹೊಸ ಪ್ರತಿಯನ್ನು ಕಳುಹಿಸಿ, ಇಲ್ಲದಿದ್ದರೆ ಟ್ರಿಪ್‌ಗಳನ್ನು ನೀಡಲಾಗುವುದಿಲ್ಲ.`,
+  },
+  DOCUMENT_EXPIRED: {
+    title: 'ದಾಖಲೆಯ ಅವಧಿ ಮುಗಿದಿದೆ',
+    render: (p) => `ಜ್ಞಾಪನೆ: ${p.subject} ಅವರ ${p.document} ಅವಧಿ ಮುಗಿದಿದೆ. ದಯವಿಟ್ಟು ನವೀಕರಿಸಿ ಹೊಸ ಪ್ರತಿಯನ್ನು ಕಳುಹಿಸಿ, ಇಲ್ಲದಿದ್ದರೆ ಟ್ರಿಪ್‌ಗಳನ್ನು ನೀಡಲಾಗುವುದಿಲ್ಲ.`,
+  },
+  NEW_OFFER: { title: 'ಹೊಸ ಆರ್ಡರ್', render: (p) => `ಹೊಸ ಆರ್ಡರ್: ${p.from} ರಿಂದ ${p.to}, ನಿಮ್ಮ ಗಳಿಕೆ ${p.earning}. ಸ್ವೀಕರಿಸಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
+};
+
+export const LOCALES = { hi, kn } as const;
+
+/** Document types (the `DocType` codes) as reminders name them, per language. */
+export const DOCUMENT_NAMES: Record<'en' | 'hi' | 'kn', Record<string, string>> = {
+  en: {
+    RC: 'registration certificate', FITNESS: 'fitness certificate', PERMIT: 'permit', INSURANCE: 'insurance', PUC: 'PUC certificate',
+    ROAD_TAX: 'road tax', DRIVING_LICENCE: 'driving licence', PAN: 'PAN card', AADHAAR: 'Aadhaar', GST_CERTIFICATE: 'GST certificate',
+    AGREEMENT: 'agreement', TDS_DECLARATION: 'TDS declaration', OTHER: 'document',
+  },
+  hi: {
+    RC: 'आरसी', FITNESS: 'फ़िटनेस सर्टिफ़िकेट', PERMIT: 'परमिट', INSURANCE: 'बीमा', PUC: 'पीयूसी सर्टिफ़िकेट',
+    ROAD_TAX: 'रोड टैक्स', DRIVING_LICENCE: 'ड्राइविंग लाइसेंस', PAN: 'पैन कार्ड', AADHAAR: 'आधार', GST_CERTIFICATE: 'जीएसटी सर्टिफ़िकेट',
+    AGREEMENT: 'अनुबंध', TDS_DECLARATION: 'टीडीएस घोषणा', OTHER: 'दस्तावेज़',
+  },
+  kn: {
+    RC: 'ಆರ್‌ಸಿ', FITNESS: 'ಫಿಟ್‌ನೆಸ್ ಪ್ರಮಾಣಪತ್ರ', PERMIT: 'ಪರ್ಮಿಟ್', INSURANCE: 'ವಿಮೆ', PUC: 'ಪಿಯುಸಿ ಪ್ರಮಾಣಪತ್ರ',
+    ROAD_TAX: 'ರಸ್ತೆ ತೆರಿಗೆ', DRIVING_LICENCE: 'ಚಾಲನಾ ಪರವಾನಗಿ', PAN: 'ಪ್ಯಾನ್ ಕಾರ್ಡ್', AADHAAR: 'ಆಧಾರ್', GST_CERTIFICATE: 'ಜಿಎಸ್‌ಟಿ ಪ್ರಮಾಣಪತ್ರ',
+    AGREEMENT: 'ಒಪ್ಪಂದ', TDS_DECLARATION: 'ಟಿಡಿಎಸ್ ಘೋಷಣೆ', OTHER: 'ದಾಖಲೆ',
+  },
+};

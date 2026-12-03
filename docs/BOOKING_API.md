@@ -12,13 +12,19 @@ default).
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /booking/auth/otp/request` | `{phone}` | `{sent: true}`. A six-digit code goes by SMS, valid 5 minutes. |
+| `POST /booking/auth/otp/request` | `{phone, language?}` | `{sent: true}`. A six-digit code goes by SMS, valid 5 minutes, in `language` (`en`, `hi`, `kn`) when given. |
 | `POST /booking/auth/otp/verify` | `{phone, code, name?, termsVersion?, language?}` | `{accessToken, refreshToken, expiresIn, user}` |
+| `GET /public/consent-texts/BOOKING_TERMS?lang=kn` | | `{purpose, version, language, title, text, languages}`: the terms to show (no login) |
+| `PUT /auth/me/language` | `{language}` (`en`, `hi`, `kn`, or `null` for the install's default) | the login, with `language` |
 
 - A number the platform has not seen becomes an **individual customer account** on its first sign-in. It must send
   `termsVersion`, the version of the terms and privacy notice the person accepted in the app; without it the answer
-  is `400 TERMS_REQUIRED` and the code is not used up, so the app can ask and send it again. The acceptance is kept
-  as a consent record.
+  is `400 TERMS_REQUIRED` and the code is not used up, so the app can ask and send it again. `termsVersion` must be
+  the current version from `GET /public/consent-texts/BOOKING_TERMS`; an older one gives `422 UNKNOWN_CONSENT_TEXT`,
+  again without using up the code. The acceptance is kept as a consent record, with the language it was shown in.
+- `language` (`en`, `hi`, `kn`) is the language the app was in: the new account's messages go in it. Without it they
+  go in the install's default language. The person can change it later with `PUT /auth/me/language`;
+  `GET /booking/me` shows it.
 - The answer to a request is the same whether or not the number is known. A number that belongs to a driver,
   supplier or staff login cannot book; its owner gets an SMS saying so, and verifying fails.
 - Wrong, expired or used codes give `401 INVALID_CREDENTIALS`; five wrong tries end the code. Requests are limited

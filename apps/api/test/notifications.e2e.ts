@@ -122,7 +122,7 @@ describe('notifications, SOS, geofence and detention', () => {
     await A.post('/alerts/scan').expect(201);
     const first = sentTo(owner.phone).filter((m) => m.startsWith('Reminder:'));
     expect(first).toHaveLength(1);
-    expect(first[0]).toMatch(/INSURANCE of vehicle MH12AB\d{4} expires in 6 day/);
+    expect(first[0]).toMatch(/Reminder: the insurance of MH12AB\d{4} expires in 6 day/);
     await A.post('/alerts/scan').expect(201);
     expect(sentTo(owner.phone).filter((m) => m.startsWith('Reminder:'))).toHaveLength(1);
 

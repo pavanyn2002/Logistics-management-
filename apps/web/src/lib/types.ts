@@ -10,6 +10,8 @@ export interface User {
   phone: string | null;
   role: Role;
   partyId: string | null;
+  /** The login's own language; null: its account's, else the install's default (task L20). */
+  language?: string | null;
 }
 
 export interface StaffUser extends User {
@@ -57,7 +59,8 @@ export interface Party {
   upiId: string | null;
   bankVerified: boolean;
   aadhaarLast4: string | null;
-  preferredLanguage: string;
+  /** null: the install's default language. */
+  preferredLanguage: string | null;
   status: RecordStatus;
   parentId: string | null;
   createdAt: string;

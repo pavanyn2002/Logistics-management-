@@ -1305,6 +1305,26 @@ a.tile:hover {
 .track-brand img {
   border-radius: 6px;
 }
+.track-lang {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line, #d0d5dd);
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.consent-text {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--brand);
+  background: rgba(0, 0, 0, 0.03);
+}
+.consent-text p {
+  margin: 6px 0 0;
+}
 .track-card {
   margin-bottom: 14px;
   padding: 16px;

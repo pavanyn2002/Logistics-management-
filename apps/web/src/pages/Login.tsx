@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../auth';
 import { api } from '../lib/api';
 import { RE, normalisePhone, phoneError } from '../lib/format';
+import { storedLang } from '../lib/i18n';
 import { Button, ErrorBanner, Notice, TextField, errs, useAction, useForm } from '../ui';
 
 type Mode = 'staff' | 'phone';
@@ -45,7 +46,7 @@ function PhoneLogin() {
   const [code, setCode] = useState('');
   const [codeTried, setCodeTried] = useState(false);
 
-  const request = useAction((p: string) => api.requestOtp(p), {
+  const request = useAction((p: string) => api.requestOtp(p, storedLang() ?? undefined), {
     onSuccess: (res) => {
       setSentTo(normalisePhone(phone));
       setDevCode(res.devCode ?? null);

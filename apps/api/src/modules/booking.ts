@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { OrderChannel, OrderPaymentMode, OrderStatus, Prisma, Role, ServiceType, User } from '@prisma/client';
-import { IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
@@ -9,6 +9,8 @@ import { bookingAccount } from './booking-account';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { orderIntakeRefusal, taxModeFor } from '../domain/channels';
+import { consentProblem } from '../domain/consent-texts';
+import { LANGUAGES, Language } from '../domain/languages';
 import { PINCODE } from '../domain/service-area';
 import { invoiceTaxFor } from '../domain/tax';
 import { AuthService, OtpService } from './auth';
@@ -27,6 +29,8 @@ const OTP_PER_IP = Number(process.env.RATE_LIMIT_OTP_PER_IP ?? 30);
 
 class BookingOtpRequestDto {
   @IsString() @Length(10, 15) phone: string;
+  /** The language the app is in: the code is sent in it. */
+  @IsOptional() @IsIn([...LANGUAGES]) language?: Language;
 }
 
 class BookingOtpVerifyDto {
@@ -36,7 +40,8 @@ class BookingOtpVerifyDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(160) name?: string;
   /** For a new account: the version of the terms and privacy notice the person accepted in the app. */
   @IsOptional() @IsString() @MinLength(1) @MaxLength(20) termsVersion?: string;
-  @IsOptional() @IsString() @Length(2, 5) language?: string;
+  /** The language the app was in when the terms were shown; messages to the account go in it. */
+  @IsOptional() @IsIn([...LANGUAGES]) language?: string;
 }
 
 class UpdateMeDto {
@@ -161,7 +166,7 @@ export class BookingService {
     return settings;
   }
 
-  async requestOtp(rawPhone: string) {
+  async requestOtp(rawPhone: string, language?: Language) {
     await this.openChannel();
     const phone = normalisePhone(rawPhone);
     if (!phone) throw new DomainError('BAD_PHONE', 'Enter a valid 10-digit mobile number', 400);
@@ -169,11 +174,11 @@ export class BookingService {
     // The answer is the same whatever the number is, so numbers cannot be probed; the owner of a partner number is
     // told by SMS why no code came.
     if (user && user.role !== Role.CUSTOMER) {
-      if (user.active) await this.notifier.send('PARTNER_NUMBER', phone);
+      if (user.active) await this.notifier.send('PARTNER_NUMBER', phone, {}, undefined, language);
       return { sent: true };
     }
     if (user && !user.active) return { sent: true };
-    const devCode = await this.otp.issue(phone, 'LOGIN', BOOKING_OTP_REF, 'BOOKING_CODE');
+    const devCode = await this.otp.issue(phone, 'LOGIN', BOOKING_OTP_REF, 'BOOKING_CODE', {}, language);
     return { sent: true, ...(devCode ? { devCode } : {}) };
   }
 
@@ -190,6 +195,12 @@ export class BookingService {
       if (!(await this.otp.verify(phone, 'LOGIN', BOOKING_OTP_REF, dto.code, { consume: false }))) throw this.invalid();
       throw new DomainError('TERMS_REQUIRED', 'A new account must accept the terms: send termsVersion', 400);
     }
+    // An app showing old terms: the person must see and accept the current ones. The code stays usable, as above.
+    const termsProblem = user ? null : consentProblem('BOOKING_TERMS', dto.termsVersion!);
+    if (termsProblem) {
+      if (!(await this.otp.verify(phone, 'LOGIN', BOOKING_OTP_REF, dto.code, { consume: false }))) throw this.invalid();
+      throw new DomainError('UNKNOWN_CONSENT_TEXT', termsProblem);
+    }
     if (!(await this.otp.verify(phone, 'LOGIN', BOOKING_OTP_REF, dto.code))) throw this.invalid();
     if (user) return this.auth.issueTokens(user);
 
@@ -198,10 +209,10 @@ export class BookingService {
         const name = dto.name?.trim() || 'Customer';
         // An individual is not GST-registered: no reverse charge, and each order's place of supply is its pickup state.
         const party = await tx.party.create({
-          data: { kind: 'PERSON', roles: ['CUSTOMER'], name, phone, status: 'ACTIVE', gstMode: 'FORWARD', preferredLanguage: dto.language ?? 'en' },
+          data: { kind: 'PERSON', roles: ['CUSTOMER'], name, phone, status: 'ACTIVE', gstMode: 'FORWARD', preferredLanguage: dto.language ?? null },
         });
         await tx.consent.create({ data: { partyId: party.id, purpose: 'BOOKING_TERMS', textVersion: dto.termsVersion!, language: dto.language ?? 'en' } });
-        return tx.user.create({ data: { phone, name, role: Role.CUSTOMER, partyId: party.id } });
+        return tx.user.create({ data: { phone, name, role: Role.CUSTOMER, partyId: party.id, language: dto.language ?? null } });
       });
       return this.auth.issueTokens(created);
     } catch (err) {
@@ -222,7 +233,7 @@ export class BookingService {
   async me(user: AuthUser) {
     const party = await this.account(user);
     const row = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
-    return { id: row.id, name: row.name, phone: row.phone, account: { id: party.id, name: party.name, kind: party.kind, status: party.status } };
+    return { id: row.id, name: row.name, phone: row.phone, language: row.language, account: { id: party.id, name: party.name, kind: party.kind, status: party.status } };
   }
 
   /** The person's own name; an individual's account takes it too, a company account keeps its own. */
@@ -433,7 +444,7 @@ export class BookingController {
   @HttpCode(200)
   @RateLimit({ name: 'booking-otp-req-ip', limit: OTP_PER_IP, windowSec: 600 }, { name: 'booking-otp-req-phone', limit: 3, windowSec: 600, by: 'body', field: 'phone' })
   requestOtp(@Body() dto: BookingOtpRequestDto) {
-    return this.booking.requestOtp(dto.phone);
+    return this.booking.requestOtp(dto.phone, dto.language);
   }
 
   @Public()

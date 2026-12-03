@@ -7,6 +7,8 @@ import { PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfig, CONFIG } from '../config';
+import { CONSENT_PURPOSES, consentProblem } from '../domain/consent-texts';
+import { LANGUAGES } from '../domain/languages';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { PresenceService } from './presence';
 
@@ -32,7 +34,8 @@ class PartyFields {
   @IsOptional() @Matches(IFSC_RE, { message: 'bankIfsc is not a valid IFSC' }) bankIfsc?: string;
   @IsOptional() @IsString() @MaxLength(80) upiId?: string;
   @IsOptional() @Matches(/^[0-9]{4}$/, { message: 'aadhaarLast4 must be the last 4 digits only' }) aadhaarLast4?: string;
-  @IsOptional() @IsString() @Length(2, 5) preferredLanguage?: string;
+  /** null: the install's default language. */
+  @IsOptional() @IsIn([...LANGUAGES]) preferredLanguage?: string | null;
   @IsOptional() @IsUUID() parentId?: string;
 }
 
@@ -53,9 +56,10 @@ class PartyQuery extends PageQuery {
   @IsOptional() @IsUUID() parentId?: string;
 }
 class ConsentDto {
-  @IsIn(['ONBOARDING', 'TRIP_TRACKING', 'PAYMENTS', 'MARKETING']) purpose: string;
+  /** Booking terms are agreed by the customer in the app, not recorded by staff. */
+  @IsIn(CONSENT_PURPOSES.filter((p) => p !== 'BOOKING_TERMS')) purpose: string;
   @IsString() @MaxLength(20) textVersion: string;
-  @IsString() @Length(2, 5) language: string;
+  @IsIn([...LANGUAGES]) language: string;
 }
 
 /** Never send encrypted or full account numbers to clients. */
@@ -158,6 +162,9 @@ export class PartiesService {
       if (typeof data.phone === 'string' && data.phone !== existing.phone) {
         await tx.user.updateMany({ where: { partyId: id }, data: { phone: data.phone } });
       }
+      if (dto.preferredLanguage !== undefined && party.kind === 'PERSON') {
+        await tx.user.updateMany({ where: { partyId: id }, data: { language: party.preferredLanguage } });
+      }
       return presentParty(party);
     });
   }
@@ -175,7 +182,10 @@ export class PartiesService {
   }
 
   async addConsent(id: string, dto: ConsentDto, userId: string) {
-    return this.prisma.consent.create({ data: { partyId: id, ...dto, capturedById: userId } });
+    const problem = consentProblem(dto.purpose, dto.textVersion);
+    if (problem) throw new DomainError('UNKNOWN_CONSENT_TEXT', problem);
+    if (!(await this.prisma.party.findUnique({ where: { id }, select: { id: true } }))) throw notFound('Party');
+    return this.prisma.consent.create({ data: { partyId: id, purpose: dto.purpose, textVersion: dto.textVersion, language: dto.language, capturedById: userId } });
   }
 
   async withdrawConsent(id: string, consentId: string) {

@@ -50,11 +50,12 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | CMP-1 | Rules as data | Done | `compliance.e2e` "relax a rule to a warning" |
 | CMP-2 | Pre-dispatch gate | Done | as SRC-5 |
 | CMP-3 | Expiry reminders | Done | Staff alerts and a message to the owner or driver at 30/15/7/1 days (`notifications.e2e`, `compliance.e2e`). Delivery depends on the SMS webhook. |
-| CMP-7 | Privacy: consent, access, erasure | Partial | Consent records, export and erasure work (`supply.e2e`). Consent text per language and in-app notices not built. |
+| CMP-7 | Privacy: consent, access, erasure | Partial | Consent records, export and erasure work (`supply.e2e`). Consent texts per purpose, versioned, in English, Hindi and Kannada (`GET /public/consent-texts/:purpose`); a consent is recorded only against the current text and a known language, and booking sign-up refuses old terms (`languages.e2e`, task L20). Not built: the in-app notice screens (L10, L12) and the lawyer's wording. |
 | SAF-1 | SOS button | Done | `notifications.e2e` "SOS raises a critical alert". Not wired to a vehicle panic button. |
 | CTL-1 | Live map of active trips | Not started | Trip list with last position; no map (needs a maps provider). |
 | CTL-2 | Exception queue | Partial | Alerts list with acknowledge/resolve and a banner for critical alerts on every staff page; no owner or escalation. |
-| CTL-3 | Notifications (task L15) | Partial | SMS and WhatsApp through one provider per install (test provider; generic HTTPS gateway for any vendor), every message logged with retries, WhatsApp-to-SMS fallback, signed delivery reports and staff retry; web push to drivers (new offers and trips) and customers (order progress). `messaging.e2e` (17 tests), `messaging.spec` (12). Not built: a named vendor adapter (MSG91, Gupshup, WhatsApp Cloud API: needs the client's account and DLT templates), the apps' push prompt and service worker (L10, L12), Hindi and Kannada (L20). See `docs/MESSAGING.md`. |
+| CTL-3 | Notifications (task L15) | Partial | SMS and WhatsApp through one provider per install (test provider; generic HTTPS gateway for any vendor), every message logged with retries, WhatsApp-to-SMS fallback, signed delivery reports and staff retry; web push to drivers (new offers and trips) and customers (order progress). `messaging.e2e` (17 tests), `messaging.spec` (12). Not built: a named vendor adapter (MSG91, Gupshup, WhatsApp Cloud API: needs the client's account and DLT templates), the apps' push prompt and service worker (L10, L12). Hindi and Kannada: CTL-7. See `docs/MESSAGING.md`. |
+| CTL-7 | Languages (task L20) | Partial | English, Hindi and Kannada: SMS, WhatsApp and push in each person's language (their own choice, else their account's, else the install default), English when the provider has no template in that language, SOS always English; every login can choose (`PUT /auth/me/language`); the driver app and the public tracking page in all three. `languages.e2e` (21 tests), `languages.spec` (13), web `i18n.test` (5). Not built: the booking app (L10), the native driver app (L12); the staff console stays English. ⚠ Translations are drafts for a native speaker. See `docs/MESSAGING.md` §7. |
 | CTL-5 | Masked calling (task L15b) | Partial | Driver and customer or consignee call each other through the install's virtual number while the trip is in progress: call buttons (bridge) for the trip's driver and booking customers, and dialling in (the consignee finds the number on the tracking page); calls logged with masked numbers, recording off unless switched on with a spoken notice. Test provider and a generic HTTPS voice gateway. `voice.e2e` (15 tests), `voice.spec` (11). Not built: a named provider adapter (Exotel, Knowlarity: needs the client's account and virtual number), the apps' call buttons (L10, L11, L12). See `docs/VOICE.md`. |
 | CTL-4 | Customer milestone notifications | Partial | Dispatched (with tracking link) and delivered messages (`notifications.e2e`). No "vehicle placed" or "delayed" message. |
 | ANL-1 | Operational dashboard | Partial | Counts and month totals; no on-time or detention metrics. |
@@ -109,24 +110,23 @@ Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1; the re
 gig-worker and carriage rules; sources in `docs/COMPLIANCE.md` §0.5a). In this order; each is one task for the
 ship-task skill (owner, 3 Dec 2026):
 
-1. (Built 3 Dec 2026: L15 SMS, WhatsApp and push; L15b masked calling.)
-2. **L20 — Languages**: English, Hindi, Kannada (CTL-7, CMP-7).
-3. **L21 — Trip safeguards**: pickup code, refusing arrival check, preset messages, failed delivery, drop change
+1. (Built 3 Dec 2026: L15 SMS, WhatsApp and push; L15b masked calling. Built 4 Dec 2026: L20 languages.)
+2. **L21 — Trip safeguards**: pickup code, refusing arrival check, preset messages, failed delivery, drop change
    (TRP-11 to TRP-15).
-4. **L22 — Booking rules**: cancellation fee with the matching operator-cancel credit, duplicate guard, restricted
+3. **L22 — Booking rules**: cancellation fee with the matching operator-cancel credit, duplicate guard, restricted
    goods, declared value and liability cap, consumer-rule details (FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12).
-5. **L23 — Customer help desk and damage claims** (CTL-6, SAF-6).
-6. **L24 — Karnataka gig-worker duties** (GIG-2), with placeholder wording until the lawyer confirms it.
+4. **L23 — Customer help desk and damage claims** (CTL-6, SAF-6).
+5. **L24 — Karnataka gig-worker duties** (GIG-2), with placeholder wording until the lawyer confirms it.
    Then **L12 — native Android driver app** (owner, 3 Dec 2026: build it now; only publishing waits for the Play
    Console account), once the driver-side server work above is in.
-7. **L11 — console screens** for all of the above, **L10 — customer booking web app**, **L19 — install kit**.
-8. **L16 payments, L17 Mappls, L18 Porter** against test providers; then **L25 queued next job** and **L26 demo mode**.
-9. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
+6. **L11 — console screens** for all of the above, **L10 — customer booking web app**, **L19 — install kit**.
+7. **L16 payments, L17 Mappls, L18 Porter** against test providers; then **L25 queued next job** and **L26 demo mode**.
+8. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
    `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured. See `docs/BUNDLE.md`.
-10. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
-    businesses, owner, 2 Dec 2026; platforms poll meanwhile), publishing **L12** (Play Console), **L14** Karnataka rule
-    pack (lawyer), the SMS vendor account and DLT registration (L15 live), and the live checks of Borzo and the other
-    providers.
+9. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
+   businesses, owner, 2 Dec 2026; platforms poll meanwhile), publishing **L12** (Play Console), **L14** Karnataka rule
+   pack (lawyer), the SMS vendor account and DLT registration (L15 live), and the live checks of Borzo and the other
+   providers.
 
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 
@@ -278,6 +278,14 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 74 | Review of L15b | Bridged calls could be recorded with no notice | The notice was sent only on dialled-in calls | The bridge request carries `announce` when recording is on; `voice.e2e` (checked to fail without the fix) |
 | 75 | Review of L15b | A reused call id from another number got the first caller's connection; a matched caller could ring a driver without limit | The repeat check looked at the id only; no limit on dialling in | Same number only; 30 calls an hour a number. `voice.e2e` (each checked to fail without the fix) |
 | 76 | Review of L15b | Unanswered calls reported "completed" with no length got an answered time; operations staff could open recordings; deleting a trip with calls would fail on a constraint | Answered meant any completion; the link was shown to every log reader; the trip link was set to clear on delete | Answered needs a length; links for admins only; calls keep their trip. `voice.e2e` (the first two checked to fail without the fix) |
+| 77 | Review of L20 | Every party created before L20 would have switched to Hindi messages | The old column default and the staff form put `hi` on every new party, though no message ever used it | The migration clears the stored languages (the install default applies); checked by hand on the test database (the old row went from `hi` to unset) |
+| 78 | Review of L20 | A Hindi or Kannada SMS or push opened the tracking page in English | The tracking link was built before the language was known | `localParams` adds `?lang=` to the link for the text, the provider's parameters and the push link; `languages.e2e` (checked to fail without the fix) |
+| 79 | Review of L20 | A new customer's sign-in code ignored the app's language | Code requests took no language | Both code requests take `language`; `languages.e2e` (checked to fail without the fix) |
+| 80 | Review of L20 | Staff changing a driver's language had no effect once the driver had chosen one | The login's own choice comes first, and staff edits changed only the party | Staff edits to an individual's language change their logins too; `languages.e2e` (checked to fail without the fix) |
+| 81 | Review of L20 | A language chosen offline, or on the phone before L20, was undone at the next start | The app always took the account's saved language at sign-in | An unsaved or older device choice is saved first; saves run one after another; the signed-in user is updated after a save |
+| 82 | Review of L20 | Document reminders read "अनुस्मारक: vehicle KA01… का INSURANCE…" | The English word "vehicle" and the raw document code went into every language | Reminders get the vehicle number and the document code, named per language; `languages.e2e`, `notifications.e2e` (checked to fail without the fix) |
+| 83 | Review of L20 | A Hindi text could go out with the English DLT template id; a `KIND.en` key was accepted and ignored | The gateway fell back to the English entry | Only the message's own language entry is used; `.en` keys are refused; `languages.spec` (checked to fail without the fix) |
+| 84 | Review of L20 | The staff message log did not show the language; the tracking page showed English times | Not added to the log view; times used fixed English formatting | `language` in `GET /messages`; times in the page's language (`i18n.test`); `languages.e2e` (checked to fail without the fix) |
 | 28 | Review of L5 | Per-number code limits could be escaped by writing the number differently (`+91 …`, `0…`), letting someone flood a phone with SMS | The limit counted the raw text | `auth.e2e` "counts a number the same however it is written…" (applies to the partner and booking sign-ins) |
 
 ## Gate history
@@ -300,3 +308,4 @@ One line per run of `npm run verify` at the end of a task.
 | 3 Dec 2026 | L9 (on `bce4008`) | PASSED, 14 of 14 steps | API: 140 unit tests (15 new in `carriers.spec`: Borzo against a fake server, the test carrier refused in production) and 191 end-to-end tests (19 new in `carriers.e2e`). Run three times: after the build, after the review fixes (bug log 51–58), and after fixing two quote tests that failed every evening (bug 59). Twelve guards checked by mutation, all caught (the poll filter only after a test was added for it). One earlier run froze in the end-to-end step and left processes holding the database toolkit's engine file; they were stopped before the passing run. Borzo not yet run against a live account. |
 | 3 Dec 2026 | L15 (on `7a9c24a`) | PASSED, 14 of 14 steps | API: 152 unit tests (12 new in `messaging.spec`: the gateway against a fake server, wording of every kind, push hosts, VAPID and settings checks) and 208 end-to-end tests (17 new in `messaging.e2e`); the full end-to-end suite also run after the switch to message kinds (191 passed). The independent review found 12 issues (bug log 60–69); each fix has a test but the timing race (65). 26 guards checked by mutation, all caught (the disabled-provider report only after a test was added for it). Not yet run against a real SMS vendor. |
 | 3 Dec 2026 | L15b (on `2d011a0`) | PASSED, 14 of 14 steps | API: 163 unit tests (11 new in `voice.spec`: call rules, the voice gateway against a fake server, report reading) and 223 end-to-end tests (15 new in `voice.e2e`). The independent review found 15 issues, 7 of them defects (bug log 70–76: the caller's number shown to the person called, stale booking logins, carrier trips, late and early reports, recording notice on bridged calls, repeated call ids and repeat callers, answered times and recording links); the rest are documented. 31 guards checked by mutation, 30 caught; the survivor (skipping carrier trips in the lookup) is also covered by the fallback to the next trip. Not yet run against a real voice provider. |
+| 4 Dec 2026 | L20 (on `3ed298e`) | PASSED, 14 of 14 steps | API: 176 unit tests (13 new in `languages.spec`: every translation complete with the same parameters, per-language rendering, SOS in English, document names and tracking links per language, gateway language rules, consent catalogue) and 244 end-to-end tests (21 new in `languages.e2e`). Web: 41 unit tests (5 new in `i18n.test`) + browser journey. Run twice: after the build and after the review fixes. The independent review found 10 issues (bug log 77–84: existing parties switching to Hindi, tracking links, sign-in codes, staff edits overridden, offline choice undone, English words in reminders, the gateway falling back to the English template, log and page times). 36 API guards and 2 web guards checked by breaking each one (all caught; 3 tests tightened after the first run). Migration re-applied to the test database by reverting its columns and its migration row, not by editing checksums. |

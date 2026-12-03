@@ -103,6 +103,8 @@ export class AlertsService {
       const bucket = daysLeft <= 0 ? 0 : thresholds.find((t) => daysLeft <= t);
       if (bucket === undefined) continue;
       const who = d.vehicle ? `vehicle ${d.vehicle.regNo}` : (d.party?.name ?? 'party');
+      // To the person, in their language: the vehicle number or their name, and the document's code (named per language).
+      const subject = d.vehicle?.regNo ?? d.party?.name ?? '';
       const message = daysLeft <= 0 ? `${d.type} of ${who} has expired` : `${d.type} of ${who} expires in ${daysLeft} day(s)`;
       const related = { type: 'DOCUMENT', id: d.id };
       const isNew = await this.raise({
@@ -113,8 +115,8 @@ export class AlertsService {
       // Tell the person who can renew it, once per reminder step.
       const phone = d.vehicle?.owner.phone ?? d.party?.phone;
       if (isNew && phone && s.notifications.expiryReminders) {
-        if (daysLeft <= 0) await this.notifier.send('DOCUMENT_EXPIRED', phone, { document: d.type, subject: who }, related);
-        else await this.notifier.send('DOCUMENT_EXPIRING', phone, { document: d.type, subject: who, days: String(daysLeft) }, related);
+        if (daysLeft <= 0) await this.notifier.send('DOCUMENT_EXPIRED', phone, { document: d.type, subject }, related);
+        else await this.notifier.send('DOCUMENT_EXPIRING', phone, { document: d.type, subject, days: String(daysLeft) }, related);
       }
     }
 
