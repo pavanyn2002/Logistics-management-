@@ -104,8 +104,8 @@ are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-t
 9. **L10 — Customer booking web app with branding**; **L11 — console screens for the above**; **L19 — install kit**.
 10. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch `feat/logistics-platform-adapter` (2 Dec 2026): 22 unit tests, and an end-to-end contract test that passed against a running install of this platform at `a7b8de3`. Left: switch it to webhooks once L2 is configured for the marketplace. See `docs/BUNDLE.md`.
 11. Tasks that wait for an account or decision: L12 driver app (Play Console), L14 Karnataka rule pack (lawyer),
-    L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter. Status webhooks (L2) are built but each platform's URL
-    is configured only once the client confirms it with the business (owner, 2 Dec 2026).
+    L15 SMS/WhatsApp, L16 payments, L17 Mappls, L18 Porter. Status webhooks (L2) are not built yet: they wait until
+    the client confirms them with the businesses (owner, 2 Dec 2026); platforms poll for status meanwhile.
 
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 
