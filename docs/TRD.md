@@ -369,14 +369,14 @@ slice of it. Differences are deliberate simplifications, each reversible:
 | Backend | NestJS, modular monolith | Same. NestJS 11, one Nest module, one file per domain area in `src/modules`, pure rules in `src/domain` | Small codebase; split into Nest modules when files grow |
 | ORM | — | Prisma 6 with SQL migrations | Typed queries and reviewed migrations |
 | Geospatial | PostGIS, TimescaleDB | Plain PostgreSQL 16; latitude/longitude columns; location points in an ordinary table | No geofences or heavy telemetry yet |
-| Queues / workers | BullMQ workers, transactional outbox | In-process scheduled jobs (`@nestjs/schedule`) for alerts and clean-up; notifications sent inline | No slow integrations yet. Add the outbox with the first provider integration |
+| Queues / workers | BullMQ workers, transactional outbox | In-process scheduled jobs (`@nestjs/schedule`) for alerts and clean-up; messages are rows in `Message`, sent inline and retried by a 15-second worker in each replica (§16.12) | The message table is the queue for now; BullMQ when volumes need it |
 | Telemetry service | Separate ingest service | `POST /trips/:id/locations` on the API | Phone GPS only so far |
 | Web | Next.js | Vite + React single-page app served as static files by nginx | No server rendering needed; simpler to self-host |
 | Driver app | React Native, offline-first | Mobile web view inside the same web app, with a retrying location buffer | Fastest path to a usable pilot; native app is a later task |
 | Object storage | S3-compatible | Local Docker volume, included in backups | One VM |
 | Auth | Two-factor for staff | Password + rotating refresh tokens + lockouts; no second factor yet | Planned hardening task |
 | Rate limiting | "API gateway" | nginx per-address limits at the edge + Redis counters in the API (per user, per phone, per route) | See `docs/DEPLOY.md` §4 |
-| Integrations (§8) | Many | None connected. Notifications go to a webhook; document verification is manual | All need business accounts |
+| Integrations (§8) | Many | None connected. Messages go through a generic HTTPS gateway (§16.12); document verification is manual | All need business accounts |
 | Observability | OpenTelemetry, Grafana, Sentry | Container logs (rotated), `/health` endpoint, audit log table | Add when there is traffic to observe |
 | Versions | — | TypeScript 5.9, NestJS 11, Prisma 6 pinned (newer majors exist) | Stability first; upgrade as a separate tested task |
 
@@ -631,3 +631,26 @@ replica would not see, and cities as data.
   they created. Both are enforced in the query layer with tests, as for drivers and suppliers today.
 - Location data: collected only while a driver is online or on a trip; DPDP Rule 8(3) one-year log
   retention and the CERT-In 180-day in-India log rule shape the retention jobs (Compliance §5).
+
+### 16.12 Messaging and push (L15)
+
+**As built (L15, 3 Dec 2026).** `MessagingAccount` (one per adapter code, one enabled at a time: name, sealed
+config, sealed callback secret) and `Message` (kind, channel `SMS`/`WHATSAPP`/`PUSH`, the number or the login,
+sealed parameters, status `QUEUED` → `SENDING` → `SENT` → `DELIVERED` → `READ`, or `FAILED`; attempts, next try,
+expiry for one-time codes, provider id unique per provider, `fallbackOfId` unique so a WhatsApp message falls back
+to SMS once, the related trip, document or code). A CHECK constraint ties the recipient to the channel.
+`PushSubscription` keeps each browser (endpoint unique, keys) per login, ten at most.
+
+Adapters implement `MessagingProvider` (`src/messaging/types.ts`): `checkConfig`, `send` (a permanent or temporary
+`MessagingError`), `verifyWebhook`, `parseWebhook`. This build carries the test provider (`mock`, refused in
+production) and `webhook`, a generic HTTPS gateway for any vendor (`docs/MESSAGING.md` §2). Wording lives in
+`src/messaging/templates.ts`, one entry per kind with its parameters; the text matches what the call sites sent
+before.
+
+`Notifier.send(kind, phone, params, related)` never throws: it writes the row already claimed and sends once; a
+temporary failure re-queues on `retryMinutes`, a permanent one or the last attempt fails (WhatsApp then falls back).
+`runDue` (every 15 s, each replica) claims due rows with a conditional update, frees rows stuck in `SENDING` for
+over 2 minutes (push ones are closed as failed), and purges rows past `retentionDays`. Delivery reports move status
+forward only. Web push goes through `web-push` with the install's VAPID keys, only to the browser push services'
+hosts; a gone browser (404/410) is forgotten. Settings group `messaging`; routes and contracts in
+`docs/MESSAGING.md`.

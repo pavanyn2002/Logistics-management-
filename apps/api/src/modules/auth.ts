@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Ip, Post, UnauthorizedException } from '@nestjs/common';
 import { OtpPurpose, Role, User } from '@prisma/client';
-import { IsEmail, IsString, Length, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, Length, MaxLength, MinLength } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { AnyUser, AuthUser, CurrentUser, Public, signAccessToken } from '../common/auth';
 import { hashPassword, randomOtp, randomToken, safeEqual, sha256, verifyPassword } from '../common/crypto';
@@ -10,6 +10,9 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit, RateLimiter } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { Notifier } from './notify';
+
+/** The messages that carry a one-time code. */
+type CodeKind = 'LOGIN_CODE' | 'BOOKING_CODE' | 'DELIVERY_CODE';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
@@ -23,7 +26,7 @@ export class OtpService {
   ) {}
 
   /** Creates a one-time code, invalidating earlier ones for the same phone, purpose and reference. */
-  async issue(phone: string, purpose: OtpPurpose, refId: string, messageFor: (code: string) => string): Promise<string | undefined> {
+  async issue(phone: string, purpose: OtpPurpose, refId: string, kind: CodeKind, params: Record<string, string> = {}): Promise<string | undefined> {
     const code = randomOtp();
     await this.prisma.$transaction([
       this.prisma.otpChallenge.updateMany({ where: { phone, purpose, refId, consumedAt: null }, data: { consumedAt: new Date() } }),
@@ -31,7 +34,7 @@ export class OtpService {
         data: { phone, purpose, refId, codeHash: sha256(`${phone}:${purpose}:${refId}:${code}`), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
       }),
     ]);
-    await this.notifier.send(phone, messageFor(code));
+    await this.notifier.send(kind, phone, { ...params, code }, { type: 'OTP', id: purpose });
     return this.config.otpDevEcho ? code : undefined;
   }
 
@@ -103,9 +106,11 @@ export class AuthService {
     return this.issueTokens(row.user, row.familyId);
   }
 
-  async logout(refreshToken: string) {
+  /** Ends the session; with `pushEndpoint`, this browser also stops getting the login's push notifications. */
+  async logout(refreshToken: string, pushEndpoint?: string) {
     const row = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(refreshToken) } });
     if (row) await this.prisma.refreshToken.updateMany({ where: { familyId: row.familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (row && pushEndpoint) await this.prisma.pushSubscription.deleteMany({ where: { endpoint: pushEndpoint, userId: row.userId } });
     return { ok: true };
   }
 
@@ -115,7 +120,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { phone } });
     // Same answer whether or not the number is registered, so numbers cannot be probed.
     if (!user || !user.active || (user.role !== Role.DRIVER && user.role !== Role.SUPPLIER)) return { sent: true };
-    const devCode = await this.otp.issue(phone, 'LOGIN', '', (code) => `${code} is your login code. It is valid for 5 minutes. Do not share it.`);
+    const devCode = await this.otp.issue(phone, 'LOGIN', '', 'LOGIN_CODE');
     return { sent: true, ...(devCode ? { devCode } : {}) };
   }
 
@@ -152,6 +157,9 @@ class LoginDto {
 }
 class RefreshDto {
   @IsString() @Length(20, 200) refreshToken: string;
+}
+class LogoutDto extends RefreshDto {
+  @IsOptional() @IsString() @Length(10, 1000) pushEndpoint?: string;
 }
 class OtpRequestDto {
   @IsString() @Length(10, 15) phone: string;
@@ -196,8 +204,8 @@ export class AuthController {
   @Public()
   @Post('logout')
   @HttpCode(200)
-  logout(@Body() dto: RefreshDto) {
-    return this.auth.logout(dto.refreshToken);
+  logout(@Body() dto: LogoutDto) {
+    return this.auth.logout(dto.refreshToken, dto.pushEndpoint);
   }
 
   @Public()

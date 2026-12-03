@@ -55,18 +55,22 @@ a private network. Do not put real data on it: logins and one-time codes would t
 
 Drivers, agencies and consignees receive 6-digit codes by SMS or WhatsApp. The same channel carries
 trip assignment, dispatch and delivery messages, document-expiry reminders and SOS alerts to your
-control room (set its number in Admin → Settings → company). The platform does not
-bundle a provider; it calls a webhook you control:
-
-```
-POST $NOTIFY_WEBHOOK_URL
-Authorization: Bearer $NOTIFY_WEBHOOK_TOKEN
-{"to": "9876543210", "message": "123456 is your login code. ..."}
-```
+control room (set its number in Admin → Settings → company). The platform sends through a
+gateway you control: an admin sets it up with `PUT /api/v1/messaging/providers/webhook` (address,
+token, DLT template ids, callback secret for delivery reports). `docs/MESSAGING.md` has the
+request your adapter receives, delivery reports, retries and the message log.
 
 Point it at a small adapter for your SMS gateway (the gateway needs your DLT-registered sender ID
-and templates — see `docs/COMPLIANCE.md` §5). Set both values in `deploy/.env` and run
-`docker compose up -d api`. Until this is configured, staff can log in but drivers cannot.
+and templates — see `docs/COMPLIANCE.md` §5). The original set-up, `NOTIFY_WEBHOOK_URL` and
+`NOTIFY_WEBHOOK_TOKEN` in `deploy/.env`, still works when no provider is set up in the console
+(SMS only; `to` now carries the country code). Until one of them is configured, staff can log in
+but drivers cannot: each message is logged as failed.
+
+**Push notifications** (drivers' new offers and trips, customers' order progress) need a VAPID key
+pair: run `npx web-push generate-vapid-keys`, put `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and
+`VAPID_SUBJECT` (`mailto:` your operations address) in `deploy/.env`, and restart the API. Keep the
+private key secret and do not change the pair later: browsers subscribed with the old key stop
+receiving pushes until they subscribe again.
 
 ## 4. Rate limiting
 

@@ -69,6 +69,12 @@ export interface AppSettings {
   /** Waiting time allowed at each end before detention becomes billable. Set these from your contracts. */
   detention: { freeHoursPickup: number; freeHoursDrop: number };
   notifications: { milestones: boolean; expiryReminders: boolean };
+  /**
+   * Text messages and push (PRD CTL-3). WhatsApp first falls back to SMS; one-time codes go by SMS unless
+   * `codesOverWhatsapp`. A message that fails for a temporary reason is tried again after each `retryMinutes` step, up
+   * to `maxAttempts`. The message log is kept for `retentionDays` (it holds phone numbers).
+   */
+  messaging: { whatsappFirst: boolean; codesOverWhatsapp: boolean; maxAttempts: number; retryMinutes: number[]; retentionDays: number; push: boolean };
   /** Which order channels accept new orders (PRD CHN-1). Booking and upload take effect when those channels are built. */
   channels: { consoleEnabled: boolean; apiEnabled: boolean; bookingEnabled: boolean; uploadEnabled: boolean };
   /** Which service types this install sells (PRD SVC-1). */
@@ -99,6 +105,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
+  messaging: { whatsappFirst: false, codesOverWhatsapp: false, maxAttempts: 3, retryMinutes: [1, 5, 15], retentionDays: 90, push: true },
   channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
   serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
 };
@@ -129,6 +136,8 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'dispatch.maxOffers': { min: 1, max: 100 },
   'dispatch.searchMinutes': { min: 1, max: 240 },
   'dispatch.retrySec': { min: 5, max: 300 },
+  'messaging.maxAttempts': { min: 1, max: 10 },
+  'messaging.retentionDays': { min: 7, max: 3650 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };
@@ -147,6 +156,17 @@ export function settingGroupProblem(group: string, values: Record<string, unknow
     if (steps.some((m, i) => i > 0 && m <= steps[i - 1])) return 'radiusStepsM must grow step by step';
     if (!values.driversFirst && !values.carrierFallback) return 'driversFirst can be off only with carrierFallback on, or orders would go nowhere';
     if (values.carrierCode !== '' && !/^[a-z0-9-]{2,30}$/.test(String(values.carrierCode))) return 'carrierCode is a carrier code, such as borzo, or empty';
+  }
+  if (group === 'company' && values.controlRoomPhone) {
+    // The rule of normalisePhone: SOS alerts go by SMS, so a landline would never be told.
+    const digits = String(values.controlRoomPhone).replace(/\D/g, '');
+    const ten = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
+    if (!/^[6-9]\d{9}$/.test(ten)) return 'controlRoomPhone must be a 10-digit mobile number (SOS alerts go by SMS)';
+  }
+  if (group === 'messaging') {
+    const steps = values.retryMinutes as number[];
+    if (steps.length < 1 || steps.length > 6) return 'retryMinutes needs 1 to 6 steps';
+    if (steps.some((m) => !Number.isInteger(m) || m < 1 || m > 1440)) return 'retryMinutes steps are whole minutes from 1 to 1,440';
   }
   return null;
 }

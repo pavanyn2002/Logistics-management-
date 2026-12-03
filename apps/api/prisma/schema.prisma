@@ -34,6 +34,7 @@ model User {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   refreshTokens RefreshToken[]
+  pushSubscriptions PushSubscription[]
 
   @@index([partyId])
 }
@@ -1147,4 +1148,81 @@ model AuditLog {
 
   @@index([actorId, createdAt])
   @@index([createdAt])
+}
+
+// ---------- Messaging (PRD CTL-3; task L15) ----------
+
+enum MessageChannel {
+  SMS
+  WHATSAPP
+  PUSH
+}
+
+enum MessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+/// The SMS and WhatsApp provider of this install; at most one is switched on. Config and callback secret encrypted.
+model MessagingAccount {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  name             String
+  enabled          Boolean  @default(false)
+  configEnc        String
+  webhookSecretEnc String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+/// Every message sent, one row per channel tried. Parameters are encrypted (they can hold one-time codes).
+model Message {
+  id            String         @id @default(uuid())
+  kind          String
+  channel       MessageChannel
+  /// 10-digit mobile number for SMS and WhatsApp; null for push.
+  toPhone       String?
+  userId        String?
+  paramsEnc     String
+  status        MessageStatus  @default(QUEUED)
+  attempts      Int            @default(0)
+  nextAttemptAt DateTime?
+  /// One-time codes are useless after this, so they are not retried.
+  expiresAt     DateTime?
+  providerCode  String?
+  providerRef   String?
+  lastError     String?
+  fallbackOfId  String?        @unique
+  fallbackOf    Message?       @relation("MessageFallback", fields: [fallbackOfId], references: [id], onDelete: SetNull)
+  fallback      Message?       @relation("MessageFallback")
+  relatedType   String?
+  relatedId     String?
+  createdAt     DateTime       @default(now())
+  sentAt        DateTime?
+  deliveredAt   DateTime?
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([providerCode, providerRef])
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+  @@index([toPhone, createdAt])
+}
+
+/// A browser's Web Push subscription for one login.
+model PushSubscription {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  @@index([userId])
 }

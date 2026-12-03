@@ -9,6 +9,7 @@ import { CarrierAdapter, CarrierConfig, CarrierError, CarrierJob, CarrierState, 
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { decryptField, encryptField, randomToken } from '../common/crypto';
 import { DomainError, notFound } from '../common/errors';
+import { maskCredentials } from '../common/mask';
 import { lockOrder } from '../common/order-lock';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
@@ -108,9 +109,7 @@ export class CarriersService {
   }
 
   private view(acc: CarrierAccount) {
-    const config = this.configOf(acc);
-    // Credentials never leave the server; staff see the last four characters to recognise them.
-    const shown = Object.fromEntries(Object.entries(config).map(([k, v]) => [k, /token|secret|key|password/i.test(k) && typeof v === 'string' ? `…${v.slice(-4)}` : v]));
+    const shown = maskCredentials(this.configOf(acc));
     return { code: acc.code, name: acc.name, enabled: acc.enabled, partyId: acc.partyId, config: shown, hasWebhookSecret: !!acc.webhookSecretEnc, updatedAt: acc.updatedAt };
   }
 

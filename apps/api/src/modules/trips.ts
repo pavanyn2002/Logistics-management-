@@ -10,8 +10,10 @@ import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
 import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, nextStatuses } from '../domain/trip-state';
+import { renderMessage } from '../messaging/templates';
 import { OtpService } from './auth';
 import { Notifier } from './notify';
+import { PushService } from './push';
 import { SettingsService } from './settings';
 
 type Tx = Prisma.TransactionClient;
@@ -73,6 +75,7 @@ export class TripsService {
     private readonly settings: SettingsService,
     private readonly otp: OtpService,
     private readonly notifier: Notifier,
+    private readonly push: PushService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -94,16 +97,22 @@ export class TripsService {
       if (!trip) return;
       const regNo = vehicleLabel(trip);
       const o = trip.order;
-      const link = this.config.publicBaseUrl ? ` Track: ${this.config.publicBaseUrl}/track/${trip.trackingToken}` : '';
-      if (milestone === 'ASSIGNED' && trip.driver?.phone) {
-        await this.notifier.send(trip.driver.phone, `Trip ${trip.tripNo}: ${o.pickupCity} to ${o.dropCity}, vehicle ${regNo}. Report at ${o.pickupName} by ${TripsService.when(trip.plannedStartAt)}.`);
+      const trackUrl = this.config.publicBaseUrl ? `${this.config.publicBaseUrl}/track/${trip.trackingToken}` : '';
+      const related = { type: 'TRIP', id: trip.id };
+      if (milestone === 'ASSIGNED' && trip.driverId) {
+        const params = { tripNo: trip.tripNo, from: o.pickupCity, to: o.dropCity, vehicle: regNo, pickupName: o.pickupName, reportBy: TripsService.when(trip.plannedStartAt) };
+        if (trip.driver?.phone) await this.notifier.send('TRIP_ASSIGNED', trip.driver.phone, params, related);
+        this.push.later(await this.push.loginsOf(trip.driverId, [Role.DRIVER, Role.SUPPLIER]), 'TRIP_ASSIGNED', params, '/driver');
       }
       if (milestone === 'IN_TRANSIT') {
-        const text = `Consignment ${trip.lrNumber ?? trip.tripNo} from ${o.pickupCity} is on its way in vehicle ${regNo}. Expected by ${TripsService.when(trip.plannedEndAt)}.${link}`;
-        for (const to of new Set([o.consigneePhone, o.customer.phone].filter((p): p is string => !!p))) await this.notifier.send(to, text);
+        const params = { consignment: trip.lrNumber ?? trip.tripNo, from: o.pickupCity, vehicle: regNo, expectedBy: TripsService.when(trip.plannedEndAt), trackUrl };
+        for (const to of new Set([o.consigneePhone, o.customer.phone].filter((p): p is string => !!p))) await this.notifier.send('IN_TRANSIT', to, params, related);
+        this.push.later(await this.push.loginsOf(o.customerId, [Role.CUSTOMER]), 'IN_TRANSIT', params, trackUrl || null);
       }
-      if (milestone === 'POD_VERIFIED' && o.customer.phone) {
-        await this.notifier.send(o.customer.phone, `Delivered: order ${o.orderNo} (${o.pickupCity} to ${o.dropCity}), consignment ${trip.lrNumber ?? trip.tripNo}. Proof of delivery is available in your account.`);
+      if (milestone === 'POD_VERIFIED') {
+        const params = { orderNo: o.orderNo, from: o.pickupCity, to: o.dropCity, consignment: trip.lrNumber ?? trip.tripNo };
+        if (o.customer.phone) await this.notifier.send('DELIVERED', o.customer.phone, params, related);
+        this.push.later(await this.push.loginsOf(o.customerId, [Role.CUSTOMER]), 'DELIVERED', params, null);
       }
     } catch {
       /* the notifier logs its own failures */
@@ -244,7 +253,8 @@ export class TripsService {
     if (!ACTIVE_TRIP_STATUSES.includes(trip.status)) throw new DomainError('TRIP_NOT_ACTIVE', 'SOS is available during an active trip', 409);
     const full = await this.prisma.trip.findUniqueOrThrow({ where: { id }, include: { vehicle: { select: { regNo: true } }, driver: { select: { name: true, phone: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true } } } });
     const where = dto.lat !== undefined && dto.lng !== undefined ? ` Location: https://www.google.com/maps?q=${dto.lat},${dto.lng}` : full.lastLat != null ? ` Last known: https://www.google.com/maps?q=${full.lastLat},${full.lastLng}` : '';
-    const message = `SOS from ${full.driver?.name ?? full.carrierBooking?.courierName ?? 'the carrier'} (${full.driver?.phone ?? 'no phone'}), vehicle ${vehicleLabel(full)}, trip ${trip.tripNo}.${dto.note ? ' ' + dto.note : ''}${where}`;
+    const sosParams = { who: full.driver?.name ?? full.carrierBooking?.courierName ?? 'the carrier', phone: full.driver?.phone ?? 'no phone', vehicle: vehicleLabel(full), tripNo: trip.tripNo, note: dto.note ?? '', where };
+    const message = renderMessage('SOS', sosParams);
     await this.prisma.tripEvent.create({ data: { tripId: id, type: 'SOS', lat: dto.lat, lng: dto.lng, note: dto.note ?? null, actorId: user.id } });
     // One open alert per two minutes per trip, so a panicked driver tapping repeatedly does not flood the queue.
     await this.prisma.alert.createMany({
@@ -252,7 +262,7 @@ export class TripsService {
       skipDuplicates: true,
     });
     const phone = (await this.settings.get()).company.controlRoomPhone;
-    const sent = phone ? await this.notifier.send(phone, message) : false;
+    const sent = phone ? await this.notifier.send('SOS', phone, sosParams, { type: 'TRIP', id }) : false;
     return { ok: true, controlRoomNotified: sent };
   }
 
@@ -312,7 +322,7 @@ export class TripsService {
     if (trip.status !== 'AT_DROP' && trip.status !== 'UNLOADED') throw new DomainError('NOT_AT_DROP', 'The vehicle must be at the drop point first', 409);
     const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } });
     if (!order.consigneePhone) throw new DomainError('NO_CONSIGNEE_PHONE', 'No consignee mobile number on the order; upload a photo of the signed POD instead');
-    const devCode = await this.otp.issue(order.consigneePhone, 'POD', id, (code) => `Delivery code for ${trip.tripNo}: ${code}. Share it with the driver only after you receive the goods.`);
+    const devCode = await this.otp.issue(order.consigneePhone, 'POD', id, 'DELIVERY_CODE', { tripNo: trip.tripNo });
     return { sent: true, to: `******${order.consigneePhone.slice(-4)}`, ...(devCode ? { devCode } : {}) };
   }
 

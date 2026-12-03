@@ -168,11 +168,11 @@ export class BookingService {
     // The answer is the same whatever the number is, so numbers cannot be probed; the owner of a partner number is
     // told by SMS why no code came.
     if (user && user.role !== Role.CUSTOMER) {
-      if (user.active) await this.notifier.send(phone, 'This number has a partner login, so it cannot sign in to book. Use another number.');
+      if (user.active) await this.notifier.send('PARTNER_NUMBER', phone);
       return { sent: true };
     }
     if (user && !user.active) return { sent: true };
-    const devCode = await this.otp.issue(phone, 'LOGIN', BOOKING_OTP_REF, (code) => `${code} is your booking code. It is valid for 5 minutes. Do not share it.`);
+    const devCode = await this.otp.issue(phone, 'LOGIN', BOOKING_OTP_REF, 'BOOKING_CODE');
     return { sent: true, ...(devCode ? { devCode } : {}) };
   }
 

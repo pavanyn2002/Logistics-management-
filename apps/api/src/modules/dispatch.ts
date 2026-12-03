@@ -16,6 +16,7 @@ import { lockOrder } from '../common/order-lock';
 import { SettingsService } from './settings';
 import { SourcingService } from './sourcing';
 import { CarriersService } from './carriers';
+import { PushService } from './push';
 import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
@@ -75,12 +76,23 @@ export class DispatchService {
     private readonly trips: TripsService,
     private readonly realtime: RealtimeService,
     private readonly carriers: CarriersService,
+    private readonly push: PushService,
   ) {}
 
   /** Tells the console the search moved, and each driver whose offer changed (after the change has committed). */
   private async hint(orderId: string, status: DispatchStatus | null, offers: OfferNews[]) {
     if (status) await this.realtime.publish(['staff'], 'dispatch', { orderId, status });
     for (const o of offers) await this.realtime.publish([`party:${o.driverId}`], 'offer', { offerId: o.id, status: o.status });
+    // A driver whose app is closed hears of a new offer by push (the live stream reaches only an open app).
+    for (const o of offers.filter((x) => x.status === 'OFFERED')) await this.pushOffer(o);
+  }
+
+  private async pushOffer(o: OfferNews) {
+    const offer = await this.prisma.driverOffer.findUnique({ where: { id: o.id }, include: { order: { select: { pickupCity: true, dropCity: true } } } });
+    if (!offer) return;
+    const earning = `Rs ${(offer.earningPaise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+    const users = await this.push.loginsOf(o.driverId, [Role.DRIVER, Role.SUPPLIER]);
+    this.push.later(users, 'NEW_OFFER', { from: offer.order.pickupCity, to: offer.order.dropCity, earning }, '/driver');
   }
 
   // ---------- the engine ----------

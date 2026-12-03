@@ -4,7 +4,7 @@ import { Observable, tap } from 'rxjs';
 import type { ApiClientPrincipal, AuthUser } from './auth';
 import { PrismaService } from './prisma.service';
 
-const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret', 'authToken', 'webhookSecret', 'token', 'clientSecret']);
+const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret', 'authToken', 'webhookSecret', 'token', 'clientSecret', 'p256dh', 'auth', 'endpoint', 'pushEndpoint']);
 
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== 'object' || depth > 4) return value;
@@ -28,7 +28,8 @@ export class AuditInterceptor implements NestInterceptor {
     // High-volume telemetry is not an auditable business action.
     if (req.path.endsWith('/locations')) return next.handle();
     // Carrier status callbacks are stored with their booking (CarrierEvent), and carry the carrier's rider details.
-    if (/\/carriers\/[^/]+\/webhook$/.test(req.path)) return next.handle();
+    // (Setting up the messaging provider called "webhook", PUT messaging/providers/webhook, is audited.)
+    if (/\/(carriers|messaging)\/(?!providers\/)[a-z0-9-]+\/webhook$/.test(req.path)) return next.handle();
 
     const write = (statusCode: number) => {
       this.prisma.auditLog

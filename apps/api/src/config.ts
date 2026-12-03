@@ -15,6 +15,8 @@ export interface AppConfig {
   /** Public address of the web app, used to build tracking links in messages. */
   publicBaseUrl: string;
   rateLimit: { globalPerMin: number; platformPerKeyPerMin: number; enabled: boolean };
+  /** Web Push keys (VAPID); without them push is off. Generate once per install: `npx web-push generate-vapid-keys`. */
+  vapid: { publicKey: string; privateKey: string; subject: string } | null;
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -39,6 +41,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (nodeEnv === 'production' && /change-me|dev-only/i.test(jwtSecret)) {
     throw new Error('JWT_SECRET looks like a placeholder; generate a real one');
   }
+  const vapidSet = [env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY].filter(Boolean).length;
+  if (vapidSet === 1) throw new Error('Set both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY, or neither');
+  if (vapidSet === 2 && !/^(mailto:|https:\/\/)/.test(env.VAPID_SUBJECT ?? '')) {
+    throw new Error('VAPID_SUBJECT must be a mailto: or https:// address when push is set up');
+  }
   return {
     env: nodeEnv,
     port: Number(env.PORT ?? 3000),
@@ -59,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       platformPerKeyPerMin: Number(env.RATE_LIMIT_PLATFORM_PER_MIN ?? 300),
       enabled: env.RATE_LIMIT_ENABLED !== 'false',
     },
+    vapid: vapidSet === 2 ? { publicKey: env.VAPID_PUBLIC_KEY!, privateKey: env.VAPID_PRIVATE_KEY!, subject: env.VAPID_SUBJECT! } : null,
   };
 }
 

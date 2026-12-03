@@ -54,7 +54,7 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | SAF-1 | SOS button | Done | `notifications.e2e` "SOS raises a critical alert". Not wired to a vehicle panic button. |
 | CTL-1 | Live map of active trips | Not started | Trip list with last position; no map (needs a maps provider). |
 | CTL-2 | Exception queue | Partial | Alerts list with acknowledge/resolve and a banner for critical alerts on every staff page; no owner or escalation. |
-| CTL-3 | Notifications | Partial | Text messages through the webhook (codes, milestones, reminders, SOS). No push notifications; language is English only. |
+| CTL-3 | Notifications (task L15) | Partial | SMS and WhatsApp through one provider per install (test provider; generic HTTPS gateway for any vendor), every message logged with retries, WhatsApp-to-SMS fallback, signed delivery reports and staff retry; web push to drivers (new offers and trips) and customers (order progress). `messaging.e2e` (17 tests), `messaging.spec` (12). Not built: a named vendor adapter (MSG91, Gupshup, WhatsApp Cloud API: needs the client's account and DLT templates), the apps' push prompt and service worker (L10, L12), Hindi and Kannada (L20). See `docs/MESSAGING.md`. |
 | CTL-4 | Customer milestone notifications | Partial | Dispatched (with tracking link) and delivered messages (`notifications.e2e`). No "vehicle placed" or "delayed" message. |
 | ANL-1 | Operational dashboard | Partial | Counts and month totals; no on-time or detention metrics. |
 | ADM-1 | Role-based access, maker–checker | Done | `auth.e2e`, `finance.e2e`, `supply.e2e` |
@@ -96,7 +96,7 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | CAR-4 | Staff hand any open order to a carrier; policy can do it automatically (task L9) | Partial | `carriers.e2e`: quotes with margin, booking, refusals reopening the order with an alert when unclear, cancel with the carrier first, admin force cancel with a `CARRIER_NOT_TOLD` alert, carrier cancels before and after pickup, automatic booking that stops at an unclear answer. No console screens (L11). |
 | DSP-4 | Driver accepts or declines; accepting is atomic (task L7) | Done | `dispatch.e2e` "accepting is atomic": three taps make one trip; a driver accepting while staff assign another vehicle makes one trip either way (the loser's offer fails with the reason, and the search ends); accepting and expiring never both happen. Late, withdrawn and declined offers answer `OFFER_CLOSED` (checked to fail without the guarded update). The trip is made through the compliance gate in the same transaction, priced by the offer's earning rule. Another driver's or an agency login's attempt answers 404. |
 | DSP-5 | Live updates pushed to the console, the driver app and the customer without polling (task L8) | Done | `stream.e2e` (7 tests), Server-Sent Events: staff get driver positions (filtered by city), drivers going online and offline, searches and trip status; a driver gets only their own offers and trips (no customer price, other drivers hear nothing, an owner-driver hears each change once); a customer gets their own orders' status and vehicle position without internal ids (another customer hears nothing); a tracking link gets status and position only. One-time tickets, roles taken from the record (a demoted login is refused), streams ended within a minute when the login is deactivated, the account suspended, the booking login removed or the trip cancelled; five streams per login. Each guard checked to fail without its fix. `docs/DRIVER_API.md`, `docs/BOOKING_API.md`. The apps that listen are L10–L12. |
-| BKG-4 | Live tracking with driver, vehicle and ETA; share the link (task L8 for the live part) | Partial | Status and vehicle position stream to the booking login and to the public tracking link (`stream.e2e`); the order shows the driver's name and vehicle number (L5). Not built: the driver's photo, an ETA (needs routing, L17) and the app (L10). Masked calling is P1 (L15). |
+| BKG-4 | Live tracking with driver, vehicle and ETA; share the link (task L8 for the live part) | Partial | Status and vehicle position stream to the booking login and to the public tracking link (`stream.e2e`); the order shows the driver's name and vehicle number (L5). Not built: the driver's photo, an ETA (needs routing, L17) and the app (L10). Masked calling is P1 (L15b). |
 | TAX-2 | TDS thresholds and section numbers (task L4) | Done | `domain.spec` "TDS thresholds" (8 tests); `tax.e2e` "takes none up to ₹30,000 a payment, catches up the year…" (including two approvals at once; checked to fail without the lock) and "names the no-PAN and declaration sections…". Fixed at approval; ⚠ section numbers and thresholds are settings to confirm with a CA. |
 
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
@@ -108,8 +108,7 @@ Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1; the re
 gig-worker and carriage rules; sources in `docs/COMPLIANCE.md` §0.5a). In this order; each is one task for the
 ship-task skill (owner, 3 Dec 2026):
 
-1. **L15 — SMS, WhatsApp and push**, against a test provider first (CTL-3); then **L15b — masked calling** against a
-   test voice provider (CTL-5).
+1. **L15b — masked calling** against a test voice provider (CTL-5). (L15, SMS, WhatsApp and push, built 3 Dec 2026.)
 2. **L20 — Languages**: English, Hindi, Kannada (CTL-7, CMP-7).
 3. **L21 — Trip safeguards**: pickup code, refusing arrival check, preset messages, failed delivery, drop change
    (TRP-11 to TRP-15).
@@ -117,13 +116,16 @@ ship-task skill (owner, 3 Dec 2026):
    goods, declared value and liability cap, consumer-rule details (FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12).
 5. **L23 — Customer help desk and damage claims** (CTL-6, SAF-6).
 6. **L24 — Karnataka gig-worker duties** (GIG-2), with placeholder wording until the lawyer confirms it.
+   Then **L12 — native Android driver app** (owner, 3 Dec 2026: build it now; only publishing waits for the Play
+   Console account), once the driver-side server work above is in.
 7. **L11 — console screens** for all of the above, **L10 — customer booking web app**, **L19 — install kit**.
 8. **L16 payments, L17 Mappls, L18 Porter** against test providers; then **L25 queued next job** and **L26 demo mode**.
 9. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
    `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured. See `docs/BUNDLE.md`.
 10. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
-    businesses, owner, 2 Dec 2026; platforms poll meanwhile), **L12** driver app (Play Console), **L14** Karnataka rule
-    pack (lawyer), and the live checks of Borzo and the other providers.
+    businesses, owner, 2 Dec 2026; platforms poll meanwhile), publishing **L12** (Play Console), **L14** Karnataka rule
+    pack (lawyer), the SMS vendor account and DLT registration (L15 live), and the live checks of Borzo and the other
+    providers.
 
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 
@@ -135,6 +137,12 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
   the carrier's side. A crash between a driver search failing and the carrier fallback starting leaves the order open
   with no alert. If staff cancel just as the courier picks up, the carrier may refuse and staff resolve it by hand.
   ⚠ Accounting for a prepaid carrier wallet and the TDS and GST treatment of carrier charges are for the CA.
+- **Messages go through the generic gateway until a vendor is chosen** (L15). The client needs an SMS vendor
+  account, DLT registration of the sender ID and every template in `docs/MESSAGING.md` §3 (days to weeks), and for
+  WhatsApp a Meta business account with approved templates and each person's opt-in. A delivery report sent before
+  the gateway answers the send request is not matched. Each API replica runs the message worker; claims keep two
+  from sending one message, but a crash between the provider accepting a message and the row being marked sent can
+  send it twice after the 2-minute recovery.
 - **No external integrations are connected.** Vahan/Sarathi, e-way bill portal, FASTag, maps, payouts, SMS and GPS devices all need accounts and credentials that only the business can obtain (see `docs/PLAN.md` §3).
 - **Legal numbers are unconfirmed.** Defaults for GST (5% forward charge), TDS (1% / 2% / 20%), e-way bill (₹50,000, 200 km/day) and the cash cap (₹35,000) come from `docs/COMPLIANCE.md` and must be confirmed by a CA before real invoices are issued. All are editable in Admin → Settings.
 - **Permit check covers origin and destination states only**, not states crossed in between (needs a route).
@@ -164,7 +172,7 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
 - **Live positions assume one Redis instance** (the scripts build the geo keys themselves); a Redis cluster would need
   hash tags first (TRD 16.8).
 - **Booking customers see the driver's name and vehicle number, not the phone number.** Masked calling comes with
-  SMS/voice (L15).
+  L15b.
 - **A booking login moved to a company keeps its old account for up to 15 minutes** (until its access token expires).
 - **Booking addresses are free text**, not checked against the quoted map points; the price and the trip come from
   the points. Drivers should navigate by the points (the app, L10/L12, must show them).
@@ -251,6 +259,16 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 57 | Review of L9 | One carrier's unexpected error failed every carrier's quote; the dispatch engine waited for carrier calls (up to 15 s each) inside its two-second pass | Unexpected errors were rethrown; the fallback was awaited in the pass | Each quote keeps its own error; the fallback runs beside the engine, one per order at a time. |
 | 58 | Review of L9 | Borzo was sent a pickup time already past for orders handed over after a long search; customers were told "on its way" when a carrier's update jumped straight to delivered | The planned time was always sent; the notice followed every step walked | Past or imminent pickup times are left out (`carriers.spec`, checked to fail without the fix); the notice goes only when the trip stops in transit or at drop. |
 | 59 | Gate run for L9 (21:30 IST) | Two quote tests in `fares.e2e` failed every evening from about 21:30 to 22:00 (and around 05:30 to 06:00) | They quoted for now and booked for now plus 30 minutes, which crossed into the night fare window, so the booking was rightly refused as differing from its quote | Both tests quote and book for tomorrow 11:00; passed when run at 21:33 |
+| 60 | Review of L15 | An adapter written for the original `NOTIFY_WEBHOOK_URL` contract would have got no text, while every code was marked sent | The new gateway body named the text `text` only | `message` is sent as well; `messaging.spec` (checked to fail without the fix) |
+| 61 | Review of L15 | Setting up the messaging provider called "webhook" (whose address receives every login code) left no audit row | The audit skip for provider callbacks also matched `PUT messaging/providers/webhook` | Only the callbacks are skipped; `messaging.e2e` "providers" (checked to fail without the fix) |
+| 62 | Review of L15 | A gateway that repeats an id would have had its messages sent again at each retry and then marked failed, though they went | Saving the id hit the unique index inside the same `try` as the send, so it read as a provider failure | The send and the save are apart; a repeated id is dropped and the message stays sent. `messaging.e2e` (checked to fail without the fix) |
+| 63 | Review of L15 | Staff retrying a failed WhatsApp message already sent again by SMS would send the person a second copy | Retry looked only at the row's own status | `409 FELL_BACK`; `messaging.e2e` (checked to fail without the fix) |
+| 64 | Review of L15 | A message whose settings or parameters could not be read (a changed data key) stayed mid-send and was retried every two minutes for ever | Reading happened after the claim, outside the error handling | Fails at once; a message freed after crashes more often than `maxAttempts` stops. `messaging.e2e` (each checked to fail without the fix); a test also found the message vanished with only a log line when the provider was unreadable at the first send, now kept and failed |
+| 65 | Review of L15 | The worker could pick up a message while it was being sent directly, so the caller (an SOS) was told it was not sent | New messages were written as due before being claimed | Written already claimed. Not covered by a test (a timing race). |
+| 66 | Review of L15 | An older login code still waiting to be retried could arrive after a newer one | A new code did not touch older ones | Older queued codes to the number fail ("A newer code was sent"); `messaging.e2e` (checked to fail without the fix) |
+| 67 | Review of L15 | Anyone able to read the audit log could take over a browser's push subscription; signing out on a shared browser kept sending the last login's pushes there | Endpoints and keys were stored in the audit log; logout did not touch subscriptions | Redacted; logout takes `pushEndpoint`. `messaging.e2e` (redaction checked to fail without the fix) |
+| 68 | Review of L15 | A landline as the control-room number made every SOS fail | The number was not checked when saved | Must be a mobile (`422`); `messaging.spec` |
+| 69 | Review of L15 | Operations staff could read an API key in the gateway address's query string; a push left mid-send by a crash stayed "sending" | Only credential-named fields were masked; the stuck-row recovery skipped push | The query string is masked (`?…`); stuck pushes close as failed. `messaging.e2e` (each checked to fail without the fix) |
 | 28 | Review of L5 | Per-number code limits could be escaped by writing the number differently (`+91 …`, `0…`), letting someone flood a phone with SMS | The limit counted the raw text | `auth.e2e` "counts a number the same however it is written…" (applies to the partner and booking sign-ins) |
 
 ## Gate history
@@ -271,3 +289,4 @@ One line per run of `npm run verify` at the end of a task.
 | 3 Dec 2026 | L7 (on `68148f8`) | PASSED, 14 of 14 steps | API: 125 unit tests (the dispatch settings check added to `channels.spec`) and 165 end-to-end tests (13 new in `dispatch.e2e`). Run twice: the independent review found 9 defects (bug log 37–43: the search stuck behind the nearest 20 drivers, offers born expired under load, a possible deadlock between searches, one failing order stopping the engine, locks held through candidate checks, reopened orders not searched, agency pay in an export, the earning rule lost, intercity searches); each has a test, and the guarded accept, one-offer-per-driver, compliance skip, radius widening, exclusion, real-clock, per-order isolation and reopen tests were checked to fail without their fixes. |
 | 3 Dec 2026 | L8 (on `fd19df3`) | PASSED, 14 of 14 steps | API: 125 unit tests and 172 end-to-end tests (7 new in `stream.e2e`). Run twice: the independent review found 13 issues, 7 of them defects (bug log 44–50: per-address limits that would lock out phones behind one carrier address, streams outliving revoked access, the role taken from the token, slow readers and listen failures, missed status changes, double messages to owner-drivers, a wrong message on a refused accept); the rest were test gaps, now covered. Guards mutation-checked. nginx config checked with `nginx -t` on the real site template. |
 | 3 Dec 2026 | L9 (on `bce4008`) | PASSED, 14 of 14 steps | API: 140 unit tests (15 new in `carriers.spec`: Borzo against a fake server, the test carrier refused in production) and 191 end-to-end tests (19 new in `carriers.e2e`). Run three times: after the build, after the review fixes (bug log 51–58), and after fixing two quote tests that failed every evening (bug 59). Twelve guards checked by mutation, all caught (the poll filter only after a test was added for it). One earlier run froze in the end-to-end step and left processes holding the database toolkit's engine file; they were stopped before the passing run. Borzo not yet run against a live account. |
+| 3 Dec 2026 | L15 (on `7a9c24a`) | PASSED, 14 of 14 steps | API: 152 unit tests (12 new in `messaging.spec`: the gateway against a fake server, wording of every kind, push hosts, VAPID and settings checks) and 208 end-to-end tests (17 new in `messaging.e2e`); the full end-to-end suite also run after the switch to message kinds (191 passed). The independent review found 12 issues (bug log 60–69); each fix has a test but the timing race (65). 26 guards checked by mutation, all caught (the disabled-provider report only after a test was added for it). Not yet run against a real SMS vendor. |

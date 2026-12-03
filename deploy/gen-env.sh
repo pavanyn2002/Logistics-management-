@@ -54,11 +54,16 @@ RATE_LIMIT_PLATFORM_PER_MIN=300
 # One-time-code requests allowed per address per 10 minutes.
 RATE_LIMIT_OTP_PER_IP=30
 
-# Where to send SMS/WhatsApp messages (login codes, delivery codes). The API POSTs
-# {"to": "<10-digit mobile>", "message": "<text>"} with "Authorization: Bearer <token>".
-# Until this is set, drivers cannot receive login codes.
+# Where to send SMS messages when no messaging provider is set up in the console
+# (docs/MESSAGING.md). The API POSTs the message with "Authorization: Bearer <token>".
+# Until one of them is set, drivers cannot receive login codes.
 NOTIFY_WEBHOOK_URL=
 NOTIFY_WEBHOOK_TOKEN=
+
+# Push notifications: all three, or none. Generate with: npx web-push generate-vapid-keys
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=
 
 BACKUP_KEEP_DAYS=14
 ENV

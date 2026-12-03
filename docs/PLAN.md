@@ -33,10 +33,10 @@ client can open; the code is built and tested against a mock until then.
 | L9 | Carrier adapter framework, mock adapter, Borzo adapter, staff and policy hand-off (built 3 Dec 2026; Borzo built against its published API, live check pending; `docs/CARRIERS.md`) | CAR-1, CAR-3, CAR-4, CAR-2 (Borzo) | Borzo test account for the live check |
 | L10 | Customer booking web app with per-install branding | BKG-2 to BKG-7 | — |
 | L11 | Console screens: channels, API clients, webhook log, fares, zones, dispatch board | CHN, FARE, SVC, DSP | — |
-| L12 | Native Android driver app (React Native/Expo): background location, offers, trip flow, offline queue | DSP-1, DSP-4, RTE-3 | Play Console account |
+| L12 | Native Android driver app (React Native/Expo): background location, offers, trip flow, offline queue, push (owner, 3 Dec 2026: build now, after L24; only publishing waits for the account) | DSP-1, DSP-4, RTE-3 | Play Console account (to publish) |
 | L13 | Adapter for the materials marketplace's `LogisticsProvider` port, in a fork of that repository (built 2 Dec 2026: `materials-commerce-platform-logistics`) (owner, 2 Dec 2026: fork so the three products sell alone or bundled; see `docs/BUNDLE.md`). Polls events until webhooks (L2) are wired | CHN-3, CHN-4 | — (go-ahead given 2 Dec 2026) |
 | L14 | Bengaluru and Karnataka rule pack: entry windows, gig-worker welfare fee per payout, state thresholds, platform-worker register | CTY-1 to CTY-3, GIG-1 | Lawyer's confirmation of the rule values |
-| L15 | SMS and WhatsApp provider adapter (drivers cannot log in on a production install without it), and push notifications; built and tested against a test provider first | CTL-3 | Account, DLT registration (the test provider needs none) |
+| L15 | SMS and WhatsApp provider adapter (drivers cannot log in on a production install without it), and push notifications; built and tested against a test provider first (built 3 Dec 2026: test provider and generic HTTPS gateway; `docs/MESSAGING.md`) | CTL-3 | Vendor account, DLT registration (for a named vendor adapter and the live check) |
 | L15b | (3 Dec 2026) Masked calling through a voice provider's virtual numbers, built and tested against a test provider | CTL-5, BKG-4 | Voice provider account (the test provider needs none) |
 | L16 | Online payments adapter with webhooks, refunds and daily reconciliation | PAY-2, PAY-3 | Payment aggregator account |
 | L17 | Mappls routing and geocoding adapter; live map in console and booking app | RTE-1, CTL-1 | Account |
@@ -50,13 +50,14 @@ client can open; the code is built and tested against a mock until then.
 | L25 | (3 Dec 2026) Queued next job in dispatch | DSP-9 | Pilot data first |
 | L26 | (3 Dec 2026) Demo mode with simulated drivers | ADM-5 | — |
 
-**Build order from 3 Dec 2026** (owner, 3 Dec 2026): L15, L15b, L20, L21, L22, L23, L24, then L11 (screens for all of
-the above), L10, L19, then L16, L17 and L18 against test providers, then L25 and L26. L2 stays on hold (owner,
+**Build order from 3 Dec 2026** (owner, 3 Dec 2026): L15, L15b, L20, L21, L22, L23, L24, then L12 (the native driver
+app, owner, 3 Dec 2026), L11 (screens for all of the above), L10, L19, then L16, L17 and L18 against test providers, then L25 and L26. L2 stays on hold (owner,
 2 Dec 2026). After the pilot: BKG-13 and BKG-14 (cash on delivery, receiver pays), ONB-11 (selfie and duplicate
 checks), CMP-9 (DPDP extras, before May 2027), TAX-3, instant payouts with PAY-4, and SVC-5 (multi-stop).
 
 L1–L11, L19 and L20–L26 need no outside account. L15, L15b and L16–L18 are built against test providers first and
-switched to the real provider when its account arrives; L12 and L14 wait for their account or decision.
+switched to the real provider when its account arrives; L12 is built now and published when the Play Console
+account arrives; L14 waits for the lawyer.
 
 ### 0.2 Release 1 exit criteria
 
