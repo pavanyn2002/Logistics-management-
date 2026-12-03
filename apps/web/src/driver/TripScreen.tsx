@@ -428,11 +428,11 @@ export function TripScreen() {
           </div>
           <div>
             <dt>{t('vehicle')}</dt>
-            <dd className="mono">{trip.vehicle.regNo}</dd>
+            <dd className="mono">{trip.vehicle?.regNo ?? '—'}</dd>
           </div>
           <div>
             <dt>{t('driver')}</dt>
-            <dd>{trip.driver.name}</dd>
+            <dd>{trip.driver?.name ?? '—'}</dd>
           </div>
           <div>
             <dt>{t('reportBy')}</dt>

@@ -297,11 +297,19 @@ export interface TripBase {
   createdAt: string;
 }
 
+/** Set on a trip run by a third-party carrier (task L9); such a trip has no vehicle or driver of ours. */
+export interface TripCarrier {
+  courierName: string | null;
+  courierVehicle: string | null;
+  carrierAccount: { name: string };
+}
+
 export interface TripListItem extends TripBase {
   order: { orderNo: string; pickupCity: string; dropCity: string; material: string; weightKg: number; customer: { name: string } };
-  vehicle: { regNo: string };
-  driver: { name: string; phone: string | null };
+  vehicle: { regNo: string } | null;
+  driver: { name: string; phone: string | null } | null;
   supplier: { name: string };
+  carrierBooking: TripCarrier | null;
 }
 
 export interface TripEvent {
@@ -406,9 +414,10 @@ export interface InvoiceListItem extends Invoice {
 
 export interface TripDetail extends TripBase {
   order: Order & { customer: { id: string; name: string; gstin: string | null } };
-  vehicle: { id: string; regNo: string; vehicleType: string };
-  driver: { id: string; name: string; phone: string | null };
+  vehicle: { id: string; regNo: string; vehicleType: string } | null;
+  driver: { id: string; name: string; phone: string | null } | null;
   supplier: { id: string; name: string; phone: string | null };
+  carrierBooking: (TripCarrier & { id: string; status: string; externalRef: string | null; trackingUrl: string | null; podUrl: string | null }) | null;
   events: TripEvent[];
   pod: Pod | null;
   advances: Advance[];
@@ -444,8 +453,8 @@ export interface LrData {
   consignee: { name: string; address: string; city: string; stateCode: string };
   billedTo: { name: string; gstin: string | null; gstMode: GstMode };
   goods: { material: string; weightKg: number; packages: number | null; declaredValueRupees?: number; isHazmat: boolean; isOdc: boolean };
-  vehicle: { regNo: string; vehicleType: string };
-  driver: { name: string; phone: string | null };
+  vehicle: { regNo: string | null; vehicleType: string; carrier?: string | null };
+  driver: { name: string | null; phone: string | null };
   ewayBillNo: string | null;
   ewayValidUntil: string | null;
   gstNote: string;

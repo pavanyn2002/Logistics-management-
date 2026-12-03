@@ -83,7 +83,8 @@ interface TailRow {
   toStatus: TripStatus;
   tripId: string;
   orderId: string;
-  driverId: string;
+  /** Null on a carrier's trip. */
+  driverId: string | null;
   supplierId: string;
   customerId: string;
 }
@@ -266,7 +267,7 @@ export class StreamService implements OnModuleDestroy {
           this.seen.set(e.id, now);
           if (prime) continue;
           this.realtime.deliverLocal(
-            ['staff', `trip:${e.tripId}`, `party:${e.driverId}`, `party:${e.supplierId}`, `party:${e.customerId}`],
+            ['staff', `trip:${e.tripId}`, ...(e.driverId ? [`party:${e.driverId}`] : []), `party:${e.supplierId}`, `party:${e.customerId}`],
             { event: 'trip', data: { tripId: e.tripId, orderId: e.orderId, status: e.toStatus } },
           );
         }

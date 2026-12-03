@@ -572,6 +572,25 @@ the same vehicle, cash-limit and compliance checks as a manual assignment), then
 `OFFERED` only while unexpired, and calls `SourcingService.assign` in the same transaction; a refusal there marks the
 offer `FAILED` with the reason and moves on. The fallback is the staff queue (`FAILED`); carriers join it with L9.
 
+**As built (L9, 3 Dec 2026).** `CarrierAccount` (one per adapter code: name, its supplier `Party` with role
+`CARRIER`, enabled, config and webhook secret encrypted with the data key), `CarrierBooking` (order, account, trip,
+status `PENDING`/`BOOKED`/`DELIVERED`/`CANCELLED`/`FAILED`, the carrier's reference, cost, last carrier state, courier,
+tracking and proof links, source `MANUAL`/`AUTO`) and `CarrierEvent` (unique per booking and `dedupeKey`, so a repeated
+callback or poll is applied once). A carrier trip has no vehicle or driver (`Trip.vehicleId` and `driverId` are
+nullable together, enforced by a CHECK constraint); the carrier's party is the supplier and its price the hire, so
+settlement, TDS, invoice and P&L are unchanged. Booking is three steps so no transaction waits on the carrier: under
+the order lock (`lockOrder`, shared with dispatch) claim `OPEN → ASSIGNED`, stop the driver search (outcome `CARRIER`)
+and write a `PENDING` booking whose `liveOrderId` is unique (one live booking per order); call the adapter; then create
+the trip and mark the booking `BOOKED`. A refusal or failure releases the hold (an unclear answer raises an alert); a
+`PENDING` booking older than five minutes is released the same way. Callbacks are verified on the raw body
+(`rawBody: true` in Nest) and, like the 30-second poll of live bookings, walk the trip forward through
+`TripsService.step` (the same LR, tracking and order-status rules as `transition`), never backwards. The adapter
+interface has no separate `serviceability` or `proofOfDelivery`: `unservedReason` answers serviceability without a
+call, and the proof link comes in the delivered update. The dispatch fallback runs beside the engine (one per order
+at a time), books only quotes above `carrierMinMarginPaise`, and stops at the first unclear answer. The test carrier
+is refused in production. Borzo (Business API 1.6) is built against its published documentation; see
+`docs/CARRIERS.md` for the items to confirm on a live account.
+
 ### 16.8 Scaling path (Bengaluru, then India)
 
 | Stage | Load per install | Shape |

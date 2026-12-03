@@ -7,7 +7,11 @@ import { AppConfig, CONFIG } from './config';
 
 /** Builds the HTTP application with every production safeguard. Tests use this too, so they exercise the real thing. */
 export async function createApp(): Promise<INestApplication> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: process.env.NODE_ENV === 'test' ? ['error'] : undefined });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
+    // Keeps each request's raw bytes (req.rawBody) for checking signed carrier callbacks.
+    rawBody: true,
+    logger: process.env.NODE_ENV === 'test' ? ['error'] : undefined });
   const config = app.get<AppConfig>(CONFIG);
 
   // Behind nginx, the client address is in X-Forwarded-For; trust exactly the configured number of proxies.

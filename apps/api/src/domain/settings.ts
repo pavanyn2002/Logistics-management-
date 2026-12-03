@@ -55,6 +55,14 @@ export interface AppSettings {
     searchMinutes: number;
     /** How long to wait before looking again when nobody is free. */
     retrySec: number;
+    /** Own drivers are searched first; false sends orders straight to carriers (needs carrierFallback). */
+    driversFirst: boolean;
+    /** When the search for a driver fails, book a carrier instead of leaving the order to staff. */
+    carrierFallback: boolean;
+    /** The carrier to try first (its code); empty tries the enabled carriers cheapest first. */
+    carrierCode: string;
+    /** The fallback books a carrier only if the order keeps at least this margin (customer price less the carrier's). */
+    carrierMinMarginPaise: number;
   };
   /** How far from the pickup or drop point a driver may be when marking arrival before it is flagged. */
   tracking: { geofenceRadiusM: number };
@@ -86,6 +94,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dispatch: {
     autoCityOnDemand: false, autoCityScheduled: false, leadMinutes: 45, radiusStepsM: [2000, 4000, 7000],
     offerTimeoutSec: 30, maxOffers: 10, searchMinutes: 10, retrySec: 20,
+    driversFirst: true, carrierFallback: false, carrierCode: '', carrierMinMarginPaise: 0,
   },
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
@@ -136,6 +145,8 @@ export function settingGroupProblem(group: string, values: Record<string, unknow
     if (steps.length < 1 || steps.length > 6) return 'radiusStepsM needs 1 to 6 steps';
     if (steps.some((m) => !Number.isInteger(m) || m < 100 || m > 50_000)) return 'radiusStepsM steps are whole metres from 100 to 50,000';
     if (steps.some((m, i) => i > 0 && m <= steps[i - 1])) return 'radiusStepsM must grow step by step';
+    if (!values.driversFirst && !values.carrierFallback) return 'driversFirst can be off only with carrierFallback on, or orders would go nowhere';
+    if (values.carrierCode !== '' && !/^[a-z0-9-]{2,30}$/.test(String(values.carrierCode))) return 'carrierCode is a carrier code, such as borzo, or empty';
   }
   return null;
 }

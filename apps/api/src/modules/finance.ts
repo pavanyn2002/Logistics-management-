@@ -221,7 +221,7 @@ export class FinanceService {
       if (found.createdById === user.id) throw new DomainError('MAKER_CHECKER', 'A settlement must be approved by someone other than the person who prepared it', 403);
       await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${found.tripId} FOR UPDATE`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tds:' + found.supplierId}))`;
-      await lockDriverCash(tx, found.trip.driverId);
+      if (found.trip.driverId) await lockDriverCash(tx, found.trip.driverId);
       const current = await tx.settlement.findUniqueOrThrow({ where: { id }, select: { status: true } });
       if (current.status !== 'DRAFT') throw new DomainError('NOT_DRAFT', `Settlement is ${current.status}`, 409);
       await this.recompute(tx, found.tripId, found.createdById);

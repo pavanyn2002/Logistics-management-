@@ -97,7 +97,7 @@ const BOOKING_ORDER_SELECT = {
   trips: {
     select: {
       tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true,
-      vehicle: { select: { regNo: true } }, driver: { select: { name: true } },
+      vehicle: { select: { regNo: true } }, driver: { select: { name: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true } },
     },
     orderBy: { createdAt: 'desc' as const },
     take: 1,
@@ -115,7 +115,7 @@ function toBookingOrder(o: BookingOrderRow, publicBaseUrl: string, now = new Dat
     ...order,
     trip: t
       ? {
-          tripNo: t.tripNo, status: t.status, vehicleRegNo: t.vehicle.regNo, driverName: t.driver.name,
+          tripNo: t.tripNo, status: t.status, vehicleRegNo: t.vehicle?.regNo ?? t.carrierBooking?.courierVehicle ?? null, driverName: t.driver?.name ?? t.carrierBooking?.courierName ?? null,
           trackingUrl: trackingLive && publicBaseUrl ? `${publicBaseUrl}/track/${t.trackingToken}` : null,
         }
       : null,

@@ -61,6 +61,11 @@ class TripQuery extends PageQuery {
   @IsOptional() @IsString() active?: string;
 }
 
+/** The vehicle number to show: our vehicle's, or the one the carrier reported for a carrier trip (may be unknown). */
+export function vehicleLabel(trip: { vehicle: { regNo: string } | null; carrierBooking?: { courierVehicle: string | null } | null }): string {
+  return trip.vehicle?.regNo ?? trip.carrierBooking?.courierVehicle ?? 'to be confirmed by the carrier';
+}
+
 @Injectable()
 export class TripsService {
   constructor(
@@ -84,16 +89,17 @@ export class TripsService {
       if (!(await this.settings.get()).notifications.milestones) return;
       const trip = await this.prisma.trip.findUnique({
         where: { id: tripId },
-        include: { order: { include: { customer: { select: { phone: true } } } }, vehicle: { select: { regNo: true } }, driver: { select: { phone: true } } },
+        include: { order: { include: { customer: { select: { phone: true } } } }, vehicle: { select: { regNo: true } }, driver: { select: { phone: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true } } },
       });
       if (!trip) return;
+      const regNo = vehicleLabel(trip);
       const o = trip.order;
       const link = this.config.publicBaseUrl ? ` Track: ${this.config.publicBaseUrl}/track/${trip.trackingToken}` : '';
-      if (milestone === 'ASSIGNED' && trip.driver.phone) {
-        await this.notifier.send(trip.driver.phone, `Trip ${trip.tripNo}: ${o.pickupCity} to ${o.dropCity}, vehicle ${trip.vehicle.regNo}. Report at ${o.pickupName} by ${TripsService.when(trip.plannedStartAt)}.`);
+      if (milestone === 'ASSIGNED' && trip.driver?.phone) {
+        await this.notifier.send(trip.driver.phone, `Trip ${trip.tripNo}: ${o.pickupCity} to ${o.dropCity}, vehicle ${regNo}. Report at ${o.pickupName} by ${TripsService.when(trip.plannedStartAt)}.`);
       }
       if (milestone === 'IN_TRANSIT') {
-        const text = `Consignment ${trip.lrNumber ?? trip.tripNo} from ${o.pickupCity} is on its way in vehicle ${trip.vehicle.regNo}. Expected by ${TripsService.when(trip.plannedEndAt)}.${link}`;
+        const text = `Consignment ${trip.lrNumber ?? trip.tripNo} from ${o.pickupCity} is on its way in vehicle ${regNo}. Expected by ${TripsService.when(trip.plannedEndAt)}.${link}`;
         for (const to of new Set([o.consigneePhone, o.customer.phone].filter((p): p is string => !!p))) await this.notifier.send(to, text);
       }
       if (milestone === 'POD_VERIFIED' && o.customer.phone) {
@@ -132,6 +138,7 @@ export class TripsService {
           vehicle: { select: { regNo: true } },
           driver: { select: { name: true, phone: true } },
           supplier: { select: { name: true } },
+          carrierBooking: { select: { courierName: true, courierVehicle: true, carrierAccount: { select: { name: true } } } },
         },
         orderBy: { createdAt: 'desc' },
         ...paging(q),
@@ -163,6 +170,7 @@ export class TripsService {
         vehicle: { select: { id: true, regNo: true, vehicleType: true } },
         driver: { select: { id: true, name: true, phone: true } },
         supplier: { select: { id: true, name: true, phone: true } },
+        carrierBooking: { select: { id: true, status: true, externalRef: true, courierName: true, courierVehicle: true, trackingUrl: true, podUrl: true, carrierAccount: { select: { code: true, name: true } } } },
         events: { orderBy: { createdAt: 'asc' } },
         pod: true,
       },
@@ -197,6 +205,9 @@ export class TripsService {
       throw new DomainError('BAD_TRANSITION', `A trip that is ${trip.status} cannot move to ${dto.to}`, 409, { allowed: nextStatuses(trip.status, actor) });
     }
     if (dto.to === 'CANCELLED' && !dto.note) throw new DomainError('REASON_REQUIRED', 'Give a reason for cancelling', 400);
+    if (dto.to === 'CANCELLED' && (await this.prisma.carrierBooking.count({ where: { tripId: id, status: 'BOOKED' } }))) {
+      throw new DomainError('USE_CARRIER_CANCEL', 'This trip is booked with a carrier: cancel the carrier booking, so the carrier is told', 409);
+    }
     if (dto.to === 'LOADED' && trip.ewayRequired) {
       if (!trip.ewayBillNo) throw new DomainError('EWAY_REQUIRED', 'An e-way bill is required before this load can leave. Enter the e-way bill number first.');
       if (trip.ewayValidUntil && trip.ewayValidUntil < new Date()) throw new DomainError('EWAY_EXPIRED', 'The e-way bill has expired');
@@ -212,19 +223,7 @@ export class TripsService {
       }
     }
     const result = await this.prisma.$transaction(async (tx) => {
-      const data: Prisma.TripUncheckedUpdateManyInput = { status: dto.to };
-      // Only a goods transport agency issues a consignment note; an order taxed as a delivery service or as exempt
-      // vehicle hire must not get one, or the operator would be a GTA for it in law (PRD TAX-1, Compliance §0.3).
-      const issuesLr = dto.to === 'LOADED' && (await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { taxMode: true } })).taxMode === 'GTA';
-      if (issuesLr) {
-        const fy = financialYear(new Date());
-        data.lrNumber = seriesNumber('LR', fy, await this.prisma.nextCounter(tx, `LR/${fy}`));
-        data.lrIssuedAt = new Date();
-      }
-      if (dto.to === 'CANCELLED') data.trackingExpiresAt = new Date();
-      await this.move(tx, trip, dto.to, user.id, { lat: dto.lat, lng: dto.lng, note: dto.note }, data);
-      if (dto.to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
-      if (dto.to === 'CANCELLED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN' } });
+      await this.step(tx, trip, dto.to, user.id, { lat: dto.lat, lng: dto.lng, note: dto.note });
       if (geofence?.outside) {
         // Recorded and flagged for a person to look at, not blocked: phone GPS is often wrong near large sites.
         await tx.tripEvent.create({ data: { tripId: id, type: 'GEOFENCE', lat: dto.lat, lng: dto.lng, data: geofence, actorId: user.id, note: `Marked ${dto.to} ${geofence.distanceFromSiteKm} km from the site` } });
@@ -243,9 +242,9 @@ export class TripsService {
   async sos(id: string, dto: SosDto, user: AuthUser) {
     const trip = await this.load(id, user);
     if (!ACTIVE_TRIP_STATUSES.includes(trip.status)) throw new DomainError('TRIP_NOT_ACTIVE', 'SOS is available during an active trip', 409);
-    const full = await this.prisma.trip.findUniqueOrThrow({ where: { id }, include: { vehicle: { select: { regNo: true } }, driver: { select: { name: true, phone: true } } } });
+    const full = await this.prisma.trip.findUniqueOrThrow({ where: { id }, include: { vehicle: { select: { regNo: true } }, driver: { select: { name: true, phone: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true } } } });
     const where = dto.lat !== undefined && dto.lng !== undefined ? ` Location: https://www.google.com/maps?q=${dto.lat},${dto.lng}` : full.lastLat != null ? ` Last known: https://www.google.com/maps?q=${full.lastLat},${full.lastLng}` : '';
-    const message = `SOS from ${full.driver.name} (${full.driver.phone ?? 'no phone'}), vehicle ${full.vehicle.regNo}, trip ${trip.tripNo}.${dto.note ? ' ' + dto.note : ''}${where}`;
+    const message = `SOS from ${full.driver?.name ?? full.carrierBooking?.courierName ?? 'the carrier'} (${full.driver?.phone ?? 'no phone'}), vehicle ${vehicleLabel(full)}, trip ${trip.tripNo}.${dto.note ? ' ' + dto.note : ''}${where}`;
     await this.prisma.tripEvent.create({ data: { tripId: id, type: 'SOS', lat: dto.lat, lng: dto.lng, note: dto.note ?? null, actorId: user.id } });
     // One open alert per two minutes per trip, so a panicked driver tapping repeatedly does not flood the queue.
     await this.prisma.alert.createMany({
@@ -255,6 +254,26 @@ export class TripsService {
     const phone = (await this.settings.get()).company.controlRoomPhone;
     const sent = phone ? await this.notifier.send(phone, message) : false;
     return { ok: true, controlRoomNotified: sent };
+  }
+
+  /**
+   * Moves a trip one step along with what goes with it: the consignment note at loading, the tracking link closing on
+   * cancel, and the order's status. Used by staff and drivers (`transition`) and by carrier updates.
+   */
+  async step(tx: Tx, trip: Pick<Trip, 'id' | 'status' | 'orderId'>, to: TripStatus, actorId: string | null, ev: { lat?: number; lng?: number; note?: string | null } = {}) {
+    const data: Prisma.TripUncheckedUpdateManyInput = {};
+    // Only a goods transport agency issues a consignment note; an order taxed as a delivery service or as exempt
+    // vehicle hire must not get one, or the operator would be a GTA for it in law (PRD TAX-1, Compliance §0.3).
+    const issuesLr = to === 'LOADED' && (await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { taxMode: true } })).taxMode === 'GTA';
+    if (issuesLr) {
+      const fy = financialYear(new Date());
+      data.lrNumber = seriesNumber('LR', fy, await this.prisma.nextCounter(tx, `LR/${fy}`));
+      data.lrIssuedAt = new Date();
+    }
+    if (to === 'CANCELLED') data.trackingExpiresAt = new Date();
+    await this.move(tx, trip, to, actorId, ev, data);
+    if (to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
+    if (to === 'CANCELLED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN' } });
   }
 
   /** Single place where a trip changes status. Fails if someone else moved it first. */
@@ -371,7 +390,7 @@ export class TripsService {
   async lr(id: string, user: AuthUser) {
     const trip = await this.prisma.trip.findFirst({
       where: { id, ...this.scope(user) },
-      include: { order: { include: { customer: true } }, vehicle: true, driver: { select: { name: true, phone: true } } },
+      include: { order: { include: { customer: true } }, vehicle: true, driver: { select: { name: true, phone: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true, carrierAccount: { select: { name: true } } } } },
     });
     if (!trip) throw notFound('Trip');
     if (!trip.lrNumber) {
@@ -387,8 +406,10 @@ export class TripsService {
       consignee: { name: o.dropName, address: o.dropAddress, city: o.dropCity, stateCode: o.dropState },
       billedTo: { name: o.customer.name, gstin: o.customer.gstin, gstMode: o.customer.gstMode },
       goods: { material: o.material, weightKg: o.weightKg, packages: o.packages, declaredValueRupees: isStaff(user) ? o.declaredValueRupees : undefined, isHazmat: o.isHazmat, isOdc: o.isOdc },
-      vehicle: { regNo: trip.vehicle.regNo, vehicleType: trip.vehicle.vehicleType },
-      driver: trip.driver,
+      vehicle: trip.vehicle
+        ? { regNo: trip.vehicle.regNo, vehicleType: trip.vehicle.vehicleType }
+        : { regNo: trip.carrierBooking?.courierVehicle ?? null, vehicleType: o.vehicleType, carrier: trip.carrierBooking?.carrierAccount.name ?? null },
+      driver: trip.driver ?? { name: trip.carrierBooking?.courierName ?? null, phone: null },
       ewayBillNo: trip.ewayBillNo, ewayValidUntil: trip.ewayValidUntil,
       gstNote: o.customer.gstMode === 'RCM' ? 'GST payable by the recipient under reverse charge' : 'GST charged by the carrier under forward charge',
       liabilityNote: 'Carried at owner\'s risk unless a higher value is declared and the risk charge paid. Carrier liability is limited as per the Carriage by Road Act, 2007 and Rules, 2011.',
@@ -398,11 +419,11 @@ export class TripsService {
   async publicTrack(token: string) {
     const trip = await this.prisma.trip.findUnique({
       where: { trackingToken: token },
-      include: { order: { select: { pickupCity: true, dropCity: true } }, vehicle: { select: { regNo: true } }, events: { where: { type: 'STATE_CHANGE' }, orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } } },
+      include: { order: { select: { pickupCity: true, dropCity: true } }, vehicle: { select: { regNo: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true } }, events: { where: { type: 'STATE_CHANGE' }, orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } } },
     });
     if (!trip || (trip.trackingExpiresAt && trip.trackingExpiresAt < new Date())) throw notFound('Tracking link');
     return {
-      tripNo: trip.tripNo, status: trip.status, vehicleRegNo: trip.vehicle.regNo,
+      tripNo: trip.tripNo, status: trip.status, vehicleRegNo: vehicleLabel(trip),
       from: trip.order.pickupCity, to: trip.order.dropCity, expectedBy: trip.plannedEndAt,
       lastLocation: trip.lastLocationAt ? { lat: trip.lastLat, lng: trip.lastLng, at: trip.lastLocationAt } : null,
       milestones: trip.events,

@@ -570,25 +570,44 @@ export function TripDetail() {
               )}
               <Card title="Trip">
                 <dl className="info-grid">
-                  <Info label="Vehicle">
-                    <Link to={`/vehicles/${t.vehicle.id}`} className="mono">
-                      {t.vehicle.regNo}
-                    </Link>
-                    <div className="muted small">{t.vehicle.vehicleType}</div>
-                  </Info>
-                  <Info label="Driver">
-                    <Link to={`/parties/${t.driver.id}`}>{t.driver.name}</Link>
-                    {t.driver.phone && (
-                      <div>
-                        <a href={`tel:${t.driver.phone}`} className="tel">
-                          Call {t.driver.phone}
-                        </a>
+                  {t.vehicle && t.driver ? (
+                    <>
+                      <Info label="Vehicle">
+                        <Link to={`/vehicles/${t.vehicle.id}`} className="mono">
+                          {t.vehicle.regNo}
+                        </Link>
+                        <div className="muted small">{t.vehicle.vehicleType}</div>
+                      </Info>
+                      <Info label="Driver">
+                        <Link to={`/parties/${t.driver.id}`}>{t.driver.name}</Link>
+                        {t.driver.phone && (
+                          <div>
+                            <a href={`tel:${t.driver.phone}`} className="tel">
+                              Call {t.driver.phone}
+                            </a>
+                          </div>
+                        )}
+                      </Info>
+                    </>
+                  ) : (
+                    <Info label="Carrier">
+                      {t.carrierBooking?.carrierAccount.name ?? 'Carrier'}
+                      {t.carrierBooking?.externalRef && <div className="mono small">Ref {t.carrierBooking.externalRef}</div>}
+                      <div className="muted small">
+                        {[t.carrierBooking?.courierName, t.carrierBooking?.courierVehicle].filter(Boolean).join(', ') || 'Rider not assigned yet'}
                       </div>
-                    )}
-                  </Info>
+                      {t.carrierBooking?.trackingUrl && (
+                        <div>
+                          <a href={t.carrierBooking.trackingUrl} target="_blank" rel="noopener noreferrer">
+                            Carrier tracking
+                          </a>
+                        </div>
+                      )}
+                    </Info>
+                  )}
                   <Info label="Supplier">
                     <Link to={`/parties/${t.supplier.id}`}>{t.supplier.name}</Link>
-                    {t.supplier.phone && t.supplier.id !== t.driver.id && (
+                    {t.supplier.phone && t.supplier.id !== t.driver?.id && (
                       <div>
                         <a href={`tel:${t.supplier.phone}`} className="tel">
                           Call {t.supplier.phone}

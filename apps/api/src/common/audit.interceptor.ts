@@ -4,7 +4,7 @@ import { Observable, tap } from 'rxjs';
 import type { ApiClientPrincipal, AuthUser } from './auth';
 import { PrismaService } from './prisma.service';
 
-const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret']);
+const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret', 'authToken', 'webhookSecret', 'token', 'clientSecret']);
 
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== 'object' || depth > 4) return value;
@@ -27,6 +27,8 @@ export class AuditInterceptor implements NestInterceptor {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next.handle();
     // High-volume telemetry is not an auditable business action.
     if (req.path.endsWith('/locations')) return next.handle();
+    // Carrier status callbacks are stored with their booking (CarrierEvent), and carry the carrier's rider details.
+    if (/\/carriers\/[^/]+\/webhook$/.test(req.path)) return next.handle();
 
     const write = (statusCode: number) => {
       this.prisma.auditLog

@@ -12,8 +12,10 @@ import { AppSettings } from '../domain/settings';
 import { driverCashHeld } from './cash';
 import { FaresService } from './fares';
 import { NearbyDriver, PresenceService } from './presence';
+import { lockOrder } from '../common/order-lock';
 import { SettingsService } from './settings';
 import { SourcingService } from './sourcing';
+import { CarriersService } from './carriers';
 import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
@@ -30,10 +32,6 @@ const MAX_CHECKS = 60;
 const TICK_BATCH = 100;
 const TICK_MS = 2000;
 
-/** Serialises everything that changes one order's search: the engine, accepting, declining, staff. */
-async function lockOrder(tx: Tx, orderId: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'dispatch:' + orderId}))`;
-}
 
 /** Whether the search is still where it was when the engine read it (nobody moved it on meanwhile). */
 async function unchanged(tx: Tx, d: Dispatch) {
@@ -76,6 +74,7 @@ export class DispatchService {
     private readonly fares: FaresService,
     private readonly trips: TripsService,
     private readonly realtime: RealtimeService,
+    private readonly carriers: CarriersService,
   ) {}
 
   /** Tells the console the search moved, and each driver whose offer changed (after the change has committed). */
@@ -211,6 +210,8 @@ export class DispatchService {
     const s = settings.dispatch;
     if (order.status === 'CANCELLED') return { status: 'STOPPED', outcome: 'ORDER_CLOSED' };
     if (order.status !== 'OPEN') return { status: 'ASSIGNED', outcome: 'ASSIGNED_BY_STAFF' };
+    // Carriers only: the search ends at once and the fallback books a carrier.
+    if (!s.driversFirst) return { status: 'FAILED', outcome: 'CARRIERS_ONLY' };
     if (order.pickupLat == null || order.pickupLng == null) return { status: 'FAILED', outcome: 'NO_PICKUP_POSITION' };
     if (d.offersMade >= s.maxOffers) return { status: 'FAILED', outcome: 'MAX_OFFERS' };
     if (now.getTime() - d.startedAt.getTime() >= s.searchMinutes * 60_000) return { status: 'FAILED', outcome: 'NO_DRIVER' };
@@ -223,6 +224,32 @@ export class DispatchService {
       return (await unchanged(tx, d)) ? this.end(tx, d.id, status, outcome, now) : null;
     });
     if (withdrawn) await this.hint(d.orderId, status, withdrawn);
+    if (withdrawn && status === 'FAILED') this.fallBack(d.orderId);
+  }
+
+  private readonly fallingBack = new Map<string, Promise<void>>();
+
+  /**
+   * No driver took the order: book a carrier if the policy says so (PRD DSP-3); otherwise it waits for staff. Runs
+   * beside the engine (a carrier can take many seconds to answer), once per order at a time.
+   */
+  private fallBack(orderId: string) {
+    if (this.fallingBack.has(orderId)) return;
+    const run = (async () => {
+      try {
+        if ((await this.settings.get()).dispatch.carrierFallback) await this.carriers.autoBook(orderId);
+      } catch (err) {
+        this.logger.warn(`Carrier fallback for order ${orderId} failed: ${(err as Error).message}`);
+      } finally {
+        this.fallingBack.delete(orderId);
+      }
+    })();
+    this.fallingBack.set(orderId, run);
+  }
+
+  /** Resolves when every carrier fallback started so far has finished (for tests and shutdown). */
+  async settled() {
+    await Promise.all([...this.fallingBack.values()]);
   }
 
   /**

@@ -128,23 +128,23 @@ describe('fares and quotes', () => {
     it('refuses a quote that was used, has expired, belongs to someone else or is for another trip', async () => {
       const { key, customer } = await platform();
       const other = await platform();
-      const newQuote = async (over: object = {}) => (await P(key).post('/platform/quotes', quoteBody(over)).expect(200)).body.quoteId as string;
+      const newQuote = async (over: object = {}) => (await P(key).post('/platform/quotes', quoteBody({ pickupAt: tomorrowIst(11), ...over })).expect(200)).body.quoteId as string;
 
       const used = await newQuote();
-      await P(key).post('/platform/orders', orderBody(`U1-${uniq()}`, { quoteId: used })).expect(201);
-      expect((await P(key).post('/platform/orders', orderBody(`U2-${uniq()}`, { quoteId: used })).expect(409)).body.code).toBe('QUOTE_USED');
+      await P(key).post('/platform/orders', orderBody(`U1-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId: used })).expect(201);
+      expect((await P(key).post('/platform/orders', orderBody(`U2-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId: used })).expect(409)).body.code).toBe('QUOTE_USED');
 
       const expired = await newQuote();
       await ctx.prisma.quote.update({ where: { id: expired }, data: { expiresAt: new Date(Date.now() - 1000) } });
-      expect((await P(key).post('/platform/orders', orderBody(`E-${uniq()}`, { quoteId: expired })).expect(422)).body.code).toBe('QUOTE_EXPIRED');
+      expect((await P(key).post('/platform/orders', orderBody(`E-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId: expired })).expect(422)).body.code).toBe('QUOTE_EXPIRED');
 
       const mine = await newQuote();
-      await P(other.key).post('/platform/orders', orderBody(`O-${uniq()}`, { quoteId: mine })).expect(404);
+      await P(other.key).post('/platform/orders', orderBody(`O-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId: mine })).expect(404);
 
-      const mismatch = await P(key).post('/platform/orders', orderBody(`M-${uniq()}`, { quoteId: mine, vehicleType: 'PICKUP_8FT', helpers: 2 })).expect(422);
+      const mismatch = await P(key).post('/platform/orders', orderBody(`M-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId: mine, vehicleType: 'PICKUP_8FT', helpers: 2 })).expect(422);
       expect(mismatch.body).toMatchObject({ code: 'QUOTE_MISMATCH' });
       expect(mismatch.body.message).toMatch(/vehicleType, .*helpers/);
-      const moved = await P(key).post('/platform/orders', orderBody(`M2-${uniq()}`, { quoteId: mine, dropPincode: '560066' })).expect(422);
+      const moved = await P(key).post('/platform/orders', orderBody(`M2-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId: mine, dropPincode: '560066' })).expect(422);
       expect(moved.body.message).toMatch(/dropPincode/);
 
       // A quote is for a pickup time: it cannot be priced in the past, nor booked for another time.
@@ -168,10 +168,10 @@ describe('fares and quotes', () => {
 
     it('books exactly one order when two use the same quote at once', async () => {
       const { key } = await platform();
-      const quoteId = (await P(key).post('/platform/quotes', quoteBody()).expect(200)).body.quoteId;
+      const quoteId = (await P(key).post('/platform/quotes', quoteBody({ pickupAt: tomorrowIst(11) })).expect(200)).body.quoteId;
       const results = await Promise.all([
-        P(key).post('/platform/orders', orderBody(`R1-${uniq()}`, { quoteId })),
-        P(key).post('/platform/orders', orderBody(`R2-${uniq()}`, { quoteId })),
+        P(key).post('/platform/orders', orderBody(`R1-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId })),
+        P(key).post('/platform/orders', orderBody(`R2-${uniq()}`, { reportingAt: tomorrowIst(11), quoteId })),
       ]);
       expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
       expect(await ctx.prisma.order.count({ where: { quoteId } })).toBe(1);

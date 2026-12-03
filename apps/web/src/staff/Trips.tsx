@@ -64,13 +64,22 @@ export function TripsList() {
                     <td>
                       {t.order.pickupCity} → {t.order.dropCity}
                     </td>
-                    <td className="mono">{t.vehicle.regNo}</td>
+                    <td className="mono">{t.vehicle?.regNo ?? t.carrierBooking?.courierVehicle ?? '—'}</td>
                     <td>
-                      {t.driver.name}
-                      {t.driver.phone && (
-                        <div className="small">
-                          <a href={`tel:${t.driver.phone}`}>{t.driver.phone}</a>
-                        </div>
+                      {t.driver ? (
+                        <>
+                          {t.driver.name}
+                          {t.driver.phone && (
+                            <div className="small">
+                              <a href={`tel:${t.driver.phone}`}>{t.driver.phone}</a>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {t.carrierBooking?.courierName ?? 'Not yet assigned'}
+                          <div className="small muted">{t.carrierBooking?.carrierAccount.name ?? 'Carrier'}</div>
+                        </>
                       )}
                     </td>
                     <td>{fmtDateTime(t.plannedEndAt)}</td>

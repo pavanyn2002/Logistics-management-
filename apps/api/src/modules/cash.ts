@@ -55,7 +55,7 @@ export class CashService {
    * Only staff and the trip's driver (an owner-driver included) see what to collect: it is the customer's price, which
    * an agency is never shown. Anyone else is told the trip does not exist.
    */
-  private canSee(trip: { driverId: string }, user: AuthUser) {
+  private canSee(trip: { driverId: string | null }, user: AuthUser) {
     return isStaff(user) || (!!user.partyId && trip.driverId === user.partyId);
   }
 
@@ -76,6 +76,8 @@ export class CashService {
       // Only the person holding the cash, or staff, records it: an agency cannot record its driver's cash for them.
       if (!trip || !this.canSee(trip, user)) throw notFound('Trip');
       if (trip.order.paymentMode !== 'CASH') throw new DomainError('NOT_CASH_ORDER', 'This order is not paid in cash');
+      // Carriers are never given cash orders; a carrier trip has no driver of ours to hold the cash.
+      if (!trip.driverId) throw new DomainError('NOT_CASH_ORDER', 'This trip is run by a carrier');
       if (!COLLECTABLE.includes(trip.status)) throw new DomainError('TRIP_NOT_COLLECTABLE', `Cash cannot be recorded on a trip that is ${trip.status}`, 409);
       if (trip.cashCollection) throw new DomainError('ALREADY_COLLECTED', 'The cash for this trip is already recorded', 409);
       if (trip.invoice) throw new DomainError('INVOICE_ISSUED', 'The invoice is already raised; record the payment against it', 409);

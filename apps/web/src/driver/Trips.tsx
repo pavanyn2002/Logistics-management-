@@ -28,7 +28,7 @@ function TripCard({ trip, current }: { trip: TripListItem; current: boolean }) {
         {trip.order.pickupCity} <span aria-hidden="true">→</span> {trip.order.dropCity}
       </div>
       <div className="muted">
-        {trip.vehicle.regNo} · {trip.order.material}, {trip.order.weightKg.toLocaleString('en-IN')} kg
+        {trip.vehicle?.regNo ?? 'Carrier'} · {trip.order.material}, {trip.order.weightKg.toLocaleString('en-IN')} kg
       </div>
       {current && (
         <div className="muted">

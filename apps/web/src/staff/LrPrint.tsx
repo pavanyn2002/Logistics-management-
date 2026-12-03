@@ -65,10 +65,11 @@ export function LrPrint() {
               <div className="lr-box">
                 <h3>Vehicle and driver</h3>
                 <div>
-                  Vehicle: <strong>{lr.vehicle.regNo}</strong> ({lr.vehicle.vehicleType})
+                  Vehicle: <strong>{lr.vehicle.regNo ?? 'as advised by the carrier'}</strong> ({lr.vehicle.vehicleType})
                 </div>
+                {lr.vehicle.carrier && <div>Carried by: {lr.vehicle.carrier}</div>}
                 <div>
-                  Driver: {lr.driver.name}
+                  Driver: {lr.driver.name ?? 'as advised by the carrier'}
                   {lr.driver.phone ? `, ${lr.driver.phone}` : ''}
                 </div>
               </div>

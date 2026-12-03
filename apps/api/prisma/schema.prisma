@@ -83,6 +83,8 @@ enum PartyRole {
   AGENCY
   OWNER
   DRIVER
+  /// A third-party carrier (Borzo, Porter, …) the operator books through its API and pays like a supplier.
+  CARRIER
 }
 
 enum RecordStatus {
@@ -151,18 +153,19 @@ model Party {
   createdAt                DateTime     @default(now())
   updatedAt                DateTime     @updatedAt
 
-  users       User[]
-  vehicles    Vehicle[]
-  documents   Document[]
-  consents    Consent[]
-  laneRates   LaneRate[]
-  orders      Order[]
-  offers      Offer[]
-  driverTrips Trip[]       @relation("TripDriver")
-  supplyTrips Trip[]       @relation("TripSupplier")
-  settlements Settlement[]
-  invoices    Invoice[]
-  apiClients  ApiClient[]
+  users          User[]
+  vehicles       Vehicle[]
+  documents      Document[]
+  consents       Consent[]
+  laneRates      LaneRate[]
+  orders         Order[]
+  offers         Offer[]
+  driverTrips    Trip[]          @relation("TripDriver")
+  supplyTrips    Trip[]          @relation("TripSupplier")
+  carrierAccount CarrierAccount?
+  settlements    Settlement[]
+  invoices       Invoice[]
+  apiClients     ApiClient[]
 
   @@index([phone])
   @@index([parentId])
@@ -528,6 +531,7 @@ model Order {
   trips               Trip[]
   dispatch            Dispatch?
   driverOffers        DriverOffer[]
+  carrierBookings     CarrierBooking[]
 
   @@unique([apiClientId, externalRef])
   @@index([customerId])
@@ -606,6 +610,94 @@ model DriverOffer {
   @@index([dispatchId, offeredAt])
   @@index([driverId, status])
   @@index([status, expiresAt])
+}
+
+// ---------- third-party carriers (PRD CAR-1 to CAR-4; TRD 16.7) ----------
+
+enum CarrierBookingStatus {
+  /// Being placed with the carrier; the order is held meanwhile.
+  PENDING
+  /// Placed; the trip follows the carrier's updates.
+  BOOKED
+  /// Delivered by the carrier.
+  DELIVERED
+  CANCELLED
+  /// The carrier refused it or could not be reached; the order went back to open.
+  FAILED
+}
+
+/// A carrier switched on for this install, with its credentials (encrypted) and the party it is paid as.
+model CarrierAccount {
+  id               String           @id @default(uuid())
+  /// The adapter: mock, borzo.
+  code             String           @unique
+  name             String
+  partyId          String           @unique
+  party            Party            @relation(fields: [partyId], references: [id])
+  enabled          Boolean          @default(false)
+  /// Adapter settings and credentials as encrypted JSON.
+  configEnc        String
+  /// The secret the carrier signs its status callbacks with, encrypted.
+  webhookSecretEnc String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  bookings         CarrierBooking[]
+}
+
+/// One order placed with a carrier (PRD CAR-3): its reference, cost and status.
+model CarrierBooking {
+  id               String               @id @default(uuid())
+  orderId          String
+  order            Order                @relation(fields: [orderId], references: [id])
+  /// Equals orderId while the booking is pending or booked, so an order has one live carrier booking at most.
+  liveOrderId      String?              @unique
+  carrierAccountId String
+  carrierAccount   CarrierAccount       @relation(fields: [carrierAccountId], references: [id])
+  tripId           String?              @unique
+  trip             Trip?                @relation(fields: [tripId], references: [id])
+  status           CarrierBookingStatus @default(PENDING)
+  /// The carrier's order id or AWB.
+  externalRef      String?
+  /// What the carrier charges; the trip's hire price.
+  costPaise        Int?
+  /// The carrier's last state, normalised (SEARCHING, COURIER_ASSIGNED, AT_PICKUP, PICKED_UP, AT_DROP, DELIVERED, CANCELLED, RETURNED).
+  carrierState     String?
+  /// The carrier's own status word, as last received.
+  rawStatus        String?
+  trackingUrl      String?
+  courierName      String?
+  courierVehicle   String?
+  /// Proof of delivery from the carrier (a photo or signature link).
+  podUrl           String?
+  /// MANUAL (staff) or AUTO (dispatch fallback).
+  source           String
+  failureReason    String?
+  createdById      String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  lastSyncAt       DateTime?
+  events           CarrierEvent[]
+
+  @@unique([carrierAccountId, externalRef])
+  @@index([orderId])
+  @@index([status, lastSyncAt])
+}
+
+/// A status update from a carrier, by callback or by asking, kept as received.
+model CarrierEvent {
+  id           String         @id @default(uuid())
+  bookingId    String
+  booking      CarrierBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  /// WEBHOOK, POLL, BOOK or CANCEL.
+  source       String
+  /// Identifies a repeated update, so it is stored and applied once.
+  dedupeKey    String
+  rawStatus    String?
+  carrierState String?
+  payload      Json
+  receivedAt   DateTime       @default(now())
+
+  @@unique([bookingId, dedupeKey])
 }
 
 // ---------- platform integrations ----------
@@ -692,10 +784,11 @@ model Trip {
   tripNo             String     @unique
   orderId            String
   order              Order      @relation(fields: [orderId], references: [id])
-  vehicleId          String
-  vehicle            Vehicle    @relation(fields: [vehicleId], references: [id])
-  driverId           String
-  driver             Party      @relation("TripDriver", fields: [driverId], references: [id])
+  /// Null on a trip run by a carrier (its vehicle and rider are the carrier's; see carrierBooking).
+  vehicleId          String?
+  vehicle            Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driverId           String?
+  driver             Party?     @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
   supplierId         String
   supplier           Party      @relation("TripSupplier", fields: [supplierId], references: [id])
   customerPricePaise Int
@@ -716,7 +809,8 @@ model Trip {
   lastLat            Float?
   lastLng            Float?
   lastLocationAt     DateTime?
-  createdById        String
+  /// The staff user or driver who made the trip; null when dispatch booked a carrier on its own.
+  createdById        String?
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
@@ -728,6 +822,7 @@ model Trip {
   settlement     Settlement?
   invoice        Invoice?
   cashCollection CashCollection?
+  carrierBooking CarrierBooking?
 
   @@index([orderId])
   @@index([status])
@@ -763,7 +858,8 @@ model Pod {
   remarks       String?
   shortageNote  String?
   fileIds       String[]
-  submittedById String
+  /// Null when the carrier reported the delivery.
+  submittedById String?
   submittedAt   DateTime  @default(now())
   verifiedById  String?
   verifiedAt    DateTime?

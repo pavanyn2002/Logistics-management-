@@ -30,7 +30,7 @@ client can open; the code is built and tested against a mock until then.
 | L6 | Driver presence and live positions in Redis geo sets (built 3 Dec 2026; `docs/DRIVER_API.md`) | DSP-1 | — |
 | L7 | Auto-dispatch with offers, timeouts, radius steps, fallback; atomic driver acceptance (built 3 Dec 2026; fallback to staff, carriers with L9; `docs/DRIVER_API.md`) | DSP-2, DSP-3, DSP-4 | — |
 | L8 | Real-time channel: Server-Sent Events for the console, customers, tracking links and drivers (not WebSocket: TRD 16.4), Redis pub/sub fan-out (built 3 Dec 2026; `docs/DRIVER_API.md`, `docs/BOOKING_API.md`) | DSP-5, BKG-4 | — |
-| L9 | Carrier adapter framework, mock adapter, Borzo adapter, staff and policy hand-off | CAR-1, CAR-3, CAR-4, CAR-2 (Borzo) | Borzo test account for the live check |
+| L9 | Carrier adapter framework, mock adapter, Borzo adapter, staff and policy hand-off (built 3 Dec 2026; Borzo built against its published API, live check pending; `docs/CARRIERS.md`) | CAR-1, CAR-3, CAR-4, CAR-2 (Borzo) | Borzo test account for the live check |
 | L10 | Customer booking web app with per-install branding | BKG-2 to BKG-7 | — |
 | L11 | Console screens: channels, API clients, webhook log, fares, zones, dispatch board | CHN, FARE, SVC, DSP | — |
 | L12 | Native Android driver app (React Native/Expo): background location, offers, trip flow, offline queue | DSP-1, DSP-4, RTE-3 | Play Console account |
