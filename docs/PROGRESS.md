@@ -34,9 +34,14 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | TRP-2 | Consignment note (LR) | Partial | Gap-free number and printable page. No QR code; server-side PDF not built. |
 | TRP-3 | E-way bill capture and alerts | Done (capture) | `journey.e2e`, `compliance.e2e` expiry; API update of Part B is P1. |
 | TRP-4 | Loading checklist with photos | Partial | Photos can be uploaded to a trip; no enforced checklist. |
-| TRP-5 | Geofenced arrival and detention | Partial | Arrival marked far from the site is flagged; waiting time and billable hours are computed (`notifications.e2e`, `domain.spec` detention). Arrival is still tapped by the driver, not detected automatically, and the charge is added by hand. |
+| TRP-5 | Geofenced arrival and detention | Partial | Arrival far from the site, or with an old or mock position, is refused (TRP-12, L21); waiting time and billable hours are computed (`notifications.e2e`, `domain.spec` detention). Arrival is still tapped by the driver, not detected automatically, and the charge is added by hand. |
 | TRP-6 | ePOD | Done | `journey.e2e` OTP and photo paths, rejection and resubmission |
 | TRP-10 | Tracking link | Done | `journey.e2e` (works, leaks nothing, expires), `ratelimit.e2e` |
+| TRP-11 | Pickup handover code (task L21) | Done | `safeguards.e2e`: the sender gets a four-digit code by SMS and push and sees it in the booking until loading; the driver never sees it and cannot mark loading without it; wrong codes are counted in the database (concurrent guesses cannot pass the limit) and lock the trip with a staff alert; staff mark loading with the code or an override and a reason, kept on the trip; resend; on for same-city, off for intercity by default (settings). |
+| TRP-12 | Arrival check that refuses (task L21) | Done | `safeguards.e2e`, `safeguards.spec`: arrival at the pickup, the drop and back at the pickup needs a phone position under 90 s old within 200 m (settings); refusals say how far; mock positions are refused at arrival and by presence, kept out of tracking, and alerted; staff override with a reason. The driver web app sends the fix time. Automatic arrival without a tap is not built. |
+| TRP-13 | Preset driver–customer messages (task L21) | Done | `safeguards.e2e`: fixed presets for the driver, the customer (booking login) and the consignee (tracking link, only while the goods are on the way), each read in their own language; no numbers shown; SMS and push; rate limits. Driver app and staff trip page show the thread; the customer screens come with L10. |
+| TRP-14 | Failed delivery: hold or return (task L21) | Done | `safeguards.e2e`: after the waiting time the driver reports the receiver absent; return adds the fare rule's return charge to the customer and the driver's share once, the customer is told, the sender confirms the return with a code, and the order closes as RETURNED; hold and send out again; staff with a reason. |
+| TRP-15 | Change the drop after booking (task L21) | Done | `safeguards.e2e`: same-city orders before the drop; new price (and the driver's earning) shown for acceptance, expires after 10 minutes, older proposals replaced; accepting updates the order and the trip in one step and tells the driver; staff accept with a note. The customer screen comes with L10. |
 | RTE-1 | Truck-legal route, tolls | Not started | Needs a maps provider. Distance is entered or estimated straight-line × 1.3. |
 | RTE-3 | Live tracking | Partial | Driver-phone GPS through the web app while the screen is open. No GPS-device or SIM feeds. |
 | RTE-4 | ETA | Not started | Planned end time only. |
@@ -111,8 +116,7 @@ gig-worker and carriage rules; sources in `docs/COMPLIANCE.md` §0.5a). In this 
 ship-task skill (owner, 3 Dec 2026):
 
 1. (Built 3 Dec 2026: L15 SMS, WhatsApp and push; L15b masked calling. Built 4 Dec 2026: L20 languages.)
-2. **L21 — Trip safeguards**: pickup code, refusing arrival check, preset messages, failed delivery, drop change
-   (TRP-11 to TRP-15).
+2. (Built 4 Dec 2026: **L21** trip safeguards, TRP-11 to TRP-15.)
 3. **L22 — Booking rules**: cancellation fee with the matching operator-cancel credit, duplicate guard, restricted
    goods, declared value and liability cap, consumer-rule details (FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12).
 4. **L23 — Customer help desk and damage claims** (CTL-6, SAF-6).
@@ -122,7 +126,8 @@ ship-task skill (owner, 3 Dec 2026):
 6. **L11 — console screens** for all of the above, **L10 — customer booking web app**, **L19 — install kit**.
 7. **L16 payments, L17 Mappls, L18 Porter** against test providers; then **L25 queued next job** and **L26 demo mode**.
 8. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
-   `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured. See `docs/BUNDLE.md`.
+   `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured, and map the
+   failed-delivery statuses from L21 (`HELD`, `RETURNING` → its `failed`; `RETURNED` → `returned`; they show as timeline notes until then). See `docs/BUNDLE.md`.
 9. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
    businesses, owner, 2 Dec 2026; platforms poll meanwhile), publishing **L12** (Play Console), **L14** Karnataka rule
    pack (lawyer), the SMS vendor account and DLT registration (L15 live), and the live checks of Borzo and the other
@@ -132,6 +137,11 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
 
 ## Known gaps and risks
 
+- **Trip safeguards (L21)** trust what the phone reports: the position, its time and the mock flag are not compared
+  with the recorded track, and a browser cannot tell a mock location (the native app, L12, will send it). A phone clock
+  more than a minute or so out gets "position too old" at every arrival; staff override. Sites without coordinates
+  (most console and intercity orders) get only the freshness check. A drop change keeps a fixed hire unchanged and does
+  not tell the driver the new pay. Drop changes have no console screen yet (L11) and no customer screen (L10).
 - **Zones and the vehicle catalogue have no console screens yet** (L11): admins manage them through the API.
 - **Carriers have no console screens yet** (L11), and the Borzo adapter has not been run against a live Borzo account;
   the items to confirm are in `docs/CARRIERS.md`. Carrier proof-of-delivery links are kept as links and may expire on
@@ -286,6 +296,15 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 82 | Review of L20 | Document reminders read "अनुस्मारक: vehicle KA01… का INSURANCE…" | The English word "vehicle" and the raw document code went into every language | Reminders get the vehicle number and the document code, named per language; `languages.e2e`, `notifications.e2e` (checked to fail without the fix) |
 | 83 | Review of L20 | A Hindi text could go out with the English DLT template id; a `KIND.en` key was accepted and ignored | The gateway fell back to the English entry | Only the message's own language entry is used; `.en` keys are refused; `languages.spec` (checked to fail without the fix) |
 | 84 | Review of L20 | The staff message log did not show the language; the tracking page showed English times | Not added to the log view; times used fixed English formatting | `language` in `GET /messages`; times in the page's language (`i18n.test`); `languages.e2e` (checked to fail without the fix) |
+| 85 | Review of L21 | A driver sending many pickup codes at once could get the right one through past the try limit | The lock was read before counting, and a right code was accepted without taking a try | Each try takes one in the database before the code is compared; a burst gets at most the limit; `safeguards.e2e` "compares no more codes than the limit…" |
+| 86 | Review of L21 | Returned goods showed as "Delivered" on the tracking page and as `delivered` to platforms | The page and the platform milestones knew only the status, not that the trip was a return | The tracking link says `returned`; the page shows "Returned to sender" without the delivery steps (`trackView.test`); platforms get `held`, `returning` and `returned`, never `delivered` for a return (`service-area.spec`, `platform.e2e`) |
+| 87 | Review of L21 | After held goods went out again, the pickup wait read hours too long and the second drop wait read zero | Detention took the latest event of each status | The pickup wait ends at the first departure after arrival; each drop wait is added up (`safeguards.spec`) |
+| 88 | Review of L21 | A platform's same-city order needed a staff override at every pickup | The pickup code went only to the account's phone and booking logins, which a platform's seller never sees | The platform order view carries the code until loading (`platform.e2e`) |
+| 89 | Review of L21 | The receiver could not use preset messages from the tracking page, and lost the thread while goods were held | The page had no messages card; HELD was left out of the receiver's open statuses | Messages card on the tracking page; the receiver stays in the thread while goods are held (`safeguards.e2e`, `trackView.test`) |
+| 90 | Review of L21 | A return could leave the trip returning with no charge and the customer not told, if a charge failed | The status change committed before the charges were added | One transaction; a side whose invoice or settlement is already fixed is skipped with an alert for staff (`safeguards.e2e`) |
+| 91 | Review of L21 | A drop change could remove the drop's coordinates and with them the arrival check | Coordinates were optional on a new drop | A drop that had coordinates must keep them (`422 DROP_LOCATION_REQUIRED`) |
+| 92 | Review of L21 | A driver accepting an offer after a drop change got the old earning; a drop change after cash was paid left the difference untracked | Offers carried the old fare's earning; cash collection was not checked | Open offers are withdrawn and the search runs again, under the dispatch lock; a change after cash collection is refused (`409 CASH_COLLECTED`) (`safeguards.e2e`) |
+| 93 | Review of L21 | The staff POD card called a return "Confirmed by consignee code" and hid the rejection notice | The card knew only deliveries | "Proof of return", "Confirmed by sender code", and the notice at RETURNED |
 | 28 | Review of L5 | Per-number code limits could be escaped by writing the number differently (`+91 …`, `0…`), letting someone flood a phone with SMS | The limit counted the raw text | `auth.e2e` "counts a number the same however it is written…" (applies to the partner and booking sign-ins) |
 
 ## Gate history
@@ -309,3 +328,4 @@ One line per run of `npm run verify` at the end of a task.
 | 3 Dec 2026 | L15 (on `7a9c24a`) | PASSED, 14 of 14 steps | API: 152 unit tests (12 new in `messaging.spec`: the gateway against a fake server, wording of every kind, push hosts, VAPID and settings checks) and 208 end-to-end tests (17 new in `messaging.e2e`); the full end-to-end suite also run after the switch to message kinds (191 passed). The independent review found 12 issues (bug log 60–69); each fix has a test but the timing race (65). 26 guards checked by mutation, all caught (the disabled-provider report only after a test was added for it). Not yet run against a real SMS vendor. |
 | 3 Dec 2026 | L15b (on `2d011a0`) | PASSED, 14 of 14 steps | API: 163 unit tests (11 new in `voice.spec`: call rules, the voice gateway against a fake server, report reading) and 223 end-to-end tests (15 new in `voice.e2e`). The independent review found 15 issues, 7 of them defects (bug log 70–76: the caller's number shown to the person called, stale booking logins, carrier trips, late and early reports, recording notice on bridged calls, repeated call ids and repeat callers, answered times and recording links); the rest are documented. 31 guards checked by mutation, 30 caught; the survivor (skipping carrier trips in the lookup) is also covered by the fallback to the next trip. Not yet run against a real voice provider. |
 | 4 Dec 2026 | L20 (on `3ed298e`) | PASSED, 14 of 14 steps | API: 176 unit tests (13 new in `languages.spec`: every translation complete with the same parameters, per-language rendering, SOS in English, document names and tracking links per language, gateway language rules, consent catalogue) and 244 end-to-end tests (21 new in `languages.e2e`). Web: 41 unit tests (5 new in `i18n.test`) + browser journey. Run twice: after the build and after the review fixes. The independent review found 10 issues (bug log 77–84: existing parties switching to Hindi, tracking links, sign-in codes, staff edits overridden, offline choice undone, English words in reminders, the gateway falling back to the English template, log and page times). 36 API guards and 2 web guards checked by breaking each one (all caught; 3 tests tightened after the first run). Migration re-applied to the test database by reverting its columns and its migration row, not by editing checksums. |
+| 4 Dec 2026 | L21 (on `b942ff5`) | PASSED, 14 of 14 steps | API: 196 unit tests (new `safeguards.spec`: arrival check, return charge, presets, failed-delivery states, detention after a hold) and 263 end-to-end tests (18 new in `safeguards.e2e`, 1 in `platform.e2e`). Web: 46 unit tests (`geo.test`, `trackView.test`) + browser journey. Review: 9 findings fixed (bug log 85–93). Mutation check: 57 changes, 55 caught; the 2 left are equivalent (a trip cannot be returned twice; an intercity order never has a city). Audit clean. |

@@ -701,3 +701,51 @@ The web app's texts are one file per language (`apps/web/src/lib/i18n/{en,hi,kn}
 keys). The driver app saves the choice to the login and opens in it at sign-in; the public tracking page takes
 `?lang=` or the device's last choice and has a language menu. The staff console stays in English. Completeness tests
 (API `languages.spec`, web `i18n.test`) fail on a missing key, a lost placeholder or number, or untranslated text.
+
+### 16.15 Trip safeguards (L21)
+
+**As built (L21, 4 Dec 2026).** Settings group `safeguards` (`src/domain/settings.ts`): `pickupCodeCity` (on),
+`pickupCodeIntercity` (off), `codeAttempts` (5), `arrivalCheck` (on), `arrivalRadiusM` (200), `positionMaxAgeSec`
+(90), `failedDeliveryWaitMin` (20), `dropChangeMinutes` (10). Pure rules are in `src/domain/safeguards.ts` and
+`src/domain/trip-messages.ts`; the routes are in `src/modules/trips.ts` and `src/modules/trip-safeguards.ts`.
+
+- **Pickup code (TRP-11).** A four-digit code (`randomInt`) is made with the trip when the setting covers its service
+  type, and kept in its own table (`PickupCode`: code, wrong tries), so no trip query returns it by accident. It goes
+  to the customer by SMS and push when the trip is assigned (whatever the milestone settings), and is shown in the
+  booking order view only while the trip is ASSIGNED or AT_PICKUP; the driver never sees it. Marking LOADED needs
+  it: the driver sends `code`; every try first takes one through a guarded update (`fails < attempts`), so
+  a burst of guesses gets no more comparisons than the limit; at the limit the trip is locked (`PICKUP_CODE_LOCKED`) and staff are
+  alerted. Staff mark loading with the code or with `override` and a note, written as a `PICKUP_CODE_OVERRIDE` trip
+  event. Staff can resend it (`POST /trips/:id/pickup-code/resend`, 5 per 10 minutes).
+- **Arrival check (TRP-12).** AT_PICKUP, AT_DROP and RETURNED (back at the pickup) need a position from the driver's
+  phone with the time it was taken (`positionAt`), at most `positionMaxAgeSec` old (or 60 s ahead), within
+  `arrivalRadiusM` of the site when the site has coordinates (intercity sites without coordinates check freshness
+  only). A refusal says how far the phone is and writes an `ARRIVAL_REFUSED` event. Staff override with a note
+  (`ARRIVAL_OVERRIDE` event). A position the phone reports as mock is refused at arrival, stored as `MOCK` and kept
+  out of the last position when sent as a location point, refused by presence (going online and pings), and
+  raises one alert per trip per day.
+- **Preset messages (TRP-13).** Each side has a fixed list of presets (no free text, no digits), named in English,
+  Hindi and Kannada. The driver writes to the sender until the goods are loaded and then to the consignee if there is
+  one (by SMS through the messaging gateway and by push to the customer's logins); the customer writes from the
+  booking login, the consignee from the tracking link (only while the goods are on the way). Each reader gets the
+  thread in their own language; no phone numbers are shown. The receiver's card is on the tracking page and stays
+  open while goods are held. Rate limits: 20 per 10 minutes for the driver, 10 for a
+  tracking link. Every message is also sent on the live stream as `trip-message`.
+- **Failed delivery (TRP-14).** New statuses HELD, RETURNING and RETURNED (order RETURNED). At AT_DROP the driver can
+  report the receiver absent after `failedDeliveryWaitMin`; staff can at any time with a reason, and can return held
+  goods or send them out again (HELD → IN_TRANSIT). A return sets `returnToSender`, adds the fare rule's
+  `returnChargeBps` share of the fare as a RETURN charge to the customer and the same share of the hire to the
+  supplier (once per trip), and tells the customer. The proof at the pickup is a code sent to the customer's phone;
+  verifying it closes the order as RETURNED with no "delivered" message. The status change and the charges are one
+  transaction; a side whose invoice or settlement is already fixed is skipped with a `RETURN_CHARGE_NOT_ADDED` alert.
+  The tracking link carries `returned` and its page never reads "delivered"; platforms get the milestones `held`,
+  `returning` and `returned`. Detention: the pickup wait ends at the first departure after arrival, and each wait at
+  the drop (ended by unloading, HELD or RETURNING) is added up.
+- **Drop change (TRP-15).** Same-city orders only, while the trip is ASSIGNED to IN_TRANSIT and not with a carrier.
+  A proposal prices the new drop with the order's fare rule (and the hire with the trip's earning rule), supersedes
+  older proposals and expires after `dropChangeMinutes`. Accepting it (the customer, or staff with a note) updates the
+  order, its fare lines and the trip's price and hire in one transaction, refuses an expired, superseded or stale
+  proposal, writes a `DROP_CHANGED` event and tells the driver. It runs under the order's dispatch lock; with no
+  trip yet, open driver offers (priced on the old fare) are withdrawn and the search runs again. A drop that had
+  coordinates must keep them (the arrival check measures against them), and a change after the fare was collected in
+  cash is refused. Platform orders show the pickup code in their order view until loading.

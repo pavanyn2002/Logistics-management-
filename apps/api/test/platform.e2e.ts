@@ -344,6 +344,31 @@ describe('platform API', () => {
       await P(key).post('/platform/orders', body).expect(200);
     });
 
+    it('shows the pickup code until loading, and names a return without calling it delivered (L21)', async () => {
+      const { key } = await platform();
+      await ctx.api(admin.token).put('/settings/safeguards', { value: { pickupCodeCity: true } }).expect(200);
+      const placed = (await P(key).post('/platform/orders', orderBody('RET-1', { serviceType: 'CITY_SCHEDULED', pickupPincode: '560058', dropPincode: '560066' })).expect(201)).body;
+      const owner = await world.ownerDriver();
+      const vehicle = await world.vehicle(owner.id);
+      const trip = (await ctx.api(admin.token).post(`/orders/${placed.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 2_000_00 }).expect(201)).body.trip;
+      const code = (await ctx.prisma.pickupCode.findUniqueOrThrow({ where: { tripId: trip.id } })).code;
+      expect((await P(key).get('/platform/orders/RET-1').expect(200)).body.trip.pickupCode).toBe(code);
+      const D = ctx.api(await ctx.tokenForParty(owner.id));
+      await D.post(`/trips/${trip.id}/transition`, { to: 'AT_PICKUP' }).expect(201);
+      await D.post(`/trips/${trip.id}/transition`, { to: 'LOADED', code }).expect(201);
+      expect((await P(key).get('/platform/orders/RET-1').expect(200)).body.trip.pickupCode).toBeNull();
+      for (const to of ['IN_TRANSIT', 'AT_DROP']) await D.post(`/trips/${trip.id}/transition`, { to }).expect(201);
+      await ctx.api(admin.token).post(`/trips/${trip.id}/delivery-failed`, { action: 'RETURN', note: 'Site closed' }).expect(201);
+      await D.post(`/trips/${trip.id}/transition`, { to: 'RETURNED' }).expect(201);
+      const up = await D.upload(`/files?tripId=${trip.id}`, png, 'pod.png');
+      await D.post(`/trips/${trip.id}/pod`, { receiverName: 'Supplier yard', fileIds: [up.body.id] }).expect(201);
+      await ctx.api(admin.token).post(`/trips/${trip.id}/pod/verify`, { approve: true }).expect(201);
+      const milestones = (await P(key).get('/platform/orders/RET-1/events').expect(200)).body.items.map((e: { milestone: string }) => e.milestone);
+      expect(milestones).toEqual(expect.arrayContaining(['at_drop', 'returning', 'returned']));
+      expect(milestones).not.toContain('delivered');
+      await ctx.api(admin.token).put('/settings/safeguards', { value: { pickupCodeCity: false } }).expect(200);
+    });
+
     it('lists status events and serves the proof of delivery with its photo', async () => {
       const a = await platform('Platform A');
       const b = await platform('Platform B');

@@ -46,6 +46,10 @@ export async function start(): Promise<Ctx> {
   await app.get(RedisService).client.flushdb();
   app.get(SettingsService).clearCache();
   await app.get(SeedService).run();
+  // The trip safeguards (L21) are on in a real install. Suites that drive trips through every step without a phone's
+  // position or the sender's code start with them off; safeguards.e2e switches them on.
+  await prisma.setting.create({ data: { key: 'safeguards', value: { arrivalCheck: false, pickupCodeCity: false } } });
+  app.get(SettingsService).clearCache();
 
   const server = app.getHttpServer();
   const api = (token?: string): Api => {

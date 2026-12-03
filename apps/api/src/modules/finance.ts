@@ -14,12 +14,13 @@ import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
 type Tx = Prisma.TransactionClient;
+type ChargeInput = ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: 'WAITING' });
 
 /** Kinds staff may add by hand. WAITING is not one: it comes from the order's fare rule, once (FaresService). */
 const CHARGE_KINDS = ['DETENTION', 'LOADING', 'UNLOADING', 'EXPENSE_CLAIM', 'SHORTAGE', 'DAMAGE', 'LATE_DELIVERY', 'TOLL', 'OTHER'];
 /** Settlements whose TDS is fixed: they count towards the payee's year. */
 const TDS_FIXED = ['APPROVED', 'PAID'] as const;
-const ADVANCE_OPEN: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED'];
+const ADVANCE_OPEN: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED'];
 const IST_OFFSET_MS = 5.5 * 3_600_000;
 
 class AdvanceDto {
@@ -132,22 +133,25 @@ export class FinanceService {
   }
 
   /** `once`: refuse a second charge of the same kind and side on the trip (checked under the trip lock). */
-  async addCharge(tripId: string, dto: ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: 'WAITING' }), user: AuthUser, opts: { once?: boolean } = {}) {
+  async addCharge(tripId: string, dto: ChargeInput, user: AuthUser, opts: { once?: boolean } = {}) {
+    return this.prisma.$transaction((tx) => this.addChargeIn(tx, tripId, dto, user, opts));
+  }
+
+  /** The same, inside the caller's transaction (a failed delivery adds its return charge with the status change). */
+  async addChargeIn(tx: Tx, tripId: string, dto: ChargeInput, user: AuthUser, opts: { once?: boolean } = {}) {
     if (dto.side === 'CUSTOMER' && dto.effect !== 'ADD') throw new DomainError('BAD_CHARGE', 'Customer charges can only be added; issue a credit separately', 400);
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
-      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true, invoice: true } });
-      if (!trip) throw notFound('Trip');
-      if (trip.status === 'CANCELLED' || trip.status === 'CLOSED') throw new DomainError('TRIP_CLOSED', `Trip is ${trip.status}`, 409);
-      if (dto.side === 'SUPPLIER' && trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
-      if (dto.side === 'CUSTOMER' && trip.invoice) throw new DomainError('INVOICE_ISSUED', 'The invoice is already issued', 409);
-      if (opts.once && (await tx.tripCharge.count({ where: { tripId, side: dto.side, kind: dto.kind } })) > 0) {
-        throw new DomainError('ALREADY_CHARGED', `A ${dto.kind.toLowerCase()} charge is already on this trip`, 409);
-      }
-      const charge = await tx.tripCharge.create({ data: { tripId, ...dto, createdById: user.id } });
-      if (dto.side === 'SUPPLIER' && trip.settlement) await this.recompute(tx, tripId, trip.settlement.createdById);
-      return charge;
-    });
+    await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
+    const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true, invoice: true } });
+    if (!trip) throw notFound('Trip');
+    if (trip.status === 'CANCELLED' || trip.status === 'CLOSED') throw new DomainError('TRIP_CLOSED', `Trip is ${trip.status}`, 409);
+    if (dto.side === 'SUPPLIER' && trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
+    if (dto.side === 'CUSTOMER' && trip.invoice) throw new DomainError('INVOICE_ISSUED', 'The invoice is already issued', 409);
+    if (opts.once && (await tx.tripCharge.count({ where: { tripId, side: dto.side, kind: dto.kind } })) > 0) {
+      throw new DomainError('ALREADY_CHARGED', `A ${dto.kind.toLowerCase()} charge is already on this trip`, 409);
+    }
+    const charge = await tx.tripCharge.create({ data: { tripId, ...dto, createdById: user.id } });
+    if (dto.side === 'SUPPLIER' && trip.settlement) await this.recompute(tx, tripId, trip.settlement.createdById);
+    return charge;
   }
 
   /**

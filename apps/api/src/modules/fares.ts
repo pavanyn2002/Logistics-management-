@@ -40,6 +40,8 @@ class CreateFareRuleDto {
   @IsOptional() @IsInt() @Min(0) @Max(MINUTES_IN_DAY - 1) nightStartMin?: number;
   @IsOptional() @IsInt() @Min(0) @Max(MINUTES_IN_DAY - 1) nightEndMin?: number;
   @IsOptional() @IsInt() @Min(0) @Max(10_000) nightSurchargeBps?: number;
+  /** The charge for taking a failed delivery back to the pickup, as basis points of the fare (L21). */
+  @IsOptional() @IsInt() @Min(0) @Max(10_000) returnChargeBps?: number;
   @IsDateString() validFrom: string;
   @IsOptional() @IsDateString() validTo?: string;
 }

@@ -32,6 +32,11 @@ const hi: Record<TranslatedKind, LocalText> = {
     render: (p) => `अनुस्मारक: ${p.subject} का ${p.document} खत्म हो गया है। कृपया इसे नवीनीकृत करके नई कॉपी भेजें, नहीं तो ट्रिप असाइन नहीं हो सकेंगी।`,
   },
   NEW_OFFER: { title: 'नया ऑर्डर', render: (p) => `नया ऑर्डर: ${p.from} से ${p.to}, आपकी कमाई ${p.earning}। स्वीकार करने के लिए ऐप खोलें।` },
+  PICKUP_CODE: { title: 'पिकअप कोड', render: (p) => `ट्रिप ${p.tripNo} का पिकअप कोड: ${p.code}। यह कोड ${p.vehicle} के ड्राइवर को तभी दें जब आप सामान सौंपें।` },
+  TRIP_MESSAGE: { title: 'आपकी ट्रिप के बारे में संदेश', render: (p) => `${p.from} (ट्रिप ${p.tripNo}): ${p.text}` },
+  DELIVERY_RETURNING: { title: 'डिलीवरी नहीं हो सकी', render: (p) => `ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी: प्राप्तकर्ता उपलब्ध नहीं था। सामान ${p.pickupName} को वापस भेजा जा रहा है।${p.charge ? ` वापसी शुल्क: ${p.charge}।` : ''}` },
+  DELIVERY_HELD: { title: 'डिलीवरी नहीं हो सकी', render: (p) => `ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी: प्राप्तकर्ता उपलब्ध नहीं था। सामान हमारे पास सुरक्षित है; डिलीवरी तय करने के लिए हम आपको कॉल करेंगे।` },
+  DROP_CHANGED: { title: 'ड्रॉप बदला गया', render: (p) => `ट्रिप ${p.tripNo}: ड्रॉप बदलकर ${p.dropName}, ${p.dropAddress} हो गया है। नया रास्ता देखने के लिए ऐप खोलें।` },
 };
 
 const kn: Record<TranslatedKind, LocalText> = {
@@ -54,6 +59,11 @@ const kn: Record<TranslatedKind, LocalText> = {
     render: (p) => `ಜ್ಞಾಪನೆ: ${p.subject} ಅವರ ${p.document} ಅವಧಿ ಮುಗಿದಿದೆ. ದಯವಿಟ್ಟು ನವೀಕರಿಸಿ ಹೊಸ ಪ್ರತಿಯನ್ನು ಕಳುಹಿಸಿ, ಇಲ್ಲದಿದ್ದರೆ ಟ್ರಿಪ್‌ಗಳನ್ನು ನೀಡಲಾಗುವುದಿಲ್ಲ.`,
   },
   NEW_OFFER: { title: 'ಹೊಸ ಆರ್ಡರ್', render: (p) => `ಹೊಸ ಆರ್ಡರ್: ${p.from} ರಿಂದ ${p.to}, ನಿಮ್ಮ ಗಳಿಕೆ ${p.earning}. ಸ್ವೀಕರಿಸಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
+  PICKUP_CODE: { title: 'ಪಿಕಪ್ ಕೋಡ್', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo} ಪಿಕಪ್ ಕೋಡ್: ${p.code}. ಸರಕನ್ನು ಹಸ್ತಾಂತರಿಸುವಾಗ ಮಾತ್ರ ಈ ಕೋಡ್ ಅನ್ನು ${p.vehicle} ಚಾಲಕರಿಗೆ ನೀಡಿ.` },
+  TRIP_MESSAGE: { title: 'ನಿಮ್ಮ ಟ್ರಿಪ್ ಕುರಿತು ಸಂದೇಶ', render: (p) => `${p.from} (ಟ್ರಿಪ್ ${p.tripNo}): ${p.text}` },
+  DELIVERY_RETURNING: { title: 'ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ', render: (p) => `ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ: ಸ್ವೀಕರಿಸುವವರು ಲಭ್ಯವಿರಲಿಲ್ಲ. ಸರಕನ್ನು ${p.pickupName} ಗೆ ಹಿಂತಿರುಗಿಸಲಾಗುತ್ತಿದೆ.${p.charge ? ` ಹಿಂತಿರುಗಿಸುವ ಶುಲ್ಕ: ${p.charge}.` : ''}` },
+  DELIVERY_HELD: { title: 'ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ', render: (p) => `ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ: ಸ್ವೀಕರಿಸುವವರು ಲಭ್ಯವಿರಲಿಲ್ಲ. ಸರಕು ನಮ್ಮ ಬಳಿ ಸುರಕ್ಷಿತವಾಗಿದೆ; ಡೆಲಿವರಿ ಏರ್ಪಡಿಸಲು ನಾವು ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇವೆ.` },
+  DROP_CHANGED: { title: 'ಡ್ರಾಪ್ ಬದಲಾಗಿದೆ', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo}: ಡ್ರಾಪ್ ಅನ್ನು ${p.dropName}, ${p.dropAddress} ಗೆ ಬದಲಾಯಿಸಲಾಗಿದೆ. ಹೊಸ ಮಾರ್ಗಕ್ಕಾಗಿ ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
 };
 
 export const LOCALES = { hi, kn } as const;

@@ -32,6 +32,7 @@ import { ApiClientsController, ApiClientsService, PlatformOrdersController, Plat
 import { SeedService } from './modules/seed.service';
 import { SettingsController, SettingsService } from './modules/settings';
 import { SourcingController, SourcingService } from './modules/sourcing';
+import { TripSafeguardsController, TripSafeguardsService } from './modules/trip-safeguards';
 import { TripsController, TripsService } from './modules/trips';
 import { UsersController } from './modules/users';
 import { VehicleTypesController } from './modules/vehicle-types';
@@ -52,12 +53,13 @@ import { VehiclesController } from './modules/vehicles';
     PushController,
     VoiceController,
     ConsentTextsController,
+    TripSafeguardsController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

@@ -216,6 +216,8 @@ model FareRule {
   nightStartMin      Int?
   nightEndMin        Int?
   nightSurchargeBps  Int         @default(0)
+  /// The charge when a failed delivery is taken back to the pickup, as basis points of the fare (PRD TRP-14).
+  returnChargeBps    Int         @default(0)
   validFrom          DateTime
   validTo            DateTime?
   createdById        String
@@ -467,6 +469,8 @@ enum OrderStatus {
   ASSIGNED
   IN_PROGRESS
   DELIVERED
+  /// The receiver was not available and the goods went back to the sender (PRD TRP-14).
+  RETURNED
   CANCELLED
 }
 
@@ -536,6 +540,7 @@ model Order {
   dispatch            Dispatch?
   driverOffers        DriverOffer[]
   carrierBookings     CarrierBooking[]
+  dropChanges         DropChange[]
 
   @@unique([apiClientId, externalRef])
   @@index([customerId])
@@ -776,6 +781,11 @@ enum TripStatus {
   IN_TRANSIT
   AT_DROP
   UNLOADED
+  /// Failed delivery (PRD TRP-14): the goods are held for another attempt, or going back to the pickup.
+  HELD
+  RETURNING
+  /// Back at the pickup and handed to the sender; proof of the return is then submitted like a POD.
+  RETURNED
   POD_SUBMITTED
   POD_VERIFIED
   SETTLED
@@ -810,6 +820,8 @@ model Trip {
   ewayBillNo         String?
   ewayValidUntil     DateTime?
   complianceOverride Json?
+  /// Set when a failed delivery sends the goods back to the sender (PRD TRP-14).
+  returnToSender     Boolean    @default(false)
   lastLat            Float?
   lastLng            Float?
   lastLocationAt     DateTime?
@@ -828,6 +840,9 @@ model Trip {
   cashCollection CashCollection?
   carrierBooking CarrierBooking?
   calls          Call[]
+  messages       TripMessage[]
+  dropChanges    DropChange[]
+  pickupCode     PickupCode?
 
   @@index([orderId])
   @@index([status])
@@ -869,6 +884,66 @@ model Pod {
   verifiedById  String?
   verifiedAt    DateTime?
   rejectedNote  String?
+}
+
+/// The code the sender gives the driver at pickup (PRD TRP-11). Kept apart from the trip so that no trip read can
+/// show it to the driver; only the customer's own views include it.
+model PickupCode {
+  tripId    String   @id
+  trip      Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  code      String
+  /// Wrong codes tried; at the limit only staff can mark the trip loaded.
+  fails     Int      @default(0)
+  createdAt DateTime @default(now())
+}
+
+/// A preset message between the driver and the customer or consignee on a live trip (PRD TRP-13). Only the preset's
+/// code is kept; each reader sees it in their own language, and no phone number is ever part of it.
+model TripMessage {
+  id        String   @id @default(uuid())
+  tripId    String
+  trip      Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  /// DRIVER, CUSTOMER or CONSIGNEE.
+  side      String
+  preset    String
+  /// The login that sent it; null for the consignee (tracking link).
+  userId    String?
+  createdAt DateTime @default(now())
+
+  @@index([tripId, createdAt])
+}
+
+enum DropChangeStatus {
+  PROPOSED
+  ACCEPTED
+  SUPERSEDED
+}
+
+/// A new drop asked for after booking, with the fare recalculated (PRD TRP-15). It changes the order only when accepted.
+model DropChange {
+  id            String           @id @default(uuid())
+  orderId       String
+  order         Order            @relation(fields: [orderId], references: [id])
+  tripId        String?
+  trip          Trip?            @relation(fields: [tripId], references: [id])
+  status        DropChangeStatus @default(PROPOSED)
+  /// dropName, dropAddress, dropPincode, dropLat, dropLng, consigneePhone.
+  drop          Json
+  oldPricePaise Int
+  newPricePaise Int
+  lines         Json
+  fareRuleId    String?
+  distanceKm    Int?
+  oldHirePaise  Int?
+  newHirePaise  Int?
+  requestedById String
+  acceptedById  String?
+  acceptedNote  String?
+  acceptedAt    DateTime?
+  expiresAt     DateTime
+  createdAt     DateTime         @default(now())
+
+  @@index([orderId, createdAt])
 }
 
 model LocationPoint {

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { timingSafeEqual } from 'node:crypto';
 import { Prisma, Role, Trip, TripStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEnum, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
@@ -9,6 +10,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
+import { arrivalProblem } from '../domain/safeguards';
 import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, nextStatuses } from '../domain/trip-state';
 import { renderMessage } from '../messaging/templates';
 import { OtpService } from './auth';
@@ -19,12 +21,30 @@ import { SettingsService } from './settings';
 
 type Tx = Prisma.TransactionClient;
 
+/** Compares two codes without leaking how much of a guess was right through timing. */
+function sameCode(given: string, real: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(real);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 class TransitionDto {
   @IsEnum(TripStatus) to: TripStatus;
   @IsOptional() @IsLatitude() lat?: number;
   @IsOptional() @IsLongitude() lng?: number;
+  /** When the phone took the position (L21 arrival check). */
+  @IsOptional() @IsDateString() positionAt?: string;
+  /** The phone reports a mock (fake) location. */
+  @IsOptional() @IsBoolean() mock?: boolean;
+  /** The sender's pickup code, to mark the trip loaded (L21). */
+  @IsOptional() @Matches(/^\d{4}$/, { message: 'code must be the 4-digit pickup code' }) code?: string;
+  /** Staff marking a step a safeguard would refuse (no pickup code, arrival not checked); needs a note. */
+  @IsOptional() @IsBoolean() override?: boolean;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
 }
+
+/** The arrival steps the check applies to, and the site each one is checked against. */
+const ARRIVALS: Partial<Record<TripStatus, 'pickup' | 'drop'>> = { AT_PICKUP: 'pickup', AT_DROP: 'drop', RETURNED: 'pickup' };
 class EwayDto {
   @Matches(/^[0-9]{12}$/, { message: 'number must be the 12-digit e-way bill number' }) number: string;
   @IsOptional() @IsDateString() generatedAt?: string;
@@ -46,6 +66,8 @@ class PointDto {
   @IsLatitude() lat: number;
   @IsLongitude() lng: number;
   @IsOptional() @IsNumber() @Min(0) @Max(200) speedKmph?: number;
+  /** The phone reports this point as a mock (fake) location: kept as evidence, never used as the position. */
+  @IsOptional() @IsBoolean() mock?: boolean;
 }
 class LocationsDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => PointDto) points: PointDto[];
@@ -91,6 +113,8 @@ export class TripsService {
    */
   async notifyMilestone(tripId: string, milestone: 'ASSIGNED' | 'IN_TRANSIT' | 'POD_VERIFIED'): Promise<void> {
     try {
+      // The sender needs the pickup code whatever the milestone setting says (L21).
+      if (milestone === 'ASSIGNED') await this.sendPickupCode(tripId);
       if (!(await this.settings.get()).notifications.milestones) return;
       const trip = await this.prisma.trip.findUnique({
         where: { id: tripId },
@@ -119,6 +143,31 @@ export class TripsService {
     } catch {
       /* the notifier logs its own failures */
     }
+  }
+
+  /**
+   * Sends the sender (the customer's number) the trip's pickup code, by SMS and to their booking app (PRD TRP-11).
+   * False when the trip has no code or the customer no number.
+   */
+  async sendPickupCode(tripId: string): Promise<{ sent: boolean; to: string | null }> {
+    const trip = await this.prisma.trip.findUnique({
+      where: { id: tripId },
+      include: { pickupCode: true, order: { select: { customerId: true, customer: { select: { phone: true } } } }, vehicle: { select: { regNo: true } }, carrierBooking: { select: { courierVehicle: true } } },
+    });
+    if (!trip?.pickupCode) return { sent: false, to: null };
+    const params = { tripNo: trip.tripNo, code: trip.pickupCode.code, vehicle: vehicleLabel(trip) };
+    const phone = trip.order.customer.phone;
+    const sent = phone ? await this.notifier.send('PICKUP_CODE', phone, params, { type: 'TRIP', id: trip.id }) : false;
+    this.push.later(await this.push.loginsOf(trip.order.customerId, [Role.CUSTOMER]), 'PICKUP_CODE', params, null);
+    return { sent, to: phone ? `******${phone.slice(-4)}` : null };
+  }
+
+  /** Staff send the pickup code again (the sender lost the message). */
+  async resendPickupCode(id: string, user: AuthUser) {
+    const trip = await this.load(id, user);
+    if (trip.status !== 'ASSIGNED' && trip.status !== 'AT_PICKUP') throw new DomainError('PICKUP_DONE', 'The goods are already loaded', 409);
+    if (!(await this.prisma.pickupCode.count({ where: { tripId: id } }))) throw new DomainError('NO_PICKUP_CODE', 'This trip has no pickup code', 409);
+    return this.sendPickupCode(id);
   }
 
   /** Drivers see their own trips, suppliers their fleet's trips, staff everything. */
@@ -205,7 +254,10 @@ export class TripsService {
       base.order = order;
     }
     const detention = detentionSummary(trip.events, (await this.settings.get()).detention, new Date());
-    return { ...base, advances, charges, settlement, invoice, detention, allowedTransitions: actor ? nextStatuses(trip.status, actor) : [] };
+    // Whether loading needs the sender's code, never the code itself (L21).
+    const code = await this.prisma.pickupCode.findUnique({ where: { tripId: id }, select: { fails: true } });
+    const pickupCode = code ? { required: true, attemptsLeft: Math.max(0, (await this.settings.get()).safeguards.codeAttempts - code.fails) } : { required: false, attemptsLeft: 0 };
+    return { ...base, advances, charges, settlement, invoice, detention, pickupCode, allowedTransitions: actor ? nextStatuses(trip.status, actor) : [] };
   }
 
   async transition(id: string, dto: TransitionDto, user: AuthUser) {
@@ -223,6 +275,18 @@ export class TripsService {
       if (!trip.ewayBillNo) throw new DomainError('EWAY_REQUIRED', 'An e-way bill is required before this load can leave. Enter the e-way bill number first.');
       if (trip.ewayValidUntil && trip.ewayValidUntil < new Date()) throw new DomainError('EWAY_EXPIRED', 'The e-way bill has expired');
     }
+    const safeguards = (await this.settings.get()).safeguards;
+    const overrides: Array<{ type: string; note: string }> = [];
+    if (dto.mock) await this.flagMock(trip, user.id, dto);
+    if (dto.to === 'LOADED') {
+      const codeOverride = await this.checkPickupCode(trip, dto, actor, safeguards.codeAttempts, user.id);
+      if (codeOverride) overrides.push(codeOverride);
+    }
+    const arrivalSite = ARRIVALS[dto.to];
+    if (arrivalSite && safeguards.arrivalCheck && trip.driverId) {
+      const arrivalOverride = await this.checkArrival(trip, dto, actor, arrivalSite, safeguards, user.id);
+      if (arrivalOverride) overrides.push(arrivalOverride);
+    }
     // If the driver says they have arrived, compare where they are with where the site is.
     let geofence: { distanceFromSiteKm: number; outside: boolean } | null = null;
     if ((dto.to === 'AT_PICKUP' || dto.to === 'AT_DROP') && dto.lat !== undefined && dto.lng !== undefined) {
@@ -235,6 +299,9 @@ export class TripsService {
     }
     const result = await this.prisma.$transaction(async (tx) => {
       await this.step(tx, trip, dto.to, user.id, { lat: dto.lat, lng: dto.lng, note: dto.note });
+      for (const o of overrides) {
+        await tx.tripEvent.create({ data: { tripId: id, type: o.type, note: o.note, actorId: user.id, data: { to: dto.to, lat: dto.lat ?? null, lng: dto.lng ?? null } } });
+      }
       if (geofence?.outside) {
         // Recorded and flagged for a person to look at, not blocked: phone GPS is often wrong near large sites.
         await tx.tripEvent.create({ data: { tripId: id, type: 'GEOFENCE', lat: dto.lat, lng: dto.lng, data: geofence, actorId: user.id, note: `Marked ${dto.to} ${geofence.distanceFromSiteKm} km from the site` } });
@@ -247,6 +314,66 @@ export class TripsService {
     });
     if (dto.to === 'IN_TRANSIT') await this.notifyMilestone(id, 'IN_TRANSIT');
     return result;
+  }
+
+  /**
+   * The sender's code at loading (PRD TRP-11). A driver must give it; wrong codes count, and at the limit only staff
+   * can mark the load. Staff give the code or override with a reason. Returns the override to record, if any.
+   */
+  private async checkPickupCode(trip: Trip, dto: TransitionDto, actor: string, attempts: number, actorId: string) {
+    const code = await this.prisma.pickupCode.findUnique({ where: { tripId: trip.id } });
+    if (!code) return null;
+    const right = !!dto.code && sameCode(dto.code, code.code);
+    if (actor === 'OPS') {
+      if (right) return null;
+      if (!dto.override || !dto.note) throw new DomainError('OVERRIDE_REQUIRED', "Enter the sender's pickup code, or override with a reason", 422, { safeguard: 'PICKUP_CODE' });
+      return { type: 'PICKUP_CODE_OVERRIDE', note: `Loaded without the pickup code: ${dto.note}` };
+    }
+    const locked = () => new DomainError('PICKUP_CODE_LOCKED', 'Too many wrong pickup codes. Call the office to mark the loading.', 409);
+    if (code.fails >= attempts) throw locked();
+    if (!dto.code) throw new DomainError('PICKUP_CODE_REQUIRED', "Ask the sender for the pickup code and enter it", 422);
+    // Every try takes one of the attempts in the database before the code is compared, so a burst of guesses sent at
+    // once gets no more comparisons than the limit.
+    const counted = await this.prisma.pickupCode.updateMany({ where: { tripId: trip.id, fails: { lt: attempts } }, data: { fails: { increment: 1 } } });
+    if (counted.count !== 1) throw locked();
+    if (right) return null;
+    const fails = (await this.prisma.pickupCode.findUniqueOrThrow({ where: { tripId: trip.id } })).fails;
+    await this.prisma.tripEvent.create({ data: { tripId: trip.id, type: 'PICKUP_CODE_WRONG', actorId, note: `Wrong pickup code (${fails} of ${attempts})` } });
+    if (fails >= attempts) {
+      await this.prisma.alert.createMany({
+        data: [{ type: 'PICKUP_CODE_LOCKED', severity: 'HIGH', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: ${attempts} wrong pickup codes; loading needs a staff override`, dedupeKey: `pickup-code:${trip.id}` }],
+        skipDuplicates: true,
+      });
+    }
+    throw new DomainError('BAD_PICKUP_CODE', 'That pickup code is wrong', 422, { attemptsLeft: Math.max(0, attempts - fails) });
+  }
+
+  /**
+   * The arrival check (PRD TRP-12): a driver's arrival needs a fresh, real position near the site; a refusal is kept
+   * on the trip. Staff marking an arrival override the check and give a reason. Returns the override to record.
+   */
+  private async checkArrival(trip: Trip, dto: TransitionDto, actor: string, site: 'pickup' | 'drop', rules: { arrivalRadiusM: number; positionMaxAgeSec: number }, actorId: string) {
+    if (actor === 'OPS') {
+      if (!dto.override || !dto.note) throw new DomainError('OVERRIDE_REQUIRED', 'Staff marking an arrival override the location check: give a reason', 422, { safeguard: 'ARRIVAL' });
+      return { type: 'ARRIVAL_OVERRIDE', note: `Marked ${dto.to} by staff: ${dto.note}` };
+    }
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { pickupLat: true, pickupLng: true, dropLat: true, dropLng: true } });
+    const at = site === 'pickup' ? { lat: order.pickupLat, lng: order.pickupLng } : { lat: order.dropLat, lng: order.dropLng };
+    const problem = arrivalProblem({ lat: dto.lat, lng: dto.lng, positionAt: dto.positionAt ? new Date(dto.positionAt) : undefined, mock: dto.mock }, at, rules, new Date());
+    if (!problem) return null;
+    await this.prisma.tripEvent.create({
+      data: { tripId: trip.id, type: 'ARRIVAL_REFUSED', lat: dto.lat, lng: dto.lng, actorId, note: `${dto.to} refused: ${problem.code}`, data: { to: dto.to, code: problem.code, distanceM: problem.distanceM ?? null, positionAt: dto.positionAt ?? null } },
+    });
+    throw new DomainError(problem.code, problem.message, 422, { distanceM: problem.distanceM ?? null, allowedM: rules.arrivalRadiusM });
+  }
+
+  /** A position the phone itself calls fake is flagged for staff and never trusted (PRD TRP-12). */
+  async flagMock(trip: Pick<Trip, 'id' | 'tripNo'>, actorId: string, at: { lat?: number; lng?: number }) {
+    await this.prisma.tripEvent.create({ data: { tripId: trip.id, type: 'MOCK_LOCATION', lat: at.lat, lng: at.lng, actorId, note: 'The phone reported a mock location' } });
+    await this.prisma.alert.createMany({
+      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: the driver's phone reported a fake (mock) location`, dedupeKey: `mock:${trip.id}:${new Date().toISOString().slice(0, 10)}` }],
+      skipDuplicates: true,
+    });
   }
 
   /** Driver emergency. Always recorded and shown to the control tower, whatever else is going on. */
@@ -321,17 +448,23 @@ export class TripsService {
 
   async requestPodOtp(id: string, user: AuthUser) {
     const trip = await this.load(id, user);
-    if (trip.status !== 'AT_DROP' && trip.status !== 'UNLOADED') throw new DomainError('NOT_AT_DROP', 'The vehicle must be at the drop point first', 409);
-    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } });
-    if (!order.consigneePhone) throw new DomainError('NO_CONSIGNEE_PHONE', 'No consignee mobile number on the order; upload a photo of the signed POD instead');
-    const devCode = await this.otp.issue(order.consigneePhone, 'POD', id, 'DELIVERY_CODE', { tripNo: trip.tripNo });
-    return { sent: true, to: `******${order.consigneePhone.slice(-4)}`, ...(devCode ? { devCode } : {}) };
+    if (trip.status !== 'AT_DROP' && trip.status !== 'UNLOADED' && trip.status !== 'RETURNED') throw new DomainError('NOT_AT_DROP', 'The vehicle must be at the drop point first', 409);
+    const to = await this.podPhone(trip);
+    if (!to) throw new DomainError('NO_CONSIGNEE_PHONE', 'No mobile number for the receiver on the order; upload a photo of the signed POD instead');
+    const devCode = await this.otp.issue(to, 'POD', id, 'DELIVERY_CODE', { tripNo: trip.tripNo });
+    return { sent: true, to: `******${to.slice(-4)}`, ...(devCode ? { devCode } : {}) };
+  }
+
+  /** Who confirms the handover with a code: the consignee, or the sender when the goods came back (L21). */
+  private async podPhone(trip: Trip): Promise<string | null> {
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { consigneePhone: true, customer: { select: { phone: true } } } });
+    return trip.returnToSender ? order.customer.phone : order.consigneePhone;
   }
 
   async submitPod(id: string, dto: PodDto, user: AuthUser) {
     const trip = await this.load(id, user);
-    if (trip.status !== 'UNLOADED') throw new DomainError('NOT_UNLOADED', 'Mark the vehicle unloaded before submitting the POD', 409);
-    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId } });
+    if (trip.status !== 'UNLOADED' && trip.status !== 'RETURNED') throw new DomainError('NOT_UNLOADED', 'Mark the vehicle unloaded before submitting the POD', 409);
+    const podPhone = await this.podPhone(trip);
     const fileIds = [...new Set(dto.fileIds ?? [])];
     if (fileIds.length) {
       const found = await this.prisma.storedFile.count({ where: { id: { in: fileIds }, OR: [{ tripId: id }, { uploadedById: user.id }] } });
@@ -339,7 +472,7 @@ export class TripsService {
     }
     let otpVerified = false;
     if (dto.otp) {
-      if (!order.consigneePhone || !(await this.otp.verify(order.consigneePhone, 'POD', id, dto.otp))) {
+      if (!podPhone || !(await this.otp.verify(podPhone, 'POD', id, dto.otp))) {
         throw new DomainError('BAD_OTP', 'The delivery code is wrong or has expired', 400);
       }
       otpVerified = true;
@@ -348,7 +481,8 @@ export class TripsService {
     return this.prisma.$transaction(async (tx) => {
       const pod = { receiverName: dto.receiverName, otpVerified, remarks: dto.remarks ?? null, shortageNote: dto.shortageNote ?? null, fileIds, submittedById: user.id, submittedAt: new Date(), verifiedById: null, verifiedAt: null, rejectedNote: null };
       await tx.pod.upsert({ where: { tripId: id }, create: { tripId: id, ...pod }, update: pod });
-      await this.move(tx, trip, 'POD_SUBMITTED', user.id, { note: otpVerified ? 'Delivery confirmed by consignee code' : 'POD photo submitted' });
+      const confirmedBy = trip.returnToSender ? 'Return confirmed by sender code' : 'Delivery confirmed by consignee code';
+      await this.move(tx, trip, 'POD_SUBMITTED', user.id, { note: otpVerified ? confirmedBy : 'POD photo submitted' });
       return tx.trip.findUnique({ where: { id }, include: { pod: true } });
     });
   }
@@ -361,14 +495,15 @@ export class TripsService {
       if (dto.approve) {
         await tx.pod.update({ where: { tripId: id }, data: { verifiedById: user.id, verifiedAt: new Date() } });
         await this.move(tx, trip, 'POD_VERIFIED', user.id, { note: dto.note }, { trackingExpiresAt: new Date(Date.now() + 24 * 3_600_000) });
-        await tx.order.update({ where: { id: trip.orderId }, data: { status: 'DELIVERED' } });
+        await tx.order.update({ where: { id: trip.orderId }, data: { status: trip.returnToSender ? 'RETURNED' : 'DELIVERED' } });
       } else {
         await tx.pod.update({ where: { tripId: id }, data: { rejectedNote: dto.note } });
-        await this.move(tx, trip, 'UNLOADED', user.id, { note: `POD rejected: ${dto.note}` });
+        await this.move(tx, trip, trip.returnToSender ? 'RETURNED' : 'UNLOADED', user.id, { note: `POD rejected: ${dto.note}` });
       }
       return tx.trip.findUnique({ where: { id }, include: { pod: true } });
     });
-    if (dto.approve) await this.notifyMilestone(id, 'POD_VERIFIED');
+    // The customer was told of the return when it started; "delivered" would be wrong.
+    if (dto.approve && !trip.returnToSender) await this.notifyMilestone(id, 'POD_VERIFIED');
     return result;
   }
 
@@ -380,11 +515,15 @@ export class TripsService {
     const maxTime = Date.now() + 5 * 60_000;
     const minTime = trip.createdAt.getTime();
     const points = dto.points
-      .map((p) => ({ tripId: id, recordedAt: new Date(p.recordedAt), lat: p.lat, lng: p.lng, speedKmph: p.speedKmph ?? null, source: isStaff(user) ? 'MANUAL' : 'APP' }))
+      .map((p) => ({ tripId: id, recordedAt: new Date(p.recordedAt), lat: p.lat, lng: p.lng, speedKmph: p.speedKmph ?? null, source: p.mock ? 'MOCK' : isStaff(user) ? 'MANUAL' : 'APP' }))
       .filter((p) => p.recordedAt.getTime() <= maxTime && p.recordedAt.getTime() >= minTime);
     if (points.length === 0) return { accepted: 0 };
     const res = await this.prisma.locationPoint.createMany({ data: points, skipDuplicates: true });
-    const latest = points.reduce((a, b) => (a.recordedAt > b.recordedAt ? a : b));
+    const mocked = points.filter((p) => p.source === 'MOCK');
+    if (mocked.length) await this.flagMock(trip, user.id, mocked[0]);
+    const trusted = points.filter((p) => p.source !== 'MOCK');
+    if (trusted.length === 0) return { accepted: res.count };
+    const latest = trusted.reduce((a, b) => (a.recordedAt > b.recordedAt ? a : b));
     await this.prisma.trip.updateMany({
       where: { id, OR: [{ lastLocationAt: null }, { lastLocationAt: { lt: latest.recordedAt } }] },
       data: { lastLat: latest.lat, lastLng: latest.lng, lastLocationAt: latest.recordedAt },
@@ -439,6 +578,8 @@ export class TripsService {
       from: trip.order.pickupCity, to: trip.order.dropCity, expectedBy: trip.plannedEndAt,
       lastLocation: trip.lastLocationAt ? { lat: trip.lastLat, lng: trip.lastLng, at: trip.lastLocationAt } : null,
       milestones: trip.events,
+      // The goods went back to the sender (PRD TRP-14): its proof steps are the return's, not a delivery.
+      returned: trip.returnToSender,
       // The consignee (who has this link) calls the driver through the virtual number while the trip is live.
       callNumber: await this.voice.callNumberFor(trip),
     };
@@ -477,6 +618,13 @@ export class TripsController {
   @AnyUser()
   addNote(@Param('id', ParseUUIDPipe) id: string, @Body() dto: NoteDto, @CurrentUser() user: AuthUser) {
     return this.trips.addNote(id, dto, user);
+  }
+
+  @Post('trips/:id/pickup-code/resend')
+  @Roles(Role.ADMIN, Role.OPS)
+  @RateLimit({ name: 'pickup-code', limit: 5, windowSec: 600, by: 'user' })
+  resendPickupCode(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.trips.resendPickupCode(id, user);
   }
 
   @Post('trips/:id/sos')

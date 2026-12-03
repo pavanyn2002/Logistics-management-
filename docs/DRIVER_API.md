@@ -37,6 +37,39 @@ the saved language at sign-in.
   the position is also the trip's tracking (`tripId`), which the customer sees.
 - A driver silent for `presence.timeoutSec` seconds (60 by default) is taken offline. Coordinates must be numbers.
 - Limits: going online 30 times per 10 minutes, pings 60 per minute, per login.
+- A position the phone reports as simulated (`mock: true` on going online or a ping) is refused with
+  `422 MOCK_LOCATION` and staff are alerted (task L21).
+
+## Trip steps (task L21)
+
+`POST /trips/:id/transition` takes `{to, lat?, lng?, positionAt?, mock?, code?, note?}`.
+
+- **Arrivals** (`AT_PICKUP`, `AT_DROP`, and `RETURNED` back at the pickup) need `lat`, `lng` and `positionAt` (when
+  the phone took the fix, ISO time), no older than `positionMaxAgeSec` (90 s) and within `arrivalRadiusM` (200 m)
+  of the site. Refusals: `422 POSITION_REQUIRED`, `422 POSITION_STALE`, `422 TOO_FAR_FROM_SITE` (`details:
+  {distanceM, allowedM}`), `422 MOCK_LOCATION`. Staff mark an arrival with `override: true` and a `note`.
+- **Loading** (`LOADED`) on a trip whose `pickupCode.required` is true needs `code`, the four digits the sender
+  received. `422 PICKUP_CODE_REQUIRED`, `422 BAD_PICKUP_CODE` (`details.attemptsLeft`), `409 PICKUP_CODE_LOCKED`
+  after `codeAttempts` wrong tries (staff then mark it with `override` and a note). The trip shows
+  `pickupCode: {required, attemptsLeft}`, never the code.
+- **Location points** with `mock: true` are kept as `MOCK` and not used as the trip's position.
+
+## Receiver not available (task L21)
+
+`POST /trips/:id/delivery-failed {action: "RETURN" | "HOLD", note?}`. A driver can report it at `AT_DROP` once
+`failedDeliveryWaitMin` (20) minutes have passed since arriving (`422 WAIT_NOT_OVER`, `details.minutesLeft`). Staff
+need a `note` and can also return goods that are `HELD`. A return moves the trip to `RETURNING`, adds the fare
+rule's return charge, and the driver marks `RETURNED` at the pickup (an arrival, checked as above), then confirms
+with the code sent to the sender (`POST /trips/:id/pod/otp`, `POST /trips/:id/pod`). A hold moves it to `HELD`;
+staff send it out again (`IN_TRANSIT`) or return it. The answer is `{trip, returnCharge}` (paise, customer side).
+
+## Preset messages (task L21)
+
+`GET /trips/:id/messages?lang=` gives `{presets: [{code, text}], items: [{id, side, preset, at, from, text, mine}]}`
+in the reader's language. `POST /trips/:id/messages {preset}` (driver; 20 per 10 minutes) goes to the sender until
+the goods are loaded and then to the consignee, if there is one. `400 UNKNOWN_PRESET`, `409 TRIP_NOT_LIVE`.
+Driver presets: `ON_THE_WAY`, `OUTSIDE`, `AT_GATE`, `RUNNING_LATE`, `CANT_FIND`, `LOADING`, `UNLOADING`. Messages
+also arrive on the live stream as `trip-message`.
 
 ## Offers (PRD DSP-2 to DSP-4; task L7)
 

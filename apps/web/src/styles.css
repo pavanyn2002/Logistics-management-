@@ -1993,3 +1993,10 @@ a.tile:hover {
     text-decoration: none;
   }
 }
+
+/* Preset trip messages (L21) */
+.msg-list { margin: 0 0 12px; display: grid; gap: 6px; }
+.msg { padding: 6px 10px; border-radius: var(--radius); background: var(--grey-bg); }
+.msg-mine { background: var(--blue-bg); }
+.msg-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.msg-presets .btn { flex: 1 1 140px; white-space: normal; text-align: left; }

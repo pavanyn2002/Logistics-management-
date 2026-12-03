@@ -102,7 +102,7 @@ const BOOKING_ORDER_SELECT = {
   material: true, weightKg: true, packages: true, notes: true, reportingAt: true, createdAt: true, updatedAt: true,
   trips: {
     select: {
-      tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true,
+      tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, pickupCode: { select: { code: true } },
       vehicle: { select: { regNo: true } }, driver: { select: { name: true } }, carrierBooking: { select: { courierName: true, courierVehicle: true } },
     },
     orderBy: { createdAt: 'desc' as const },
@@ -123,6 +123,8 @@ function toBookingOrder(o: BookingOrderRow, publicBaseUrl: string, now = new Dat
       ? {
           tripNo: t.tripNo, status: t.status, vehicleRegNo: t.vehicle?.regNo ?? t.carrierBooking?.courierVehicle ?? null, driverName: t.driver?.name ?? t.carrierBooking?.courierName ?? null,
           trackingUrl: trackingLive && publicBaseUrl ? `${publicBaseUrl}/track/${t.trackingToken}` : null,
+          // The sender gives this to the driver at loading (L21); shown until the goods are loaded.
+          pickupCode: t.pickupCode && (t.status === 'ASSIGNED' || t.status === 'AT_PICKUP') ? t.pickupCode.code : null,
         }
       : null,
   };

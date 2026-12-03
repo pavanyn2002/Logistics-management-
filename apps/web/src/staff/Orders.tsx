@@ -11,7 +11,7 @@ import {
   errs, useAction, useDebounced, useForm, useListParams, type PickedParty,
 } from '../ui';
 
-const ORDER_STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'DELIVERED', 'CANCELLED'];
+const ORDER_STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'DELIVERED', 'RETURNED', 'CANCELLED'];
 
 export function useVehicleTypes() {
   return useQuery({ queryKey: ['vehicle-types'], queryFn: () => api.get<VehicleType[]>('/vehicle-types'), staleTime: 10 * 60_000 });

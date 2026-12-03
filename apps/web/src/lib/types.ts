@@ -162,7 +162,7 @@ export interface LaneRate {
 
 export type Quote = { found: false } | { found: true; rate: LaneRate; pricePaise: number | null };
 
-export type OrderStatus = 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'DELIVERED' | 'CANCELLED';
+export type OrderStatus = 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'DELIVERED' | 'RETURNED' | 'CANCELLED';
 
 export interface Order {
   id: string;
@@ -256,12 +256,21 @@ export interface SupplierFleet {
 
 export type TripStatus =
   | 'ASSIGNED' | 'AT_PICKUP' | 'LOADED' | 'IN_TRANSIT' | 'AT_DROP' | 'UNLOADED'
+  | 'HELD' | 'RETURNING' | 'RETURNED'
   | 'POD_SUBMITTED' | 'POD_VERIFIED' | 'SETTLED' | 'CLOSED' | 'CANCELLED';
 
 export const TRIP_STATUSES: TripStatus[] = [
-  'ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED', 'CANCELLED',
+  'ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED', 'CANCELLED',
 ];
-export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'];
+export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED'];
+/** Where the driver's position is checked against the site before the step is accepted (L21). */
+export const ARRIVAL_STATUSES: TripStatus[] = ['AT_PICKUP', 'AT_DROP', 'RETURNED'];
+
+/** A preset message thread on a live trip (L21). */
+export interface TripMessages {
+  presets: { code: string; text: string }[];
+  items: { id: string; side: 'DRIVER' | 'CUSTOMER' | 'CONSIGNEE'; preset: string; text: string; from: string; at: string; mine: boolean }[];
+}
 
 export interface ComplianceOverride {
   byId?: string;
@@ -429,6 +438,10 @@ export interface TripDetail extends TripBase {
   invoice: Invoice | null;
   /** Waiting time at each end, and the part of it beyond the free hours in Settings. */
   detention?: Detention;
+  /** Whether loading needs the sender's code (never the code itself), and how many tries are left (L21). */
+  pickupCode?: { required: boolean; attemptsLeft: number };
+  /** The goods are going, or went, back to the sender after a failed delivery. */
+  returnToSender?: boolean;
   allowedTransitions: TripStatus[];
 }
 
@@ -473,6 +486,8 @@ export interface PublicTrack {
   expectedBy: string;
   lastLocation: { lat: number; lng: number; at: string } | null;
   milestones: { toStatus: TripStatus | null; createdAt: string }[];
+  /** The goods went back to the sender (task L21). */
+  returned?: boolean;
 }
 
 export interface Dashboard {

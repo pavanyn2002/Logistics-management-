@@ -107,6 +107,11 @@ WhatsApp. Variables are in braces. The Hindi and Kannada wording is in `apps/api
 | `DOCUMENT_EXPIRED` | Document holder | Reminder: {document} of {subject} has expired. Please renew it and share the new copy, or trips cannot be assigned. |
 | `SOS` | Control room number (company settings) | SOS from {who} ({phone}), vehicle {vehicle}, trip {tripNo}. {note}{where} |
 | `NEW_OFFER` | Driver (push only) | New order: {from} to {to}, you earn {earning}. Open the app to accept. |
+| `PICKUP_CODE` ★ | Customer (SMS and push), when the vehicle is assigned (task L21) | Pickup code for trip {tripNo}: {code}. Give it to the driver of {vehicle} only when you hand over the goods. |
+| `TRIP_MESSAGE` | Customer or consignee (SMS) and the customer's logins (push); the driver (push) (task L21) | {from} (trip {tripNo}): {text}. `{text}` is one of the fixed presets, so the variable takes only those values. |
+| `DELIVERY_RETURNING` | Customer (SMS and push) (task L21) | Order {orderNo} could not be delivered: the receiver was not available. The goods are being returned to {pickupName}. Return charge: {charge}. (The last sentence is left out with no charge.) |
+| `DELIVERY_HELD` | Customer (SMS and push) (task L21) | Order {orderNo} could not be delivered: the receiver was not available. We are holding the goods and will call you to arrange delivery. |
+| `DROP_CHANGED` | Driver (SMS and push) (task L21) | Trip {tripNo}: the drop has changed to {dropName}, {dropAddress}. Open the app for the new route. |
 
 ★ One-time codes: sent over SMS even when WhatsApp comes first, unless `codesOverWhatsapp` is on; they expire after
 5 minutes and are never retried or resent after that (the person asks for a new code). The "Track:" part is left

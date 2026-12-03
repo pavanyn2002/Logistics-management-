@@ -3,10 +3,10 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, api, errorMessage } from '../lib/api';
 import { fmtAgo, fmtDateTimeIn, mapsUrl } from '../lib/format';
 import { LANGS, LANG_NAMES, LangProvider, isLang, useLang, type Key } from '../lib/i18n';
-import type { PublicTrack, TripStatus } from '../lib/types';
-import { Loading } from '../ui';
+import type { PublicTrack, TripMessages, TripStatus } from '../lib/types';
+import { ErrorBanner, Loading, useAction } from '../ui';
+import { headlineStatus, receiverCanMessage, trackSteps } from './trackView';
 
-const STEPS: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_VERIFIED'];
 const stepKey = (s: TripStatus) => `step_${s}` as Key;
 const headlineKey = (s: TripStatus) => `hl_${s}` as Key;
 
@@ -81,6 +81,7 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
   const times = new Map<TripStatus, string>();
   for (const m of data.milestones) if (m.toStatus && !times.has(m.toStatus)) times.set(m.toStatus, m.createdAt);
   const cancelled = data.status === 'CANCELLED';
+  const STEPS = trackSteps(data.returned);
   // The furthest step that has happened; later steps are still to come.
   let reached = -1;
   STEPS.forEach((s, i) => {
@@ -96,7 +97,7 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
             <h1 data-testid="track-trip-no">{data.tripNo}</h1>
           </div>
           <span className={`badge badge-big ${cancelled ? 'badge-red' : 'badge-blue'}`} data-testid="track-status" data-status={data.status}>
-            {t(headlineKey(data.status))}
+            {t(headlineKey(headlineStatus(data)))}
           </span>
         </div>
         <div className="track-route">
@@ -146,6 +147,15 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
               </li>
             );
           })}
+          {(['HELD', 'RETURNING', 'RETURNED'] as TripStatus[])
+            .filter((s) => times.has(s))
+            .map((s) => (
+              <li key={s} className="step step-cancelled" data-testid={`track-step-${s}`}>
+                <span className="step-dot" aria-hidden="true" />
+                <span className="step-label">{t(stepKey(s))}</span>
+                <span className="step-time">{fmtDateTime(times.get(s))}</span>
+              </li>
+            ))}
           {cancelled && (
             <li className="step step-cancelled">
               <span className="step-dot" aria-hidden="true" />
@@ -155,6 +165,40 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
           )}
         </ol>
       </section>
+      {receiverCanMessage(data.status) && <ReceiverMessages />}
     </>
+  );
+}
+
+/** The receiver's preset messages to the driver (task L21): no typing, and nobody's number is shown. */
+function ReceiverMessages() {
+  const { t, lang } = useLang();
+  const { token = '' } = useParams();
+  const path = `/public/track/${encodeURIComponent(token)}/messages`;
+  const thread = useQuery({ queryKey: ['public-track-messages', token, lang], queryFn: () => api.get<TripMessages>(`${path}?lang=${lang}`), refetchInterval: 60_000, retry: false });
+  const send = useAction((preset: string) => api.post(path, { preset }), { success: t('msgSent') });
+  if (!thread.data) return null;
+  return (
+    <section className="track-card" data-testid="track-messages">
+      <h2>{t('msgTitle')}</h2>
+      <p className="muted small">{t('msgHint')}</p>
+      {thread.data.items.length > 0 && (
+        <ul className="plain-list msg-list">
+          {thread.data.items.slice(-6).map((m) => (
+            <li key={m.id} className={m.mine ? 'msg msg-mine' : 'msg'}>
+              <strong>{m.mine ? t('msgYou') : m.from}:</strong> {m.text} <span className="muted small">{fmtDateTimeIn(m.at, lang)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorBanner error={send.error} />
+      <div className="msg-presets">
+        {thread.data.presets.map((p) => (
+          <button key={p.code} type="button" className="btn" disabled={send.pending} onClick={() => send.run(p.code)} data-testid={`track-preset-${p.code}`}>
+            {p.text}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }

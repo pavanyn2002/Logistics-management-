@@ -4,6 +4,7 @@
  * registered template id. Hindi and Kannada are in `locales.ts` (L20).
  */
 import type { Language } from '../domain/languages';
+import { PRESET_TEXTS, SIDE_NAMES } from '../domain/trip-messages';
 import { DOCUMENT_NAMES, LOCALES } from './locales';
 
 export interface MessageTemplate {
@@ -38,6 +39,16 @@ export const TEMPLATES = {
   SOS: t(['who', 'phone', 'vehicle', 'tripNo', 'note', 'where'], 'SOS',
     (p) => `SOS from ${p.who} (${p.phone}), vehicle ${p.vehicle}, trip ${p.tripNo}.${p.note ? ' ' + p.note : ''}${p.where}`, false, true),
   NEW_OFFER: t(['from', 'to', 'earning'], 'New order offer', (p) => `New order: ${p.from} to ${p.to}, you earn ${p.earning}. Open the app to accept.`),
+  // Trip safeguards (L21).
+  PICKUP_CODE: t(['tripNo', 'code', 'vehicle'], 'Pickup code',
+    (p) => `Pickup code for trip ${p.tripNo}: ${p.code}. Give it to the driver of ${p.vehicle} only when you hand over the goods.`),
+  TRIP_MESSAGE: t(['from', 'tripNo', 'text'], 'Message about your trip', (p) => `${p.from} (trip ${p.tripNo}): ${p.text}`),
+  DELIVERY_RETURNING: t(['orderNo', 'pickupName', 'charge'], 'Delivery not completed',
+    (p) => `Order ${p.orderNo} could not be delivered: the receiver was not available. The goods are being returned to ${p.pickupName}.${p.charge ? ` Return charge: ${p.charge}.` : ''}`),
+  DELIVERY_HELD: t(['orderNo'], 'Delivery not completed',
+    (p) => `Order ${p.orderNo} could not be delivered: the receiver was not available. We are holding the goods and will call you to arrange delivery.`),
+  DROP_CHANGED: t(['tripNo', 'dropName', 'dropAddress'], 'Drop changed',
+    (p) => `Trip ${p.tripNo}: the drop has changed to ${p.dropName}, ${p.dropAddress}. Open the app for the new route.`),
 } as const satisfies Record<string, MessageTemplate>;
 
 export type MessageKind = keyof typeof TEMPLATES;
@@ -60,6 +71,9 @@ function local(kind: MessageKind, lang: Language) {
 export function localParams(params: Record<string, string>, lang: Language): Record<string, string> {
   const out = { ...params };
   if (out.document && Object.hasOwn(DOCUMENT_NAMES[lang], out.document)) out.document = DOCUMENT_NAMES[lang][out.document];
+  // A preset trip message (L21) reads in the reader's language, from a sender named in it.
+  if (out.preset && Object.hasOwn(PRESET_TEXTS[lang], out.preset)) out.text = PRESET_TEXTS[lang][out.preset as keyof (typeof PRESET_TEXTS)['en']];
+  if (out.side && Object.hasOwn(SIDE_NAMES[lang], out.side)) out.from = SIDE_NAMES[lang][out.side as keyof (typeof SIDE_NAMES)['en']];
   if (out.trackUrl && lang !== 'en') {
     try {
       const url = new URL(out.trackUrl);

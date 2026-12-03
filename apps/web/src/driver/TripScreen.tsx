@@ -5,8 +5,9 @@ import { fileError, shrinkImage } from '../files';
 import { ApiError, api, errorMessage } from '../lib/api';
 import { RE, fmtDateTime, label, localInputToIso, mapsUrl } from '../lib/format';
 import { useLang, type Key } from '../lib/i18n';
+import { en } from '../lib/i18n/en';
 import { bpsToPercent, formatPaise } from '../lib/money';
-import { ACTIVE_TRIP_STATUSES, type TripDetail, type TripStatus } from '../lib/types';
+import { ACTIVE_TRIP_STATUSES, ARRIVAL_STATUSES, type TripDetail, type TripMessages, type TripStatus } from '../lib/types';
 import { Button, ErrorBanner, Modal, TextAreaField, TextField, useAction } from '../ui';
 import { currentPosition } from './geo';
 import { StatusPill } from './Trips';
@@ -17,7 +18,31 @@ const GO_KEY: Partial<Record<TripStatus, Key>> = {
   IN_TRANSIT: 'go_IN_TRANSIT',
   AT_DROP: 'go_AT_DROP',
   UNLOADED: 'go_UNLOADED',
+  RETURNED: 'go_RETURNED',
 };
+
+/** The driver's own words for a refusal the server explains in English (L21); null for anything else. */
+function useDriverError() {
+  const { t } = useLang();
+  return (err: unknown): string | null => {
+    if (!(err instanceof ApiError)) return null;
+    const key = `err_${err.code}`;
+    if (!Object.hasOwn(en, key)) return null;
+    const left = (err.details as { attemptsLeft?: number } | undefined)?.attemptsLeft;
+    return `${t(key as Key)}${typeof left === 'number' ? ` ${t('attemptsLeft').replace('{n}', String(left))}` : ''}`;
+  };
+}
+
+function DriverError({ error }: { error: unknown }) {
+  const own = useDriverError()(error);
+  if (!error) return null;
+  if (!own) return <ErrorBanner error={error} />;
+  return (
+    <div className="banner banner-error" role="alert" data-testid="driver-error">
+      <div>{own}</div>
+    </div>
+  );
+}
 
 function Place({ title, name, address, city, phone, lat, lng }: { title: string; name: string; address: string; city: string; phone?: string | null; lat?: number | null; lng?: number | null }) {
   const { t } = useLang();
@@ -45,21 +70,47 @@ function Place({ title, name, address, city, phone, lat, lng }: { title: string;
 function NextStep({ trip }: { trip: TripDetail }) {
   const { t } = useLang();
   const next = trip.allowedTransitions.find((s) => s !== 'CANCELLED');
+  const [code, setCode] = useState('');
+  const [tried, setTried] = useState(false);
+  const needsCode = next === 'LOADED' && !!trip.pickupCode?.required;
+  const locked = needsCode && trip.pickupCode?.attemptsLeft === 0;
   const go = useAction(
     async (to: TripStatus) => {
-      // Attach where the phone is, if it will tell us; never hold the driver up for it.
-      const pos = await currentPosition();
-      return api.post(`/trips/${trip.id}/transition`, { to, ...(pos ? { lat: pos.lat, lng: pos.lng } : {}) });
+      // An arrival is checked against the site, so it needs a fresh fix (L21); other steps attach one if there is one.
+      const pos = await currentPosition(ARRIVAL_STATUSES.includes(to) ? 30_000 : 60_000);
+      return api.post(`/trips/${trip.id}/transition`, {
+        to,
+        ...(pos ? { lat: pos.lat, lng: pos.lng, positionAt: new Date(pos.at).toISOString() } : {}),
+        ...(needsCode ? { code } : {}),
+      });
     },
-    { success: t('statusUpdated') },
+    { success: t('statusUpdated'), onSuccess: () => setCode('') },
   );
   if (!next) return null;
   const needsEway = next === 'LOADED' && trip.ewayRequired && !trip.ewayBillNo;
   const key = GO_KEY[next];
+  const codeError = needsCode && !/^\d{4}$/.test(code) ? t('pickupCodeInvalid') : undefined;
+  const run = () => {
+    setTried(true);
+    if (!codeError) go.run(next);
+  };
   return (
     <div className="dnext">
-      <ErrorBanner error={go.error} />
-      <Button className="btn btn-primary btn-huge btn-block" pending={go.pending} disabled={needsEway} onClick={() => go.run(next)} data-testid="next-step" data-next={next}>
+      {needsCode && !locked && (
+        <TextField
+          label={t('pickupCode')}
+          hint={t('pickupCodeHint')}
+          inputMode="numeric"
+          autoComplete="off"
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          error={tried ? codeError : undefined}
+          data-testid="pickup-code"
+        />
+      )}
+      {locked && <p className="text-error" data-testid="pickup-locked">{t('pickupCodeLocked')}</p>}
+      <DriverError error={go.error} />
+      <Button className="btn btn-primary btn-huge btn-block" pending={go.pending} disabled={needsEway || locked} onClick={run} data-testid="next-step" data-next={next}>
         {key ? t(key) : label(next)}
       </Button>
       {needsEway && <p className="muted">{t('ewayNeeded')}</p>}
@@ -157,11 +208,13 @@ function PodSection({ trip }: { trip: TripDetail }) {
     if (nameError || codeError || proofError || uploading) return;
     submitPod.run();
   };
-  const hasPhone = !!trip.order.consigneePhone;
+  // On a return the sender confirms with a code sent to the customer's number (L21).
+  const hasPhone = trip.returnToSender || !!trip.order.consigneePhone;
+  const ready = trip.status === 'UNLOADED' || trip.status === 'RETURNED';
 
   return (
     <section className="dcard" data-testid="driver-pod">
-      <h2 className="dh2">{t('podTitle')}</h2>
+      <h2 className="dh2">{trip.returnToSender ? t('returnTitle') : t('podTitle')}</h2>
       {trip.pod?.rejectedNote && (
         <div className="banner banner-error" data-testid="pod-rejected">
           <div>
@@ -194,7 +247,7 @@ function PodSection({ trip }: { trip: TripDetail }) {
       ) : (
         <p className="muted">{t('noReceiverPhone')}</p>
       )}
-      {trip.status !== 'UNLOADED' ? (
+      {!ready ? (
         <p className="muted">{t('podUnloadFirst')}</p>
       ) : (
         <form onSubmit={submit} noValidate className="dstack">
@@ -230,6 +283,74 @@ function PodSection({ trip }: { trip: TripDetail }) {
           </Button>
         </form>
       )}
+    </section>
+  );
+}
+
+/** At the drop with nobody to take the goods (L21): after the wait, the driver says what happens to them. */
+function FailedDelivery({ trip }: { trip: TripDetail }) {
+  const { t } = useLang();
+  const [choice, setChoice] = useState<'RETURN' | 'HOLD' | null>(null);
+  const report = useAction((action: 'RETURN' | 'HOLD') => api.post(`/trips/${trip.id}/delivery-failed`, { action }), { success: t('failedDone'), onSuccess: () => setChoice(null) });
+  return (
+    <section className="dcard" data-testid="failed-delivery">
+      <h2 className="dh2">{t('failedTitle')}</h2>
+      <p className="muted small">{t('failedHint')}</p>
+      <DriverError error={report.error} />
+      {choice ? (
+        <div className="dstack">
+          <Button className="btn btn-danger btn-big btn-block" pending={report.pending} onClick={() => report.run(choice)} data-testid="failed-confirm">
+            {t('failedConfirm')}
+          </Button>
+          <button type="button" className="btn btn-big btn-block" onClick={() => setChoice(null)} disabled={report.pending}>
+            {t('cancel')}
+          </button>
+        </div>
+      ) : (
+        <div className="dstack">
+          <button type="button" className="btn btn-big btn-block" onClick={() => setChoice('RETURN')} data-testid="failed-return">
+            {t('failedReturn')}
+          </button>
+          <button type="button" className="btn btn-big btn-block" onClick={() => setChoice('HOLD')} data-testid="failed-hold">
+            {t('failedHold')}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const MESSAGE_LIVE: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'HELD', 'RETURNING'];
+
+/** Preset messages to the sender or receiver (L21): no typing, and nobody's number is shown. */
+function QuickMessages({ trip }: { trip: TripDetail }) {
+  const { t } = useLang();
+  const thread = useQuery({ queryKey: ['trip-messages', trip.id], queryFn: () => api.get<TripMessages>(`/trips/${trip.id}/messages`), refetchInterval: 30_000 });
+  const send = useAction((preset: string) => api.post(`/trips/${trip.id}/messages`, { preset }), { success: t('msgSent'), onSuccess: () => void thread.refetch() });
+  if (!thread.data) return null;
+  return (
+    <section className="dcard" data-testid="quick-messages">
+      <h2 className="dh2">{t('msgTitle')}</h2>
+      <p className="muted small">{t('msgHint')}</p>
+      {thread.data.items.length === 0 ? (
+        <p className="muted">{t('msgEmpty')}</p>
+      ) : (
+        <ul className="plain-list msg-list">
+          {thread.data.items.slice(-6).map((m) => (
+            <li key={m.id} className={m.mine ? 'msg msg-mine' : 'msg'}>
+              <strong>{m.mine ? t('msgYou') : m.from}:</strong> {m.text} <span className="muted small">{fmtDateTime(m.at)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorBanner error={send.error} />
+      <div className="msg-presets">
+        {thread.data.presets.map((p) => (
+          <button key={p.code} type="button" className="btn" disabled={send.pending} onClick={() => send.run(p.code)} data-testid={`preset-${p.code}`}>
+            {p.text}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -401,7 +522,7 @@ export function TripScreen() {
   const o = trip.order;
   const active = ACTIVE_TRIP_STATUSES.includes(trip.status);
   const showEway = trip.ewayRequired && !trip.ewayBillNo && (trip.status === 'ASSIGNED' || trip.status === 'AT_PICKUP');
-  const showPod = trip.status === 'AT_DROP' || trip.status === 'UNLOADED';
+  const showPod = trip.status === 'AT_DROP' || trip.status === 'UNLOADED' || trip.status === 'RETURNED';
   return (
     <div className="dstack" data-testid="driver-trip">
       <Link to="/" className="dback">
@@ -460,7 +581,9 @@ export function TripScreen() {
       </section>
       {showEway && <Eway trip={trip} />}
       <NextStep trip={trip} />
+      {trip.status === 'AT_DROP' && <FailedDelivery trip={trip} />}
       {showPod && <PodSection trip={trip} />}
+      {MESSAGE_LIVE.includes(trip.status) && <QuickMessages trip={trip} />}
       {trip.status === 'POD_SUBMITTED' && (
         <div className="banner banner-success" data-testid="pod-waiting">
           <div>{t('podSubmitted')}</div>

@@ -6,7 +6,7 @@ export type CallParty = 'DRIVER' | 'CUSTOMER' | 'CONSIGNEE';
 export type CallStatus = 'REQUESTED' | 'RINGING' | 'IN_PROGRESS' | 'COMPLETED' | 'NO_ANSWER' | 'BUSY' | 'FAILED' | 'REFUSED';
 
 /** Calls are possible from assignment until the goods are unloaded; after that the numbers are no longer shared. */
-export const CALLABLE_TRIP_STATUSES = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'] as const;
+export const CALLABLE_TRIP_STATUSES = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED'] as const;
 
 /** Once the goods are on board, the driver's counterpart is the consignee (where there is one), before that the customer. */
 const WITH_GOODS = ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'];

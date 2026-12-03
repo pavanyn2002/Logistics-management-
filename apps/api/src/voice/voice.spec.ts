@@ -8,7 +8,7 @@ import { WebhookVoice } from './webhook';
 
 describe('call rules', () => {
   it('allows calls from assignment until unloading', () => {
-    expect([...CALLABLE_TRIP_STATUSES]).toEqual(['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED']);
+    expect([...CALLABLE_TRIP_STATUSES]).toEqual(['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED']);
     for (const s of ['POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED', 'CANCELLED']) expect(isCallable(s)).toBe(false);
   });
 

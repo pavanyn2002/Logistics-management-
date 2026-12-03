@@ -67,7 +67,9 @@ when retries arrive at the same moment. Reusing an `externalRef` with **differen
 Order id and number, your reference, status, service type, your price with `pricing` (`RATE_CARD`, `FARE_ENGINE` or
 `MANUAL`), its `fareLines` and the `quoteId` it was booked on, `helpers`, pickup and drop, goods, times, and — once a
 vehicle is assigned — the trip number, trip status, consignment note number and a tracking link that stops working
-when the trip closes. The hire price, supplier, driver and vehicle details are never returned.
+when the trip closes. The hire price, supplier, driver and vehicle details are never returned. On a same-city trip the
+trip also carries `pickupCode` while the vehicle is on its way to or at the pickup: show it to whoever hands over the
+goods, who gives it to the driver (the driver cannot mark the goods loaded without it). It is null at other times.
 
 ## Cities, zones and quotes
 
@@ -127,7 +129,9 @@ city text is kept at the end of the address. Intercity orders are not checked ag
 
 `GET …/events` returns `{items: [{at, kind, milestone, tripNo, tripStatus}]}`. `kind` is `ORDER_CREATED`,
 `TRIP_STATUS` or `ORDER_CANCELLED`. `milestone` is carrier-neutral: `created`, `assigned`, `at_pickup`, `picked_up`,
-`in_transit`, `at_drop`, `delivered`, `cancelled`, or `info` for internal steps (settlement, closing). If a trip is
+`in_transit`, `at_drop`, `delivered`, `held` (receiver not available, goods kept for another attempt), `returning`,
+`returned` (back with the sender; the proof steps that follow are `info`, never `delivered`), `cancelled`, or `info`
+for internal steps (settlement, closing). If a trip is
 cancelled and the order reassigned, the events of both trips appear, each with its trip number.
 
 `GET …/pod` returns `{tripNo, status, receiverName, otpVerified, shortageNote, submittedAt, verifiedAt, files}`, where

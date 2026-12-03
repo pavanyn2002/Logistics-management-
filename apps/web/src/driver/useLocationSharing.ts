@@ -95,10 +95,10 @@ export function useLocationSharing(tripId: string | null | undefined): SharingSt
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const { latitude: lat, longitude: lng, speed } = pos.coords;
-        rememberPosition({ lat, lng });
         const now = Date.now();
         // Trust the device's own fix time unless it is nonsense; never send a time in the future.
         const fixedAt = Number.isFinite(pos.timestamp) && pos.timestamp > now - 3_600_000 ? Math.min(pos.timestamp, now) : now;
+        rememberPosition({ lat, lng }, fixedAt);
         if (fixedAt - lastKept >= MIN_POINT_GAP_MS) {
           lastKept = fixedAt;
           const kmph = typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? Math.min(200, Math.round(speed * 36) / 10) : undefined;

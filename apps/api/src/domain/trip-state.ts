@@ -20,11 +20,24 @@ export const TRIP_TRANSITIONS: Record<TripStatus, Transition[]> = {
   ],
   LOADED: [{ to: 'IN_TRANSIT', by: ['DRIVER', 'OPS'] }],
   IN_TRANSIT: [{ to: 'AT_DROP', by: ['DRIVER', 'OPS'] }],
-  AT_DROP: [{ to: 'UNLOADED', by: ['DRIVER', 'OPS'] }],
+  AT_DROP: [
+    { to: 'UNLOADED', by: ['DRIVER', 'OPS'] },
+    // A failed delivery (PRD TRP-14), through its own endpoint.
+    { to: 'HELD', by: ['SYSTEM'] },
+    { to: 'RETURNING', by: ['SYSTEM'] },
+  ],
   UNLOADED: [{ to: 'POD_SUBMITTED', by: ['SYSTEM'] }],
+  // Held goods go out again (staff arrange it with the customer) or back to the sender.
+  HELD: [
+    { to: 'IN_TRANSIT', by: ['OPS'] },
+    { to: 'RETURNING', by: ['SYSTEM'] },
+  ],
+  RETURNING: [{ to: 'RETURNED', by: ['DRIVER', 'OPS'] }],
+  RETURNED: [{ to: 'POD_SUBMITTED', by: ['SYSTEM'] }],
   POD_SUBMITTED: [
     { to: 'POD_VERIFIED', by: ['SYSTEM'] },
     { to: 'UNLOADED', by: ['SYSTEM'] },
+    { to: 'RETURNED', by: ['SYSTEM'] },
   ],
   POD_VERIFIED: [{ to: 'SETTLED', by: ['SYSTEM'] }],
   SETTLED: [{ to: 'CLOSED', by: ['SYSTEM'] }],
@@ -32,8 +45,8 @@ export const TRIP_TRANSITIONS: Record<TripStatus, Transition[]> = {
   CANCELLED: [],
 };
 
-export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'];
-export const ON_ROAD_STATUSES: TripStatus[] = ['LOADED', 'IN_TRANSIT', 'AT_DROP'];
+export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED'];
+export const ON_ROAD_STATUSES: TripStatus[] = ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'HELD', 'RETURNING'];
 
 export function actorFor(role: Role): Actor | null {
   // A supplier (owner-driver, or an agency acting for its driver) updates trips the same way a driver does.
@@ -69,11 +82,22 @@ export function detentionSummary(
   free: { freeHoursPickup: number; freeHoursDrop: number },
   now: Date,
 ): DetentionSummary {
-  // Last occurrence wins, so a trip that was cancelled back and re-run uses its latest times.
-  const at = (s: TripStatus) => events.filter((e) => e.toStatus === s).map((e) => e.createdAt.getTime()).sort((a, b) => b - a)[0];
-  const span = (from: number | undefined, to: number | undefined) => (from === undefined ? null : Math.max(0, ((to ?? now.getTime()) - from) / HOUR_MS));
-  const pickup = span(at('AT_PICKUP'), at('IN_TRANSIT'));
-  const drop = span(at('AT_DROP'), at('UNLOADED'));
+  const times = (...s: TripStatus[]) => events.filter((e) => e.toStatus !== null && s.includes(e.toStatus)).map((e) => e.createdAt.getTime()).sort((a, b) => a - b);
+  const firstFrom = (list: number[], from: number) => list.find((t) => t >= from);
+  const hours = (from: number, to: number | undefined) => Math.max(0, ((to ?? now.getTime()) - from) / HOUR_MS);
+  // From arrival at the pickup to the first departure after it; a later departure (held goods sent out again, L21)
+  // does not stretch it.
+  const lastPickup = times('AT_PICKUP').at(-1);
+  const pickup = lastPickup === undefined ? null : hours(lastPickup, firstFrom(times('IN_TRANSIT'), lastPickup));
+  // Each wait at the drop ends at unloading, or when a failed delivery is reported (L21); a second attempt after a
+  // hold adds its own wait.
+  const ends = times('UNLOADED', 'HELD', 'RETURNING');
+  const arrivals = times('AT_DROP');
+  const drop = arrivals.length === 0 ? null : arrivals.reduce((sum, t, i) => {
+    const end = firstFrom(ends, t);
+    const next = arrivals[i + 1];
+    return sum + hours(t, next !== undefined && (end === undefined || next < end) ? next : end);
+  }, 0);
   return {
     pickupWaitHours: pickup === null ? null : round1(pickup),
     dropWaitHours: drop === null ? null : round1(drop),

@@ -15,7 +15,7 @@ type Tx = Prisma.TransactionClient;
  * Cash is taken from the customer once the goods are loaded (a trip can no longer be cancelled then, so the cash
  * cannot be stranded on a cancelled trip) and until the POD is verified.
  */
-const COLLECTABLE: TripStatus[] = ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED'];
+const COLLECTABLE: TripStatus[] = ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED'];
 const DEPOSIT_MODES: PaymentMode[] = ['CASH', 'BANK', 'UPI'];
 
 class CollectCashDto {

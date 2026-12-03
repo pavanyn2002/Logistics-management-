@@ -6,7 +6,7 @@ import { ApiError, api } from '../lib/api';
 import { CHARGE_KINDS, RE, TRIP_STATUS_LABEL, fmtDateTime, label, localInputToIso, mapsUrl, stateName, textError } from '../lib/format';
 import { bpsToPercent, formatPaise, formatRupees, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
-import type { Pnl, TripDetail as TripDetailData, TripStatus } from '../lib/types';
+import { ARRIVAL_STATUSES, type Pnl, type TripDetail as TripDetailData, type TripMessages, type TripStatus } from '../lib/types';
 import {
   ActionButton, Badge, Button, Card, ConfirmButton, CopyField, Empty, ErrorBanner, Info, Notice, PageHeader, QueryView, SelectField, Table, TextField,
   errs, options, useAction, useForm,
@@ -18,20 +18,71 @@ const NEXT_LABEL: Partial<Record<TripStatus, string>> = {
   IN_TRANSIT: 'Mark in transit',
   AT_DROP: 'Mark reached drop',
   UNLOADED: 'Mark unloaded',
+  RETURNED: 'Mark returned to sender',
 };
+
+/**
+ * A step the driver's app normally proves (arrival near the site, the sender's pickup code) is an override when staff
+ * mark it (L21): it asks for a reason, which is kept on the trip.
+ */
+const isOverride = (trip: TripDetailData, s: TripStatus) => ARRIVAL_STATUSES.includes(s) || (s === 'LOADED' && !!trip.pickupCode?.required);
 
 function StatusActions({ trip }: { trip: TripDetailData }) {
   const user = useUser();
   if (!can(user.role, 'trip.transition') || trip.allowedTransitions.length === 0) return null;
+  const success = (s: TripStatus) => `Trip is now ${TRIP_STATUS_LABEL[s].toLowerCase()}`;
   return (
     <div className="page-actions" data-testid="status-actions">
       {trip.allowedTransitions
         .filter((s) => s !== 'CANCELLED')
-        .map((s) => (
-          <ActionButton key={s} className="btn btn-primary" action={() => api.post(`/trips/${trip.id}/transition`, { to: s })} success={`Trip is now ${TRIP_STATUS_LABEL[s].toLowerCase()}`}>
-            {NEXT_LABEL[s] ?? TRIP_STATUS_LABEL[s]}
-          </ActionButton>
-        ))}
+        .map((s) =>
+          isOverride(trip, s) ? (
+            <ConfirmButton
+              key={s}
+              label={NEXT_LABEL[s] ?? TRIP_STATUS_LABEL[s]}
+              title={`${NEXT_LABEL[s] ?? TRIP_STATUS_LABEL[s]} for the driver?`}
+              message={s === 'LOADED' ? "The driver's app needs the sender's pickup code to mark loading. Marking it here is an override and is kept on the trip." : "The driver's app checks the phone is at the site. Marking it here is an override and is kept on the trip."}
+              confirmLabel="Override and mark"
+              className="btn btn-primary"
+              reason={{ label: 'Why staff are marking it (e.g. sender confirmed by phone)', min: 2, max: 500 }}
+              action={(note) => api.post(`/trips/${trip.id}/transition`, { to: s, override: true, note })}
+              success={success(s)}
+            />
+          ) : (
+            <ActionButton key={s} className="btn btn-primary" action={() => api.post(`/trips/${trip.id}/transition`, { to: s })} success={success(s)}>
+              {NEXT_LABEL[s] ?? TRIP_STATUS_LABEL[s]}
+            </ActionButton>
+          ),
+        )}
+      {(trip.status === 'AT_DROP' || trip.status === 'HELD') && (
+        <ConfirmButton
+          label="Receiver not available: return"
+          title="Send the goods back to the sender?"
+          message="The trip goes back to the pickup. The fare rule's return charge is added (to the customer, and the driver's share to the settlement), and the customer is told."
+          confirmLabel="Return to sender"
+          className="btn"
+          reason={{ label: 'What happened at the drop', min: 2, max: 500 }}
+          action={(note) => api.post(`/trips/${trip.id}/delivery-failed`, { action: 'RETURN', note })}
+          success="The goods are going back to the sender"
+        />
+      )}
+      {trip.status === 'AT_DROP' && (
+        <ConfirmButton
+          label="Receiver not available: hold"
+          title="Hold the goods for another attempt?"
+          message="The customer is told. Send the trip out again (mark in transit) or return it once the customer decides."
+          confirmLabel="Hold the goods"
+          className="btn"
+          reason={{ label: 'What happened at the drop', min: 2, max: 500 }}
+          action={(note) => api.post(`/trips/${trip.id}/delivery-failed`, { action: 'HOLD', note })}
+          success="The goods are held"
+        />
+      )}
+      {trip.pickupCode?.required && (trip.status === 'ASSIGNED' || trip.status === 'AT_PICKUP') && (
+        <ActionButton className="btn" action={() => api.post(`/trips/${trip.id}/pickup-code/resend`)} success="Pickup code sent to the customer again" testId="resend-pickup-code">
+          Resend pickup code
+        </ActionButton>
+      )}
       {trip.allowedTransitions.includes('CANCELLED') && (
         <ConfirmButton
           label="Cancel trip"
@@ -46,6 +97,23 @@ function StatusActions({ trip }: { trip: TripDetailData }) {
         />
       )}
     </div>
+  );
+}
+
+/** The preset messages between the driver and the customer or consignee (L21), for staff to read. */
+function MessagesCard({ trip }: { trip: TripDetailData }) {
+  const thread = useQuery({ queryKey: ['trip-messages', trip.id], queryFn: () => api.get<TripMessages>(`/trips/${trip.id}/messages?lang=en`), refetchInterval: 60_000 });
+  if (!thread.data || thread.data.items.length === 0) return null;
+  return (
+    <Card title="Messages" testId="trip-messages">
+      <ul className="plain-list">
+        {thread.data.items.map((m) => (
+          <li key={m.id}>
+            <span className="muted small">{fmtDateTime(m.at)}</span> · <strong>{label(m.side)}</strong>: {m.text}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -99,15 +167,17 @@ function PodCard({ trip }: { trip: TripDetailData }) {
   const user = useUser();
   const pod = trip.pod;
   const canVerify = can(user.role, 'trip.pod.verify') && trip.status === 'POD_SUBMITTED';
+  // A return to the sender (L21) is confirmed by the sender, with a code sent to the customer's number.
+  const returned = !!trip.returnToSender;
   return (
-    <Card title="Proof of delivery" testId="pod">
+    <Card title={returned ? 'Proof of return' : 'Proof of delivery'} testId="pod">
       {!pod && <Empty>No proof of delivery submitted yet.</Empty>}
       {pod && (
         <>
-          {pod.rejectedNote && trip.status === 'UNLOADED' && <Notice tone="error">Rejected: {pod.rejectedNote}. Waiting for the driver to resubmit.</Notice>}
+          {pod.rejectedNote && (trip.status === 'UNLOADED' || trip.status === 'RETURNED') && <Notice tone="error">Rejected: {pod.rejectedNote}. Waiting for the driver to resubmit.</Notice>}
           <dl className="info-grid">
             <Info label="Received by">{pod.receiverName}</Info>
-            <Info label="Delivery code">{pod.otpVerified ? <Badge code="VERIFIED" text="Confirmed by consignee code" /> : <Badge code="UNVERIFIED" text="No code; photo only" />}</Info>
+            <Info label={returned ? 'Return code' : 'Delivery code'}>{pod.otpVerified ? <Badge code="VERIFIED" text={returned ? 'Confirmed by sender code' : 'Confirmed by consignee code'} /> : <Badge code="UNVERIFIED" text="No code; photo only" />}</Info>
             <Info label="Submitted">{fmtDateTime(pod.submittedAt)}</Info>
             <Info label="Checked">{pod.verifiedAt ? fmtDateTime(pod.verifiedAt) : '—'}</Info>
             <Info label="Shortage / damage">{pod.shortageNote ?? '—'}</Info>
@@ -678,6 +748,7 @@ export function TripDetail() {
               <div className="grid-2">
                 <EwayCard trip={t} />
                 <PodCard trip={t} />
+                <MessagesCard trip={t} />
               </div>
               <MoneyCard trip={t} />
               <Timeline trip={t} />

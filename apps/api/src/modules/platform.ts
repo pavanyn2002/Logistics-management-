@@ -88,7 +88,7 @@ const PLATFORM_ORDER_SELECT = {
   material: true, weightKg: true, packages: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
   externalRequestHash: true, createdAt: true, updatedAt: true,
   trips: {
-    select: { tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, lrNumber: true },
+    select: { tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, lrNumber: true, pickupCode: { select: { code: true } } },
     orderBy: { createdAt: 'desc' as const },
     take: 1,
   },
@@ -127,7 +127,7 @@ export interface PlatformOrderView {
   vehicleType: string;
   reportingAt: Date;
   expectedDeliveryAt: Date | null;
-  trip: { tripNo: string; status: string; lrNumber: string | null; trackingUrl: string | null } | null;
+  trip: { tripNo: string; status: string; lrNumber: string | null; trackingUrl: string | null; pickupCode: string | null } | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -146,7 +146,13 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
     drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, pincode: o.dropPincode, lat: o.dropLat, lng: o.dropLng },
     material: o.material, weightKg: o.weightKg, packages: o.packages, vehicleType: o.vehicleType,
     reportingAt: o.reportingAt, expectedDeliveryAt: o.expectedDeliveryAt,
-    trip: t ? { tripNo: t.tripNo, status: t.status, lrNumber: t.lrNumber, trackingUrl: trackingLive && publicBaseUrl ? `${publicBaseUrl}/track/${t.trackingToken}` : null } : null,
+    trip: t
+      ? {
+          tripNo: t.tripNo, status: t.status, lrNumber: t.lrNumber, trackingUrl: trackingLive && publicBaseUrl ? `${publicBaseUrl}/track/${t.trackingToken}` : null,
+          // The code the sender gives the driver at handover (PRD TRP-11), for the platform to show its seller until loading.
+          pickupCode: t.pickupCode && (t.status === 'ASSIGNED' || t.status === 'AT_PICKUP') ? t.pickupCode.code : null,
+        }
+      : null,
     createdAt: o.createdAt, updatedAt: o.updatedAt,
   };
 }
@@ -264,13 +270,13 @@ export class PlatformOrdersService {
     if (!row) throw notFound('Order');
     const tripEvents = await this.prisma.tripEvent.findMany({
       where: { type: 'STATE_CHANGE', trip: { orderId: row.id } },
-      select: { createdAt: true, toStatus: true, trip: { select: { tripNo: true } } },
+      select: { createdAt: true, toStatus: true, trip: { select: { tripNo: true, returnToSender: true } } },
       orderBy: { createdAt: 'asc' },
       take: 500,
     });
     const items: PlatformEvent[] = [
       { at: row.createdAt, kind: 'ORDER_CREATED', milestone: 'created', tripNo: null, tripStatus: null },
-      ...tripEvents.map((e): PlatformEvent => ({ at: e.createdAt, kind: 'TRIP_STATUS', milestone: milestoneFor(e.toStatus), tripNo: e.trip.tripNo, tripStatus: e.toStatus })),
+      ...tripEvents.map((e): PlatformEvent => ({ at: e.createdAt, kind: 'TRIP_STATUS', milestone: milestoneFor(e.toStatus, e.trip.returnToSender), tripNo: e.trip.tripNo, tripStatus: e.toStatus })),
     ];
     // An order is cancelled only while no trip runs, so its last update is the cancellation.
     if (row.status === 'CANCELLED') items.push({ at: row.updatedAt, kind: 'ORDER_CANCELLED', milestone: 'cancelled', tripNo: null, tripStatus: null });

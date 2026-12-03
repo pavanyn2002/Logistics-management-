@@ -8,6 +8,7 @@ import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../domain/compliance';
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
+import { newPickupCode } from '../domain/safeguards';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { driverCashHeld } from './cash';
 import { FaresService } from './fares';
@@ -193,6 +194,8 @@ export class SourcingService {
           ewayRequired: ewayRequired(order.declaredValueRupees, settings.eway.thresholdRupees),
           complianceOverride: override, createdById: user.id,
           events: { create: { type: 'STATE_CHANGE', toStatus: 'ASSIGNED', actorId: user.id, note: override ? `Compliance override: ${dto.overrideReason}` : null } },
+          // The sender's handover code (PRD TRP-11), sent to them once the assignment is saved.
+          ...((order.serviceType === 'INTERCITY_FTL' ? settings.safeguards.pickupCodeIntercity : settings.safeguards.pickupCodeCity) ? { pickupCode: { create: { code: newPickupCode() } } } : {}),
         },
       });
       await db.complianceCheck.createMany({

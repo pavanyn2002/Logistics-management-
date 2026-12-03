@@ -82,6 +82,18 @@ export interface AppSettings {
   channels: { consoleEnabled: boolean; apiEnabled: boolean; bookingEnabled: boolean; uploadEnabled: boolean };
   /** Which service types this install sells (PRD SVC-1). */
   serviceTypes: { intercityFtl: boolean; cityOnDemand: boolean; cityScheduled: boolean };
+  /**
+   * Trip safeguards (PRD TRP-11 to TRP-15). A pickup code for same-city and intercity trips (the sender gives it to the
+   * driver at loading; `codeAttempts` wrong codes lock it to a staff override). The arrival check: a driver marks
+   * arrival only within `arrivalRadiusM` of the site, with a position under `positionMaxAgeSec` old and not mocked;
+   * staff marks are overrides with a reason. A driver may report a failed delivery after `failedDeliveryWaitMin` at
+   * the drop. A new drop's price is open for acceptance for `dropChangeMinutes`.
+   */
+  safeguards: {
+    pickupCodeCity: boolean; pickupCodeIntercity: boolean; codeAttempts: number;
+    arrivalCheck: boolean; arrivalRadiusM: number; positionMaxAgeSec: number;
+    failedDeliveryWaitMin: number; dropChangeMinutes: number;
+  };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -112,6 +124,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voice: { recording: false, maxCallMinutes: 15, retentionDays: 180 },
   channels: { consoleEnabled: true, apiEnabled: false, bookingEnabled: false, uploadEnabled: false },
   serviceTypes: { intercityFtl: true, cityOnDemand: false, cityScheduled: false },
+  safeguards: {
+    pickupCodeCity: true, pickupCodeIntercity: false, codeAttempts: 5,
+    arrivalCheck: true, arrivalRadiusM: 200, positionMaxAgeSec: 90,
+    failedDeliveryWaitMin: 20, dropChangeMinutes: 10,
+  },
 };
 
 interface ValueRule {
@@ -146,6 +163,11 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'messaging.defaultLanguage': { choices: [...LANGUAGES] },
   'voice.maxCallMinutes': { min: 1, max: 60 },
   'voice.retentionDays': { min: 7, max: 3650 },
+  'safeguards.codeAttempts': { min: 3, max: 20 },
+  'safeguards.arrivalRadiusM': { min: 50, max: 5000 },
+  'safeguards.positionMaxAgeSec': { min: 15, max: 600 },
+  'safeguards.failedDeliveryWaitMin': { min: 0, max: 240 },
+  'safeguards.dropChangeMinutes': { min: 1, max: 60 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };

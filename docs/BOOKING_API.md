@@ -94,6 +94,20 @@ driverName, trackingUrl}`. It never carries the hire price, the supplier or the 
 - `GET /booking/orders/:id`.
 - `POST /booking/orders/:id/cancel`: free while no vehicle is assigned (`cancellationFeePaise: 0`; fees come with
   FARE-5). After that, `409 NOT_CANCELLABLE` asks the customer to call. Cancelling twice is fine.
+- **Pickup code** (task L21): while the trip is `ASSIGNED` or `AT_PICKUP`, `trip.pickupCode` is the four-digit code
+  to give the driver at handover (it is also sent by SMS). Status `RETURNED` means the receiver was not available
+  and the goods came back.
+- **Messages** (task L21): `GET /booking/orders/:id/messages?lang=` and `POST /booking/orders/:id/messages
+  {preset}` with presets `COMING`, `WAIT_FEW_MIN`, `USE_MAIN_GATE`, `USE_SIDE_GATE`, `CALL_IN_APP`, `READY`, while the
+  trip is live (`409 TRIP_NOT_LIVE`). The consignee uses `GET`/`POST /public/track/:token/messages` from the tracking
+  link (10 per 10 minutes) while the goods are on the way or held. The tracking link's `returned: true` means the
+  goods went back to the sender.
+- **Change the drop** (task L21, same-city bookings): `POST /booking/orders/:id/drop-change {dropName, dropAddress,
+  dropPincode?, dropLat?, dropLng?, consigneePhone?}` answers the new price and lines with `expiresAt`
+  (`dropChangeMinutes`, 10). `POST /booking/orders/:id/drop-change/:changeId/accept` applies it and tells the
+  driver. Refusals: `422 SAME_CITY_ONLY`, `409 DROP_LOCKED` (goods delivered or past the drop), `409
+  CARRIER_TRIP`, `409 CASH_COLLECTED`, `422 DROP_LOCATION_REQUIRED` (the drop had map coordinates, so the new one
+  needs them), `422 OTHER_CITY`, `409 DROP_CHANGE_CLOSED` / `DROP_CHANGE_EXPIRED` / `DROP_CHANGE_STALE`.
 - `GET /booking/orders/:id/receipt`: `kind: "INVOICE"` with the tax invoice once it is raised, otherwise
   `kind: "PROVISIONAL"` with what it will come to; both show `paidInCashPaise`. A cancelled booking has none
   (`409 NO_RECEIPT`).

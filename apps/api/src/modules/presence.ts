@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Injectable, Logger, Param, ParseUUIDPi
 import { Cron } from '@nestjs/schedule';
 import { Prisma, Role } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
@@ -106,6 +106,8 @@ class PositionDto {
   @IsNumber() @IsLatitude() lat: number;
   @IsNumber() @IsLongitude() lng: number;
   @IsOptional() @IsNumber() @Min(0) @Max(300) speedKmph?: number;
+  /** The phone reports a mock (fake) location: refused, and staff are told (PRD TRP-12). */
+  @IsOptional() @IsBoolean() mock?: boolean;
 }
 
 class OnlineDto extends PositionDto {
@@ -179,8 +181,18 @@ export class PresenceService {
     return cityAt(await this.cities.served(), { lat, lng })?.id ?? null;
   }
 
+  /** A fake position is never used to offer orders or track a trip (PRD TRP-12). */
+  private async refuseMock(driver: { id: string; name: string }) {
+    await this.prisma.alert.createMany({
+      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'PARTY', subjectId: driver.id, message: `${driver.name}'s phone reported a fake (mock) location`, dedupeKey: `mock-driver:${driver.id}:${new Date().toISOString().slice(0, 10)}` }],
+      skipDuplicates: true,
+    });
+    throw new DomainError('MOCK_LOCATION', 'Your phone reports a fake (mock) location. Turn off any location app to go online.', 422);
+  }
+
   async goOnline(user: AuthUser, dto: OnlineDto) {
     const { id: driverId } = await this.driverOf(user);
+    if (dto.mock) await this.refuseMock(await this.prisma.party.findUniqueOrThrow({ where: { id: driverId }, select: { id: true, name: true } }));
     const cityId = await this.cityIdAt(dto.lat, dto.lng);
     if (!cityId) throw new DomainError('NOT_IN_SERVICE_AREA', 'You are outside the cities served; go online inside one');
 
@@ -229,6 +241,7 @@ export class PresenceService {
   /** The latest position. During the driver's trip in this vehicle it is also the trip's tracking. */
   async ping(user: AuthUser, dto: PositionDto) {
     const driver = await this.driverOf(user);
+    if (dto.mock) await this.refuseMock(await this.prisma.party.findUniqueOrThrow({ where: { id: driver.id }, select: { id: true, name: true } }));
     const live = await this.live(driver.id);
     if (!live) throw new DomainError('NOT_ONLINE', 'Go online first', 409);
     const cityId = await this.cityIdAt(dto.lat, dto.lng);
