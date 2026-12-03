@@ -27,7 +27,7 @@ client can open; the code is built and tested against a mock until then.
 | L3 | Cities, serviceable zones (shapes and PIN codes; PostGIS deferred, TRD 16.5), vehicle catalogue (body size, photo, service types, withdrawal); replaces L1b's interim service area (built 3 Dec 2026) | SVC-2, SVC-3 | — |
 | L4 | Fare engine, stored quotes with expiry, driver earning rules, tax mode per service type, TDS thresholds (built 3 Dec 2026) | FARE-1 to FARE-4, TAX-1, TAX-2 | Accountant picks the tax mode per client (configurable) |
 | L5 | Customer accounts (OTP) and booking API: quote, book, cancel, history; cash orders and driver cash-in-hand (built 3 Dec 2026; `docs/BOOKING_API.md`) | BKG-1, BKG-2, BKG-5, BKG-6, PAY-1 | — |
-| L6 | Driver presence and live positions in Redis geo sets | DSP-1 | — |
+| L6 | Driver presence and live positions in Redis geo sets (built 3 Dec 2026; `docs/DRIVER_API.md`) | DSP-1 | — |
 | L7 | Auto-dispatch with offers, timeouts, radius steps, fallback; atomic driver acceptance | DSP-2, DSP-3, DSP-4 | — |
 | L8 | Real-time channel: SSE for customers and console, WebSocket for drivers, Redis pub/sub fan-out | DSP-5, BKG-4 | — |
 | L9 | Carrier adapter framework, mock adapter, Borzo adapter, staff and policy hand-off | CAR-1, CAR-3, CAR-4, CAR-2 (Borzo) | Borzo test account for the live check |

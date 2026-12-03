@@ -116,6 +116,11 @@ export const cityServes = (city: CityZones, place: PlaceRef): boolean =>
   city.zones.some((z) => z.kind === 'SERVICEABLE' && zoneContains(z, place))
   && !city.zones.some((z) => z.kind === 'EXCLUDED' && zoneContains(z, place));
 
+/** The first city (in list order) whose zones serve the place, or null. */
+export function cityAt<C extends CityZones>(cities: readonly C[], place: PlaceRef): C | null {
+  return cities.find((c) => cityServes(c, place)) ?? null;
+}
+
 export type SameCity<C extends CityZones = CityZones> =
   | { ok: true; city: C }
   | { ok: false; code: 'PLACE_REQUIRED' | 'NOT_SERVICEABLE' | 'CROSS_CITY'; message: string };

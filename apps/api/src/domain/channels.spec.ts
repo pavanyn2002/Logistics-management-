@@ -1,6 +1,6 @@
 import { apiKeyTag, generateApiKey, hashApiKey, looksLikeApiKey } from '../common/api-keys';
 import { canonicalJson, orderIntakeRefusal, pricingSources, requestHash, taxModeFor } from './channels';
-import { DEFAULT_SETTINGS, settingValueProblem } from './settings';
+import { DEFAULT_SETTINGS, settingGroupProblem, settingValueProblem } from './settings';
 
 const base = { channels: DEFAULT_SETTINGS.channels, serviceTypes: DEFAULT_SETTINGS.serviceTypes };
 
@@ -132,6 +132,10 @@ describe('setting values', () => {
     expect(settingValueProblem('fares', 'quoteTtlMinutes', 0)).toMatch(/at least 1/);
     expect(settingValueProblem('tds', 'noPanBps', 10_001)).toMatch(/at most/);
     expect(settingValueProblem('company', 'name', 'Anything')).toBeNull();
+    // Presence: the timeout must leave room for a lost ping.
+    expect(settingGroupProblem('presence', { pingIntervalSec: 10, timeoutSec: 60 })).toBeNull();
+    expect(settingGroupProblem('presence', { pingIntervalSec: 120, timeoutSec: 60 })).toMatch(/twice/);
+    expect(settingGroupProblem('fares', { quoteTtlMinutes: 1 })).toBeNull();
     expect(settingValueProblem('cash', 'driverCashLimitPaise', -1)).toMatch(/at least 0/);
     expect(settingValueProblem('cash', 'driverCashLimitPaise', 0)).toBeNull();
   });

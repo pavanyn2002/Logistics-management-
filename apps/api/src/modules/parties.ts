@@ -8,6 +8,7 @@ import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfig, CONFIG } from '../config';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
+import { PresenceService } from './presence';
 
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -69,6 +70,7 @@ export class PartiesService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly presence: PresenceService,
   ) {}
 
   private fields(dto: PartyFields): Prisma.PartyUncheckedUpdateInput {
@@ -167,6 +169,8 @@ export class PartiesService {
       await this.prisma.refreshToken.updateMany({ where: { userId: { in: users.map((u) => u.id) }, revokedAt: null }, data: { revokedAt: new Date() } });
     }
     await this.prisma.user.updateMany({ where: { partyId: id }, data: { active: status !== 'SUSPENDED' } });
+    // A suspended driver is offered nothing more.
+    if (status === 'SUSPENDED') await this.presence.takePartyOffline(id, 'SUSPENDED');
     return presentParty(party);
   }
 
@@ -184,7 +188,7 @@ export class PartiesService {
   async exportData(id: string) {
     const party = await this.prisma.party.findUnique({ where: { id }, include: { documents: true, consents: true, vehicles: true } });
     if (!party) throw notFound('Party');
-    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits] = await Promise.all([
+    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence] = await Promise.all([
       this.prisma.trip.findMany({ where: { driverId: id }, select: { tripNo: true, status: true, plannedStartAt: true, plannedEndAt: true } }),
       this.prisma.trip.findMany({ where: { supplierId: id }, select: { tripNo: true, status: true, hirePricePaise: true } }),
       this.prisma.user.findMany({ where: { partyId: id }, select: { name: true, phone: true, email: true, role: true, active: true, createdAt: true } }),
@@ -198,8 +202,9 @@ export class PartiesService {
       }),
       this.prisma.cashCollection.findMany({ where: { driverId: id }, select: { amountPaise: true, outstandingPaise: true, collectedAt: true, trip: { select: { tripNo: true } } } }),
       this.prisma.cashDeposit.findMany({ where: { driverId: id }, select: { amountPaise: true, mode: true, reference: true, createdAt: true } }),
+      this.prisma.driverPresence.findMany({ where: { driverId: id }, select: { vehicleType: true, onlineAt: true, offlineAt: true, offlineReason: true }, orderBy: { onlineAt: 'desc' }, take: 5000 }),
     ]);
-    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits };
+    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence };
   }
 
   /** Erasure request: blank personal details but keep the financial and transport records the law requires. */
@@ -208,7 +213,7 @@ export class PartiesService {
     if (active > 0) throw new DomainError('HAS_OPEN_TRIPS', 'Cannot erase while trips are open or unsettled');
     const openOrders = await this.prisma.order.count({ where: { customerId: id, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } } });
     if (openOrders > 0) throw new DomainError('HAS_OPEN_ORDERS', 'Cannot erase a customer while their orders are open; cancel or finish them first');
-    return this.prisma.$transaction(async (tx) => {
+    const erased = await this.prisma.$transaction(async (tx) => {
       const users = await tx.user.findMany({ where: { partyId: id }, select: { id: true } });
       await tx.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
       await tx.user.updateMany({ where: { partyId: id }, data: { active: false, phone: null, email: null, name: 'Erased' } });
@@ -228,6 +233,10 @@ export class PartiesService {
       });
       return presentParty(party);
     });
+    // The live position goes once the erasure has committed; the online history (times only, no positions) stays with
+    // the trip records.
+    await this.presence.takePartyOffline(id, 'ERASED');
+    return erased;
   }
 }
 

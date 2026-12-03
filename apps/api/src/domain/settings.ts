@@ -36,6 +36,11 @@ export interface AppSettings {
    */
   cash: { dailyCapPaise: number; driverCashLimitPaise: number };
   alerts: { documentExpiryDays: number[]; staleTrackingMinutes: number };
+  /**
+   * Online drivers report their position every `pingIntervalSec`; one silent for `timeoutSec` is taken offline and
+   * is not offered orders (PRD DSP-1).
+   */
+  presence: { pingIntervalSec: number; timeoutSec: number };
   /** How far from the pickup or drop point a driver may be when marking arrival before it is flagged. */
   tracking: { geofenceRadiusM: number };
   /** Waiting time allowed at each end before detention becomes billable. Set these from your contracts. */
@@ -62,6 +67,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
   cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00 },
   alerts: { documentExpiryDays: [30, 15, 7, 1], staleTrackingMinutes: 60 },
+  presence: { pingIntervalSec: 10, timeoutSec: 60 },
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
@@ -88,9 +94,21 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'fares.quoteTtlMinutes': { min: 1, max: 1440 },
   'fares.quoteTimeToleranceMinutes': { min: 0, max: 1440 },
   'fares.citySpeedKmph': { min: 5, max: 80 },
+  'presence.pingIntervalSec': { min: 3, max: 300 },
+  'presence.timeoutSec': { min: 15, max: 3600 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };
+
+/** Why a group's values do not fit together, or null. `values` is the whole group after the change. */
+export function settingGroupProblem(group: string, values: Record<string, unknown>): string | null {
+  if (group === 'presence') {
+    const { pingIntervalSec, timeoutSec } = values as { pingIntervalSec: number; timeoutSec: number };
+    // Leave room for one lost ping, or every driver is swept offline between two pings.
+    if (timeoutSec < 2 * pingIntervalSec) return 'timeoutSec must be at least twice pingIntervalSec';
+  }
+  return null;
+}
 
 /** Why a value is refused for a setting whose type is already right, or null. */
 export function settingValueProblem(group: string, key: string, value: unknown): string | null {

@@ -832,6 +832,22 @@ model Invoice {
   @@index([customerId])
 }
 
+/// A driver's online spell with one vehicle (PRD DSP-1). The live position is in Redis; this is the history.
+model DriverPresence {
+  id            String    @id @default(uuid())
+  driverId      String
+  vehicleId     String
+  vehicleType   String
+  onlineAt      DateTime  @default(now())
+  offlineAt     DateTime?
+  /// DRIVER (went offline), TIMEOUT (stopped reporting), STAFF, SUSPENDED, RESTARTED (another vehicle) or ERASED.
+  offlineReason String?
+
+  @@index([driverId, onlineAt])
+  @@index([vehicleId, offlineAt])
+  @@index([offlineAt])
+}
+
 /// Cash the driver collected from the customer on a cash order (PRD PAY-1); one per trip.
 model CashCollection {
   id               String   @id @default(uuid())

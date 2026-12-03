@@ -4,7 +4,7 @@ import { IsObject } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { AppSettings, DEFAULT_SETTINGS, settingValueProblem } from '../domain/settings';
+import { AppSettings, DEFAULT_SETTINGS, settingGroupProblem, settingValueProblem } from '../domain/settings';
 
 @Injectable()
 export class SettingsService {
@@ -42,6 +42,8 @@ export class SettingsService {
     const existing = await this.prisma.setting.findUnique({ where: { key } });
     const stored = existing?.value && typeof existing.value === 'object' ? (existing.value as Record<string, unknown>) : {};
     const merged = { ...stored, ...value } as object;
+    const groupProblem = settingGroupProblem(key, { ...defaults, ...merged });
+    if (groupProblem) throw new DomainError('BAD_SETTING', `Settings "${key}": ${groupProblem}`);
     await this.prisma.setting.upsert({
       where: { key },
       create: { key, value: merged, updatedById: userId },

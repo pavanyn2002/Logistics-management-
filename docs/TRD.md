@@ -467,6 +467,17 @@ operator may sell same-city vehicle hire without a consignment note (Compliance 
   view cannot (browser limit), so a native Android app (React Native/Expo, background location,
   offline queue) is a release 1 task, not a later one.
 
+**As built (L6, 3 Dec 2026).** `DriverPresence` keeps each online spell (driver, vehicle, type, online and offline
+times, reason); positions are not stored there. Redis holds `presence:driver:<id>` (spell, vehicle, type, city,
+position, time), the set `presence:online`, and `geo:<cityId>:<vehicleType>` with **free** drivers only: a driver on an
+active trip, or in a vehicle on one, stays online but leaves the geo set. The Redis side changes only through Lua
+scripts; going online and every offline run under an advisory lock per driver (`presence:<id>`, and per vehicle when
+going online) and write Redis inside it, and a ping writes only while the spell it read is still the live one. A sweep
+every minute takes drivers silent past `presence.timeoutSec` offline and repairs a crash between the two stores (a live
+entry on a closed spell; an open spell with no live entry). The city comes from the zones drawn as shapes. While the
+driver drives a trip's vehicle, a ping also becomes the trip's tracking (at most one stored point every 30 s), from
+one hour before the planned start.
+
 ### 16.5 Cities and zones
 
 - `City` holds the city code, name (the lane name rates use), GST state code, timezone, map centre and

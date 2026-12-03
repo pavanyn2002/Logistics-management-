@@ -11,6 +11,7 @@ import { CONFIG, loadConfig } from './config';
 import { AuthController, AuthService, OtpService } from './modules/auth';
 import { BookingController, BookingService, BookingUsersController, BookingUsersService } from './modules/booking';
 import { CashController, CashService } from './modules/cash';
+import { PresenceController, PresenceService } from './modules/presence';
 import { CitiesController, CitiesService } from './modules/cities';
 import { DocumentsController, FilesController } from './modules/documents';
 import { EarningRulesController, FareRulesController, FaresController, FaresService } from './modules/fares';
@@ -35,12 +36,13 @@ import { VehiclesController } from './modules/vehicles';
     OrdersController, SourcingController, TripsController, FinanceController, ComplianceController, AlertsController,
     ReportsController, SettingsController, ApiClientsController, PlatformOrdersController, CitiesController, VehicleTypesController,
     FareRulesController, EarningRulesController, FaresController, BookingController, BookingUsersController, CashController,
+    PresenceController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

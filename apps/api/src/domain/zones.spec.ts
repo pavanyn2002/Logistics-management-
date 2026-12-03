@@ -1,4 +1,4 @@
-import { CityZones, Geometry, PlaceRef, normalisePincodes, resolveSameCity, validateGeometry, zoneContains } from './zones';
+import { CityZones, Geometry, PlaceRef, cityAt, normalisePincodes, resolveSameCity, validateGeometry, zoneContains } from './zones';
 
 // A square around central Bengaluru with a hole over the old airport (GeoJSON order: [longitude, latitude]).
 const square: Geometry = {
@@ -117,5 +117,17 @@ describe('a same-city trip', () => {
   it('picks the city both ends share when zones of two cities overlap', () => {
     const overlap = [mys([zone({ id: 'm', pincodes: ['560001', '570'] })]), ...cities.slice(0, 1)];
     expect(resolveSameCity(overlap, { pincode: '560001' }, { pincode: '560038' })).toMatchObject({ ok: true, city: { code: 'bengaluru' } });
+  });
+});
+
+describe('the city a position is in (driver presence)', () => {
+  const cities = [blr([zone({ geometry: square })]), mys([zone({ id: 'z3', pincodes: ['570'] })])];
+
+  it('finds the city whose zone shape holds a GPS position, and none outside or in a hole', () => {
+    expect(cityAt(cities, { lat: MG_ROAD.lat, lng: MG_ROAD.lng })?.id).toBe('blr');
+    expect(cityAt(cities, { lat: OLD_AIRPORT.lat, lng: OLD_AIRPORT.lng })).toBeNull();
+    // A position alone cannot be placed in a zone of PIN codes only (geocoding comes with maps, L17).
+    expect(cityAt(cities, { lat: MYSURU.lat, lng: MYSURU.lng })).toBeNull();
+    expect(cityAt(cities, MYSURU)?.id).toBe('mys');
   });
 });
