@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { OrderChannel, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
+import { OrderChannel, OrderPaymentMode, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
@@ -71,9 +71,11 @@ class CreateOrderDto extends OrderFieldsDto {
   @IsUUID() customerId: string;
   /** Leave empty to price from a quote, the customer's rate card or the fare rules, as the console channel allows. */
   @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) pricePaise?: number;
+  /** CREDIT (invoiced, the default) or CASH (the driver collects it, PRD PAY-1). */
+  @IsOptional() @IsEnum(OrderPaymentMode) paymentMode?: OrderPaymentMode;
 }
 
-export type NewOrderInput = OrderFieldsDto & { customerId: string; pricePaise?: number };
+export type NewOrderInput = OrderFieldsDto & { customerId: string; pricePaise?: number; paymentMode?: OrderPaymentMode };
 
 /** Who is creating the order and through which channel (PRD CHN-2). */
 export interface OrderSource {
@@ -158,7 +160,7 @@ export class OrdersService {
     let price: { pricePaise: number; pricing: PricingSource; fareLines: FareLine[] | null; fareRuleId: string | null };
     if (dto.quoteId) {
       if (dto.pricePaise != null) throw new DomainError('BAD_REQUEST', 'Send a quote or a price, not both', 400);
-      const quote = await this.fares.checkQuote(dto.quoteId, { customerId: dto.customerId, apiClientId }, quoteTerms({ ...trip, vehicleType: dto.vehicleType }), reportingAt);
+      const quote = await this.fares.checkQuote(dto.quoteId, { customerId: dto.customerId, apiClientId, channel: source.channel }, quoteTerms({ ...trip, vehicleType: dto.vehicleType }), reportingAt);
       price = { pricePaise: quote.totalPaise, pricing: quote.pricing, fareLines: quote.lines as unknown as FareLine[], fareRuleId: quote.fareRuleId };
     } else if (dto.pricePaise != null) {
       price = { pricePaise: dto.pricePaise, pricing: PricingSource.MANUAL, fareLines: null, fareRuleId: null };
@@ -189,7 +191,7 @@ export class OrdersService {
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
-          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType),
+          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType), paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT,
           channel: source.channel, serviceType, cityId: place.cityId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },

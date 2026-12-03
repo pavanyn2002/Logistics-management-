@@ -17,6 +17,8 @@ enum Role {
   SUPPLY
   DRIVER
   SUPPLIER
+  /// Signs in to the booking app with a mobile OTP (PRD BKG-1); reaches only the /booking routes.
+  CUSTOMER
 }
 
 model User {
@@ -270,21 +272,21 @@ enum ZoneKind {
 
 /// A city the install serves same-city (PRD SVC-2, TRD 16.5). Adding a city is data, not code.
 model City {
-  id                   String   @id @default(uuid())
+  id                   String     @id @default(uuid())
   /// Lowercase slug, e.g. "bengaluru"; stable in APIs and reports.
-  code                 String   @unique
+  code                 String     @unique
   /// The name lane rates and orders use, e.g. "Bengaluru".
-  name                 String   @unique
+  name                 String     @unique
   /// GST state code, e.g. "29" for Karnataka.
   stateCode            String
-  timezone             String   @default("Asia/Kolkata")
+  timezone             String     @default("Asia/Kolkata")
   centreLat            Float?
   centreLng            Float?
   /// Days a same-city scheduled order takes from pickup, as quoted to platforms.
-  scheduledTransitDays Int      @default(1)
-  active               Boolean  @default(true)
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  scheduledTransitDays Int        @default(1)
+  active               Boolean    @default(true)
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
   zones                Zone[]
   orders               Order[]
   fareRules            FareRule[]
@@ -447,6 +449,12 @@ enum ServiceType {
   CITY_SCHEDULED
 }
 
+/// How the customer pays for an order (PRD PAY-1): invoiced to an account, or in cash to the driver.
+enum OrderPaymentMode {
+  CREDIT
+  CASH
+}
+
 enum OrderStatus {
   OPEN
   ASSIGNED
@@ -456,10 +464,10 @@ enum OrderStatus {
 }
 
 model Order {
-  id                  String       @id @default(uuid())
-  orderNo             String       @unique
+  id                  String           @id @default(uuid())
+  orderNo             String           @unique
   customerId          String
-  customer            Party        @relation(fields: [customerId], references: [id])
+  customer            Party            @relation(fields: [customerId], references: [id])
   pickupName          String
   pickupAddress       String
   pickupCity          String
@@ -478,9 +486,9 @@ model Order {
   material            String
   weightKg            Int
   packages            Int?
-  declaredValueRupees Int          @default(0)
-  isHazmat            Boolean      @default(false)
-  isOdc               Boolean      @default(false)
+  declaredValueRupees Int              @default(0)
+  isHazmat            Boolean          @default(false)
+  isOdc               Boolean          @default(false)
   vehicleType         String
   reportingAt         DateTime
   expectedDeliveryAt  DateTime?
@@ -495,26 +503,27 @@ model Order {
   /// The quote the order was booked on, if any.
   quoteId             String?
   /// Loading or unloading helpers asked for.
-  helpers             Int          @default(0)
+  helpers             Int              @default(0)
   /// Fixed when the order is created; its invoice follows it.
-  taxMode             TaxMode      @default(GTA)
-  status              OrderStatus  @default(OPEN)
+  taxMode             TaxMode          @default(GTA)
+  paymentMode         OrderPaymentMode @default(CREDIT)
+  status              OrderStatus      @default(OPEN)
   notes               String?
-  channel             OrderChannel @default(CONSOLE)
-  serviceType         ServiceType  @default(INTERCITY_FTL)
+  channel             OrderChannel     @default(CONSOLE)
+  serviceType         ServiceType      @default(INTERCITY_FTL)
   /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
   cityId              String?
-  city                City?        @relation(fields: [cityId], references: [id])
+  city                City?            @relation(fields: [cityId], references: [id])
   /// Set for orders created through the platform API; with externalRef it makes a repeated create idempotent.
   apiClientId         String?
-  apiClient           ApiClient?   @relation(fields: [apiClientId], references: [id])
+  apiClient           ApiClient?       @relation(fields: [apiClientId], references: [id])
   externalRef         String?
   /// Hash of the request that created the order, to tell a true retry from a different order reusing a reference.
   externalRequestHash String?
   /// A staff user id, or the API client id when channel is API.
   createdById         String
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
   offers              Offer[]
   trips               Trip[]
 
@@ -637,13 +646,14 @@ model Trip {
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
-  events     TripEvent[]
-  pod        Pod?
-  locations  LocationPoint[]
-  advances   Advance[]
-  charges    TripCharge[]
-  settlement Settlement?
-  invoice    Invoice?
+  events         TripEvent[]
+  pod            Pod?
+  locations      LocationPoint[]
+  advances       Advance[]
+  charges        TripCharge[]
+  settlement     Settlement?
+  invoice        Invoice?
+  cashCollection CashCollection?
 
   @@index([orderId])
   @@index([status])
@@ -774,6 +784,8 @@ model Settlement {
   tdsReason        String?
   /// The Income-tax Act section the deduction (or its absence) falls under, for the statement.
   tdsSection       String?
+  /// Cash the driver collected on this trip and still held, taken off the payment (PRD PAY-1).
+  cashNettedPaise  Int              @default(0)
   netPayablePaise  Int
   status           SettlementStatus @default(DRAFT)
   createdById      String
@@ -818,6 +830,36 @@ model Invoice {
   createdById  String
 
   @@index([customerId])
+}
+
+/// Cash the driver collected from the customer on a cash order (PRD PAY-1); one per trip.
+model CashCollection {
+  id               String   @id @default(uuid())
+  tripId           String   @unique
+  trip             Trip     @relation(fields: [tripId], references: [id])
+  driverId         String
+  supplierId       String
+  customerId       String
+  amountPaise      Int
+  /// What the driver still holds of it: reduced when it is netted in the trip's settlement or by a deposit.
+  outstandingPaise Int
+  collectedAt      DateTime @default(now())
+  recordedById     String
+
+  @@index([driverId, collectedAt])
+}
+
+/// Cash a driver handed over to the operator, applied to the oldest collections first.
+model CashDeposit {
+  id          String      @id @default(uuid())
+  driverId    String
+  amountPaise Int
+  mode        PaymentMode
+  reference   String?
+  createdById String
+  createdAt   DateTime    @default(now())
+
+  @@index([driverId, createdAt])
 }
 
 model LedgerEntry {

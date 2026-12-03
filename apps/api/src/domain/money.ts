@@ -76,6 +76,8 @@ export interface SettlementInput {
   deductionsPaise: number;
   advancesPaise: number;
   tds: Omit<TdsInput, 'basePaise'>;
+  /** Cash the driver collected on this trip and still holds (PRD PAY-1); netted against what is left to pay. */
+  cashHeldPaise?: number;
 }
 
 export interface SettlementResult {
@@ -89,6 +91,8 @@ export interface SettlementResult {
   tdsTaxedPaise: number;
   tdsCatchUpPaise: number;
   tdsReason: TdsReason;
+  /** The driver's cash taken off the payment: never more than is left to pay, so it never creates a recoverable. */
+  cashNettedPaise: number;
   /** Negative means the supplier owes us (advances exceeded what was earned). */
   netPayablePaise: number;
 }
@@ -96,6 +100,8 @@ export interface SettlementResult {
 export function computeSettlement(input: SettlementInput): SettlementResult {
   const grossPaise = Math.max(0, input.hirePaise + input.additionsPaise - input.deductionsPaise);
   const tds = computeTds({ ...input.tds, basePaise: grossPaise });
+  const beforeCash = grossPaise - tds.tdsPaise - input.advancesPaise;
+  const cashNettedPaise = Math.min(Math.max(0, input.cashHeldPaise ?? 0), Math.max(0, beforeCash));
   return {
     hirePaise: input.hirePaise,
     additionsPaise: input.additionsPaise,
@@ -107,7 +113,8 @@ export function computeSettlement(input: SettlementInput): SettlementResult {
     tdsTaxedPaise: tds.taxedPaise,
     tdsCatchUpPaise: tds.catchUpPaise,
     tdsReason: tds.reason,
-    netPayablePaise: grossPaise - tds.tdsPaise - input.advancesPaise,
+    cashNettedPaise,
+    netPayablePaise: beforeCash - cashNettedPaise,
   };
 }
 

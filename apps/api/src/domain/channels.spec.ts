@@ -121,5 +121,7 @@ describe('setting values', () => {
     expect(settingValueProblem('fares', 'quoteTtlMinutes', 0)).toMatch(/at least 1/);
     expect(settingValueProblem('tds', 'noPanBps', 10_001)).toMatch(/at most/);
     expect(settingValueProblem('company', 'name', 'Anything')).toBeNull();
+    expect(settingValueProblem('cash', 'driverCashLimitPaise', -1)).toMatch(/at least 0/);
+    expect(settingValueProblem('cash', 'driverCashLimitPaise', 0)).toBeNull();
   });
 });

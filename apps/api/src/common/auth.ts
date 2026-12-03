@@ -36,8 +36,11 @@ const KEY_TOUCH_INTERVAL_MS = 60_000;
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 /** Roles allowed on this route. Routes without this decorator are open to staff roles only. */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
-/** Any logged-in user, including drivers and suppliers. Handlers must scope data themselves. */
-export const AnyUser = () => SetMetadata(ROLES_KEY, Object.values(Role));
+/**
+ * Any staff, driver or supplier login. Handlers must scope data themselves. Booking-app customers are not included:
+ * they reach only the routes that name Role.CUSTOMER (src/modules/booking.ts).
+ */
+export const AnyUser = () => SetMetadata(ROLES_KEY, Object.values(Role).filter((r) => r !== Role.CUSTOMER));
 
 /**
  * Callable only with a platform API key in the X-Api-Key header — never with a staff or driver login.

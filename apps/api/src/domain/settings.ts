@@ -25,7 +25,11 @@ export interface AppSettings {
   /** Where each channel's same-city prices come from (CHN-5). */
   channelPricing: { console: PricingRule; api: PricingRule; booking: PricingRule; upload: PricingRule };
   eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
-  cash: { dailyCapPaise: number };
+  /**
+   * Cash paid to a supplier in a day (advances), and the cash a driver may hold from cash orders before new cash orders
+   * are refused to them (PRD PAY-1).
+   */
+  cash: { dailyCapPaise: number; driverCashLimitPaise: number };
   alerts: { documentExpiryDays: number[]; staleTrackingMinutes: number };
   /** How far from the pickup or drop point a driver may be when marking arrival before it is flagged. */
   tracking: { geofenceRadiusM: number };
@@ -50,7 +54,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
-  cash: { dailyCapPaise: 35_000_00 },
+  cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00 },
   alerts: { documentExpiryDays: [30, 15, 7, 1], staleTrackingMinutes: 60 },
   tracking: { geofenceRadiusM: 2000 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
@@ -77,6 +81,8 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'fares.quoteTtlMinutes': { min: 1, max: 1440 },
   'fares.quoteTimeToleranceMinutes': { min: 0, max: 1440 },
   'fares.citySpeedKmph': { min: 5, max: 80 },
+  'cash.dailyCapPaise': { min: 0 },
+  'cash.driverCashLimitPaise': { min: 0 },
 };
 
 /** Why a value is refused for a setting whose type is already right, or null. */

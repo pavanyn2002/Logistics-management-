@@ -422,6 +422,14 @@ same-city first. This section is the design for that; sections 1–15 still hold
 | `CarrierAccount`, `CarrierBooking`, `CarrierEvent` | Enabled carriers per install, bookings against orders, normalised status events (16.7) |
 | `Payment`, `CashCollection` | Online payments via the provider, and cash a driver collected (PRD PAY-1, PAY-2) |
 
+**As built (L5, 3 Dec 2026).** `Order.paymentMode` is `CREDIT` or `CASH` (`ONLINE` comes with payments, L16).
+`CashCollection` is one per trip (amount, and what the driver still holds of it); `CashDeposit` records cash handed
+over. The ledger account `DRIVER_CASH` (by driver) is debited on collection against `CUSTOMER_RECEIVABLE`, and credited
+by deposits and by settlement netting. Netting and deposits run under an advisory lock per driver
+(`driver-cash:<id>`), taken after the trip row and the `tds:` lock, so the lock order is always trip, payee, driver.
+Customers are `User` rows with the role `CUSTOMER`, tied to a `Party` with the `CUSTOMER` role (an individual created
+at sign-up, or a company staff linked them to); `@AnyUser` excludes them, so they reach only `/booking` routes.
+
 Same-city orders reuse the trip state machine with the same states; a same-city trip simply passes
 through them in minutes. Consignment-note issue becomes a per-service-type setting, because an
 operator may sell same-city vehicle hire without a consignment note (Compliance §2.2).

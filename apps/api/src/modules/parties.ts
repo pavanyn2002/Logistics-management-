@@ -184,17 +184,30 @@ export class PartiesService {
   async exportData(id: string) {
     const party = await this.prisma.party.findUnique({ where: { id }, include: { documents: true, consents: true, vehicles: true } });
     if (!party) throw notFound('Party');
-    const [driverTrips, supplyTrips] = await Promise.all([
+    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits] = await Promise.all([
       this.prisma.trip.findMany({ where: { driverId: id }, select: { tripNo: true, status: true, plannedStartAt: true, plannedEndAt: true } }),
       this.prisma.trip.findMany({ where: { supplierId: id }, select: { tripNo: true, status: true, hirePricePaise: true } }),
+      this.prisma.user.findMany({ where: { partyId: id }, select: { name: true, phone: true, email: true, role: true, active: true, createdAt: true } }),
+      this.prisma.order.findMany({
+        where: { customerId: id },
+        select: {
+          orderNo: true, status: true, channel: true, createdAt: true, reportingAt: true, pricePaise: true, paymentMode: true,
+          pickupName: true, pickupAddress: true, pickupLat: true, pickupLng: true, dropName: true, dropAddress: true, dropLat: true, dropLng: true,
+          consigneePhone: true, material: true, notes: true,
+        },
+      }),
+      this.prisma.cashCollection.findMany({ where: { driverId: id }, select: { amountPaise: true, outstandingPaise: true, collectedAt: true, trip: { select: { tripNo: true } } } }),
+      this.prisma.cashDeposit.findMany({ where: { driverId: id }, select: { amountPaise: true, mode: true, reference: true, createdAt: true } }),
     ]);
-    return { party: presentParty(party), driverTrips, supplyTrips };
+    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits };
   }
 
   /** Erasure request: blank personal details but keep the financial and transport records the law requires. */
   async anonymise(id: string) {
     const active = await this.prisma.trip.count({ where: { OR: [{ driverId: id }, { supplierId: id }], status: { in: [...ACTIVE_TRIP_STATUSES, 'POD_SUBMITTED', 'POD_VERIFIED'] } } });
     if (active > 0) throw new DomainError('HAS_OPEN_TRIPS', 'Cannot erase while trips are open or unsettled');
+    const openOrders = await this.prisma.order.count({ where: { customerId: id, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } } });
+    if (openOrders > 0) throw new DomainError('HAS_OPEN_ORDERS', 'Cannot erase a customer while their orders are open; cancel or finish them first');
     return this.prisma.$transaction(async (tx) => {
       const users = await tx.user.findMany({ where: { partyId: id }, select: { id: true } });
       await tx.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
@@ -202,6 +215,10 @@ export class PartiesService {
       await tx.consent.updateMany({ where: { partyId: id, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
       // A platform that booked on this customer's account stops working too.
       await tx.apiClient.updateMany({ where: { customerId: id }, data: { active: false } });
+      // Quotes not booked hold where the person was going; booked orders keep the addresses the transport record needs,
+      // but lose the receiver's number and free-text notes.
+      await tx.quote.deleteMany({ where: { customerId: id, orderId: null } });
+      await tx.order.updateMany({ where: { customerId: id }, data: { consigneePhone: null, notes: null } });
       const party = await tx.party.update({
         where: { id },
         data: {

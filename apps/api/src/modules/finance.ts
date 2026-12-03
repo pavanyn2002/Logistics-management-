@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ChargeEffect, ChargeSide, PaymentMode, Prisma, Role, TripStatus } from '@prisma/client';
+import { ChargeEffect, ChargeSide, Order, Party, PaymentMode, Prisma, Role, TripStatus } from '@prisma/client';
 import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
@@ -9,7 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { financialYear, financialYearBounds, seriesNumber } from '../domain/eway';
 import { TdsReason, computeSettlement } from '../domain/money';
 import type { AppSettings } from '../domain/settings';
-import { computeInvoiceTax } from '../domain/tax';
+import { invoiceTaxFor } from '../domain/tax';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
@@ -41,6 +41,11 @@ class LedgerQuery extends PageQuery {
   @IsOptional() @IsUUID() partyId?: string;
   @IsOptional() @IsUUID() tripId?: string;
   @IsOptional() @IsString() @MaxLength(80) account?: string;
+}
+
+/** Serialises everything that changes what one driver holds in cash: deposits and settlement netting. */
+export async function lockDriverCash(tx: Tx, driverId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'driver-cash:' + driverId}))`;
 }
 
 /** The section a deduction (or its absence) falls under, printed on the settlement statement (PRD TAX-2). */
@@ -163,9 +168,10 @@ export class FinanceService {
     const settings = await this.settings.get();
     const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId }, include: { supplier: true } });
     const now = new Date();
-    const [charges, adv] = await Promise.all([
+    const [charges, adv, cash] = await Promise.all([
       tx.tripCharge.findMany({ where: { tripId, side: 'SUPPLIER' } }),
       tx.advance.aggregate({ where: { tripId }, _sum: { amountPaise: true } }),
+      tx.cashCollection.findUnique({ where: { tripId }, select: { outstandingPaise: true } }),
     ]);
     const sum = (effect: ChargeEffect) => charges.filter((c) => c.effect === effect).reduce((s, c) => s + c.amountPaise, 0);
     const r = computeSettlement({
@@ -176,13 +182,20 @@ export class FinanceService {
         thresholds: { perPaymentPaise: settings.tds.perPaymentThresholdPaise, annualPaise: settings.tds.annualThresholdPaise },
         history: await this.tdsHistory(tx, trip.supplierId, now),
       },
+      cashHeldPaise: cash?.outstandingPaise ?? 0,
     });
     const data = {
       hirePaise: r.hirePaise, additionsPaise: r.additionsPaise, deductionsPaise: r.deductionsPaise, advancesPaise: r.advancesPaise,
       grossPaise: r.grossPaise, tdsRateBps: r.tdsRateBps, tdsPaise: r.tdsPaise, tdsTaxedPaise: r.tdsTaxedPaise, tdsCatchUpPaise: r.tdsCatchUpPaise,
-      tdsReason: r.tdsReason, tdsSection: tdsSection(r.tdsReason, settings.tds), netPayablePaise: r.netPayablePaise,
+      tdsReason: r.tdsReason, tdsSection: tdsSection(r.tdsReason, settings.tds), cashNettedPaise: r.cashNettedPaise, netPayablePaise: r.netPayablePaise,
     };
     return tx.settlement.upsert({ where: { tripId }, create: { tripId, supplierId: trip.supplierId, createdById, ...data }, update: data });
+  }
+
+  /** Works a draft settlement out again after something it depends on changed (cash collected or deposited). */
+  async refreshSettlement(tx: Tx, tripId: string) {
+    const s = await tx.settlement.findUnique({ where: { tripId }, select: { status: true, createdById: true } });
+    if (s?.status === 'DRAFT') await this.recompute(tx, tripId, s.createdById);
   }
 
   async buildSettlement(tripId: string, user: AuthUser) {
@@ -198,15 +211,17 @@ export class FinanceService {
 
   /**
    * Approval fixes the TDS: it is worked out again here, under a lock on the payee, against the year's approved
-   * settlements, so two approvals at once cannot both stay under a threshold that together they cross.
+   * settlements, so two approvals at once cannot both stay under a threshold that together they cross. The driver's
+   * cash from the trip is netted under the driver's cash lock, so a deposit at the same moment cannot count it twice.
    */
   async approveSettlement(id: string, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
-      const found = await tx.settlement.findUnique({ where: { id }, select: { tripId: true, supplierId: true, createdById: true } });
+      const found = await tx.settlement.findUnique({ where: { id }, select: { tripId: true, supplierId: true, createdById: true, trip: { select: { driverId: true } } } });
       if (!found) throw notFound('Settlement');
       if (found.createdById === user.id) throw new DomainError('MAKER_CHECKER', 'A settlement must be approved by someone other than the person who prepared it', 403);
       await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${found.tripId} FOR UPDATE`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tds:' + found.supplierId}))`;
+      await lockDriverCash(tx, found.trip.driverId);
       const current = await tx.settlement.findUniqueOrThrow({ where: { id }, select: { status: true } });
       if (current.status !== 'DRAFT') throw new DomainError('NOT_DRAFT', `Settlement is ${current.status}`, 409);
       await this.recompute(tx, found.tripId, found.createdById);
@@ -218,12 +233,32 @@ export class FinanceService {
         { account: 'HIRE_COST', debit: gross },
         { account: 'TDS_PAYABLE', partyId: s.supplierId, credit: s.tdsPaise },
         { account: 'ADVANCE_TO_SUPPLIER', partyId: s.supplierId, credit: s.advancesPaise },
+        { account: 'DRIVER_CASH', partyId: s.trip.driverId, credit: s.cashNettedPaise },
         s.netPayablePaise >= 0
           ? { account: 'SUPPLIER_PAYABLE', partyId: s.supplierId, credit: s.netPayablePaise }
           : { account: 'SUPPLIER_RECOVERABLE', partyId: s.supplierId, debit: -s.netPayablePaise },
       ]);
+      if (s.cashNettedPaise > 0) {
+        const taken = await tx.cashCollection.updateMany({
+          where: { tripId: s.tripId, outstandingPaise: { gte: s.cashNettedPaise } },
+          data: { outstandingPaise: { decrement: s.cashNettedPaise } },
+        });
+        if (taken.count !== 1) throw new Error(`Cash netted on ${s.trip.tripNo} is no longer held`);
+      }
       return tx.settlement.findUnique({ where: { id } });
     });
+  }
+
+  /**
+   * What the customer's invoice for the trip comes to, or would if raised now: the price, customer charges (waiting,
+   * tolls) and GST under the order's tax mode. A cash order's driver collects this.
+   */
+  async invoiceFigures(db: Tx | PrismaService, trip: { id: string; customerPricePaise: number; order: { taxMode: Order['taxMode']; customer: Pick<Party, 'gstMode' | 'stateCode'> } }) {
+    const settings = await this.settings.get();
+    const charges = await db.tripCharge.aggregate({ where: { tripId: trip.id, side: 'CUSTOMER', effect: 'ADD' }, _sum: { amountPaise: true } });
+    const chargesPaise = charges._sum.amountPaise ?? 0;
+    const taxablePaise = trip.customerPricePaise + chargesPaise;
+    return { chargesPaise, taxablePaise, gst: invoiceTaxFor(settings, trip.order.customer, trip.order.taxMode, taxablePaise) };
   }
 
   async paySettlement(id: string, dto: PaidDto, user: AuthUser) {
@@ -245,28 +280,24 @@ export class FinanceService {
   }
 
   async createInvoice(tripId: string, user: AuthUser) {
-    const settings = await this.settings.get();
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
-      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { invoice: true, order: { include: { customer: true } } } });
+      const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { invoice: true, cashCollection: true, order: { include: { customer: true } } } });
       if (!trip) throw notFound('Trip');
       if (trip.invoice) throw new DomainError('INVOICE_EXISTS', `Invoice ${trip.invoice.invoiceNo} already exists for this trip`, 409);
       if (trip.status !== 'POD_VERIFIED' && trip.status !== 'SETTLED') throw new DomainError('POD_NOT_VERIFIED', 'An invoice can be raised once the POD is verified', 409);
       const customer = trip.order.customer;
-      const charges = await tx.tripCharge.aggregate({ where: { tripId, side: 'CUSTOMER', effect: 'ADD' }, _sum: { amountPaise: true } });
-      const chargesPaise = charges._sum.amountPaise ?? 0;
-      const taxablePaise = trip.customerPricePaise + chargesPaise;
       // The order's tax mode, fixed when it was created (PRD TAX-1), decides the GST.
-      const gst = computeInvoiceTax({
-        taxablePaise, taxMode: trip.order.taxMode, customerGstMode: customer.gstMode, gtaForwardRateBps: settings.gst.forwardRateBps,
-        deliveryRateBps: settings.gst.deliveryRateBps, ourStateCode: settings.company.stateCode, customerStateCode: customer.stateCode,
-      });
+      const { chargesPaise, taxablePaise, gst } = await this.invoiceFigures(tx, trip);
       const fy = financialYear(new Date());
       const invoiceNo = seriesNumber('INV', fy, await this.prisma.nextCounter(tx, `INV/${fy}`));
+      // Cash the driver collected was received against this invoice already (PRD PAY-1).
+      const paidInCash = (trip.cashCollection?.amountPaise ?? 0) >= gst.totalPaise;
       const invoice = await tx.invoice.create({
         data: {
           invoiceNo, tripId, customerId: customer.id, freightPaise: trip.customerPricePaise, chargesPaise, taxablePaise,
           taxMode: trip.order.taxMode, gstMode: gst.gstMode, gstRateBps: gst.rateBps, cgstPaise: gst.cgstPaise, sgstPaise: gst.sgstPaise, igstPaise: gst.igstPaise, totalPaise: gst.totalPaise, createdById: user.id,
+          ...(paidInCash ? { status: 'PAID' as const, paidAt: new Date() } : {}),
         },
       });
       await this.post(tx, tripId, `Invoice ${invoiceNo}`, [
@@ -285,9 +316,12 @@ export class FinanceService {
       if (!inv) throw notFound('Invoice');
       const claimed = await tx.invoice.updateMany({ where: { id, status: 'ISSUED' }, data: { status: 'PAID', paidAt: new Date() } });
       if (claimed.count !== 1) throw new DomainError('NOT_ISSUED', `Invoice is ${inv.status}`, 409);
+      // Part paid in cash to the driver: only the rest comes in now.
+      const cash = await tx.cashCollection.findUnique({ where: { tripId: inv.tripId }, select: { amountPaise: true } });
+      const due = Math.max(0, inv.totalPaise - (cash?.amountPaise ?? 0));
       await this.post(tx, inv.tripId, `Receipt for ${inv.invoiceNo} (${dto.reference})`, [
-        { account: 'BANK', debit: inv.totalPaise },
-        { account: 'CUSTOMER_RECEIVABLE', partyId: inv.customerId, credit: inv.totalPaise },
+        { account: 'BANK', debit: due },
+        { account: 'CUSTOMER_RECEIVABLE', partyId: inv.customerId, credit: due },
       ]);
       return tx.invoice.findUnique({ where: { id } });
     });

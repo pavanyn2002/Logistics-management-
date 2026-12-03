@@ -1,5 +1,6 @@
 import type { GstMode } from '@prisma/client';
 import { GstResult, computeGst } from './money';
+import type { AppSettings } from './settings';
 
 /**
  * How an order is taxed (PRD TAX-1), chosen per service type by the client's accountant and fixed on the order when it
@@ -22,6 +23,19 @@ export interface InvoiceTaxInput {
   deliveryRateBps: number;
   ourStateCode: string;
   customerStateCode: string | null;
+}
+
+/** The GST an invoice to this customer would carry, from the install's settings. */
+export function invoiceTaxFor(
+  settings: Pick<AppSettings, 'gst' | 'company'>,
+  customer: { gstMode: GstMode; stateCode: string | null },
+  taxMode: TaxModeCode,
+  taxablePaise: number,
+) {
+  return computeInvoiceTax({
+    taxablePaise, taxMode, customerGstMode: customer.gstMode, gtaForwardRateBps: settings.gst.forwardRateBps,
+    deliveryRateBps: settings.gst.deliveryRateBps, ourStateCode: settings.company.stateCode, customerStateCode: customer.stateCode,
+  });
 }
 
 /** The GST on an invoice, and the charge it was raised under (null when exempt). */

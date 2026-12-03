@@ -1,0 +1,109 @@
+# Customer booking API
+
+The API behind the customer booking app (PRD BKG-1, BKG-2, BKG-5, BKG-6; task L5, 3 Dec 2026). The app itself is
+task L10. All paths are under `/api/v1`. Money is in paise. Errors use the usual body `{code, message, details?}`.
+
+The whole API is off until an admin turns on the booking channel (`PUT /settings/channels`
+`{"value": {"bookingEnabled": true}}`); until then every call is refused with `403 CHANNEL_CLOSED`. Which same-city
+service types it sells follows `serviceTypes`, and its prices follow `channelPricing.booking` (the fare engine by
+default).
+
+## Signing in
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /booking/auth/otp/request` | `{phone}` | `{sent: true}`. A six-digit code goes by SMS, valid 5 minutes. |
+| `POST /booking/auth/otp/verify` | `{phone, code, name?, termsVersion?, language?}` | `{accessToken, refreshToken, expiresIn, user}` |
+
+- A number the platform has not seen becomes an **individual customer account** on its first sign-in. It must send
+  `termsVersion`, the version of the terms and privacy notice the person accepted in the app; without it the answer
+  is `400 TERMS_REQUIRED` and the code is not used up, so the app can ask and send it again. The acceptance is kept
+  as a consent record.
+- The answer to a request is the same whether or not the number is known. A number that belongs to a driver,
+  supplier or staff login cannot book; its owner gets an SMS saying so, and verifying fails.
+- Wrong, expired or used codes give `401 INVALID_CREDENTIALS`; five wrong tries end the code. Requests are limited
+  to 3 per number per 10 minutes, and per address.
+- Sessions renew and end with the usual `POST /auth/refresh` and `POST /auth/logout`. The access token lasts 15
+  minutes.
+- A booking login reaches only the `/booking` routes; every other route answers `403`.
+
+## Company accounts
+
+Staff (admin, operations) give the people of a business customer their own booking logins:
+
+| Call | Body |
+|---|---|
+| `POST /parties/:id/booking-users` | `{phone, name}` |
+| `GET /parties/:id/booking-users` | |
+| `POST /parties/:id/booking-users/:userId/remove` | |
+
+A linked number signs in with a code like anyone else, with no terms step, and books on the company account at the
+company's GST set-up (reverse charge where it is registered for it). A number that signed up on its own moves to the
+company and is signed out; its earlier bookings stay with its own account. Staff and partner numbers are refused
+(`409 PHONE_IN_USE`). Removing a login frees the number.
+
+## Profile and catalogue
+
+- `GET /booking/me`: `{id, name, phone, account: {id, name, kind, status}}`.
+- `PATCH /booking/me` `{name}`: an individual's account takes the new name too; a company's keeps its own.
+- `GET /booking/vehicle-types?serviceType=CITY_ON_DEMAND`: the types offered, with payload, body size and
+  `photoPath` (public, e.g. `/vehicle-types/TATA_ACE/photo`).
+
+## Quotes
+
+`POST /booking/quotes`:
+
+| Field | Required | Notes |
+|---|---|---|
+| `serviceType` | yes | `CITY_ON_DEMAND` or `CITY_SCHEDULED`; intercity is refused with `SAME_CITY_ONLY`. |
+| `pickupLat`, `pickupLng`, `dropLat`, `dropLng` | yes | From the map. The fare is worked out from them; the app cannot send a distance. |
+| `pickupPincode`, `dropPincode` | no | Used where a city's zones are PIN codes. |
+| `weightKg` | yes | |
+| `vehicleType` | no | Without it, the smallest type that can carry the weight and has a fare. |
+| `helpers` | no | 0–6. |
+| `pickupAt` | no | When the vehicle should arrive; defaults to now. |
+
+The answer is the platform quote (`quoteId`, `expiresAt`, `vehicleType`, `pricePaise`, `lines`, `estimated`,
+`distanceKm`, `durationMin`; see `docs/PLATFORM_API.md`) plus `city`, `taxPaise`, `totalPayablePaise` (what the
+customer pays, GST included) and `paymentMode: "CASH"`. Refusals: `NOT_SERVICEABLE`, `NO_RATE`, `PICKUP_IN_PAST`,
+`OVER_CAPACITY`, `VEHICLE_NOT_OFFERED`, `SERVICE_TYPE_DISABLED`, `CUSTOMER_INACTIVE`.
+
+## Booking
+
+`POST /booking/orders` books on a quote: the trip (service, vehicle, both ends, weight, helpers, time) is the
+quote's, so it cannot differ from what was priced. The body adds the details:
+
+`{quoteId, pickupName, pickupAddress, dropName, dropAddress, consigneePhone?, material, packages?, notes?}`
+
+`consigneePhone` is who receives the goods; they get the delivery code. The booking is paid in cash to the driver.
+Refusals: `404` (not your quote, or a quote asked for elsewhere), `409 QUOTE_USED`, `422 QUOTE_EXPIRED`.
+
+The booking as the customer sees it: id, number, status, service and vehicle type, `pricePaise` and its `lines`,
+`paymentMode`, both ends, goods, times, and once a vehicle is assigned `trip: {tripNo, status, vehicleRegNo,
+driverName, trackingUrl}`. It never carries the hire price, the supplier or the driver's number.
+
+- `GET /booking/orders?status=&page=&pageSize=`: the account's bookings, newest first.
+- `GET /booking/orders/:id`.
+- `POST /booking/orders/:id/cancel`: free while no vehicle is assigned (`cancellationFeePaise: 0`; fees come with
+  FARE-5). After that, `409 NOT_CANCELLABLE` asks the customer to call. Cancelling twice is fine.
+- `GET /booking/orders/:id/receipt`: `kind: "INVOICE"` with the tax invoice once it is raised, otherwise
+  `kind: "PROVISIONAL"` with what it will come to; both show `paidInCashPaise`. A cancelled booking has none
+  (`409 NO_RECEIPT`).
+
+## Cash (PRD PAY-1)
+
+Cash orders come from the booking app, and staff can mark a console order `paymentMode: "CASH"`.
+
+| Call | Who | What |
+|---|---|---|
+| `GET /trips/:id/cash` | the trip's driver or supplier, staff | `{paymentMode, toCollectPaise, collection}`: the invoice amount, tax included. |
+| `POST /trips/:id/cash` `{amountPaise}` | the trip's driver, staff | Records the cash, once, from loading until the POD is verified and before the invoice. No more than is due. |
+| `GET /cash/me` | a driver | Cash held, the limit, open collections, recent deposits. |
+| `GET /cash/drivers`, `GET /cash/drivers/:id` | admin, operations, finance | Drivers holding cash, most first; one driver's position. |
+| `POST /cash/deposits` `{driverId, amountPaise, mode, reference?}` | admin, finance | Cash handed over (`CASH`, `BANK` or `UPI`), applied to the oldest collections; never more than is held. |
+
+The driver owes the cash to the operator (ledger account `DRIVER_CASH`). When the trip's settlement is approved, the
+cash still held from that trip is taken off the payment, up to what is left to pay; the rest stays with the driver
+until deposited. The invoice of a trip whose cash covers it is raised as paid; a part-cash invoice takes only the
+rest when it is paid. A driver holding at least `cash.driverCashLimitPaise` (₹10,000 by default) gets no new cash
+orders (`422 CASH_LIMIT`) until they deposit.

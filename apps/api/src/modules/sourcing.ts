@@ -9,6 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../domain/compliance';
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
+import { driverCashHeld } from './cash';
 import { FaresService } from './fares';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
@@ -156,6 +157,12 @@ export class SourcingService {
       if (vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
       if (vehicleBusy) throw new DomainError('VEHICLE_BUSY', `Vehicle is already on trip ${vehicleBusy.tripNo}`, 409);
       if (driverBusy) throw new DomainError('DRIVER_BUSY', `Driver is already on trip ${driverBusy.tripNo}`, 409);
+      if (order.paymentMode === 'CASH') {
+        // A driver holding too much of the operator's cash takes no more cash orders until they deposit (PRD PAY-1).
+        const held = await driverCashHeld(db, dto.driverId);
+        const limit = settings.cash.driverCashLimitPaise;
+        if (held >= limit) throw new DomainError('CASH_LIMIT', `This driver holds ${held} paise in cash, at or over the limit of ${limit}; take a deposit before giving them a cash order`);
+      }
 
       const plannedEndAt = this.plannedEnd(order, dto.plannedEndAt);
       if (plannedEndAt <= order.reportingAt) throw new DomainError('BAD_DATES', 'Planned end must be after the reporting time', 400);

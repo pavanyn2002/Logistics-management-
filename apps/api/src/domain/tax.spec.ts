@@ -1,4 +1,14 @@
-import { TaxModeCode, computeInvoiceTax } from './tax';
+import { DEFAULT_SETTINGS } from './settings';
+import { TaxModeCode, computeInvoiceTax, invoiceTaxFor } from './tax';
+
+describe('invoice tax from the settings', () => {
+  it('uses the GTA and delivery rates and the company state', () => {
+    const s = { ...DEFAULT_SETTINGS, company: { ...DEFAULT_SETTINGS.company, stateCode: '29' }, gst: { forwardRateBps: 1800, deliveryRateBps: 500 } };
+    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '29' }, 'GTA', 1_000_00)).toMatchObject({ rateBps: 1800, cgstPaise: 90_00, sgstPaise: 90_00, totalPaise: 1_180_00 });
+    expect(invoiceTaxFor(s, { gstMode: 'FORWARD', stateCode: '27' }, 'DELIVERY', 1_000_00)).toMatchObject({ rateBps: 500, igstPaise: 50_00, totalPaise: 1_050_00 });
+    expect(invoiceTaxFor(s, { gstMode: 'RCM', stateCode: '29' }, 'GTA', 1_000_00).totalPaise).toBe(1_000_00);
+  });
+});
 
 const base = { taxablePaise: 10_000_00, customerGstMode: 'RCM' as const, gtaForwardRateBps: 500, deliveryRateBps: 500, ourStateCode: '29', customerStateCode: '29' };
 

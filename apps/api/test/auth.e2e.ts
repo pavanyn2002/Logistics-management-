@@ -122,6 +122,13 @@ describe('authentication and access control', () => {
     await ctx.api().post('/auth/otp/request', { phone: driver.phone }).set('X-Forwarded-For', ip(50)).expect(429);
   });
 
+  it('counts a number the same however it is written, so reformatting it does not escape the limit', async () => {
+    const driver = await world.ownerDriver();
+    const forms = [driver.phone, `+91 ${driver.phone}`, `0${driver.phone}`];
+    for (const [i, p] of forms.entries()) await ctx.api().post('/auth/otp/request', { phone: p }).set('X-Forwarded-For', ip(60 + i)).expect(200);
+    await ctx.api().post('/auth/otp/request', { phone: `91-${driver.phone}` }).set('X-Forwarded-For', ip(70)).expect(429);
+  });
+
   it('a code stops working after five wrong guesses', async () => {
     const driver = await world.ownerDriver();
     const req = await ctx.api().post('/auth/otp/request', { phone: driver.phone });

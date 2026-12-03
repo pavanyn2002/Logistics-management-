@@ -249,6 +249,23 @@ describe('money', () => {
     expect(s.netPayablePaise).toBeLessThan(0);
   });
 
+  it('nets the cash a driver holds against what is left to pay, never more (PAY-1)', () => {
+    const base = { hirePaise: 10_000_00, additionsPaise: 0, deductionsPaise: 0, advancesPaise: 2_000_00, tds: tds() };
+    const some = computeSettlement({ ...base, cashHeldPaise: 3_000_00 });
+    expect(some.cashNettedPaise).toBe(3_000_00);
+    expect(some.netPayablePaise).toBe(10_000_00 - 100_00 - 2_000_00 - 3_000_00);
+    expect(some.grossPaise).toBe(some.tdsPaise + some.advancesPaise + some.cashNettedPaise + some.netPayablePaise);
+    // More cash than is left to pay: the rest stays with the driver to deposit; nothing becomes recoverable.
+    const more = computeSettlement({ ...base, cashHeldPaise: 50_000_00 });
+    expect(more.cashNettedPaise).toBe(10_000_00 - 100_00 - 2_000_00);
+    expect(more.netPayablePaise).toBe(0);
+    // Already recoverable before cash: no cash is netted.
+    const owed = computeSettlement({ ...base, advancesPaise: 12_000_00, cashHeldPaise: 1_000_00 });
+    expect(owed.cashNettedPaise).toBe(0);
+    expect(owed.netPayablePaise).toBeLessThan(0);
+    expect(computeSettlement(base).cashNettedPaise).toBe(0);
+  });
+
   it('never produces a negative gross', () => {
     const s = computeSettlement({ hirePaise: 1_000_00, additionsPaise: 0, deductionsPaise: 5_000_00, advancesPaise: 0, tds: tds() });
     expect(s.grossPaise).toBe(0);
@@ -259,8 +276,9 @@ describe('money', () => {
     let seed = 42;
     const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
     for (let i = 0; i < 500; i++) {
-      const s = computeSettlement({ hirePaise: rnd(90_000_00) + 1, additionsPaise: rnd(5_000_00), deductionsPaise: rnd(5_000_00), advancesPaise: rnd(50_000_00), tds: tds({ category: i % 2 ? 'OTHER' : 'INDIVIDUAL_HUF', hasPan: i % 7 !== 0 }) });
-      expect(s.grossPaise).toBe(s.tdsPaise + s.advancesPaise + s.netPayablePaise);
+      const s = computeSettlement({ hirePaise: rnd(90_000_00) + 1, additionsPaise: rnd(5_000_00), deductionsPaise: rnd(5_000_00), advancesPaise: rnd(50_000_00), tds: tds({ category: i % 2 ? 'OTHER' : 'INDIVIDUAL_HUF', hasPan: i % 7 !== 0 }), cashHeldPaise: rnd(20_000_00) });
+      expect(s.grossPaise).toBe(s.tdsPaise + s.advancesPaise + s.cashNettedPaise + s.netPayablePaise);
+      expect(s.cashNettedPaise).toBeGreaterThanOrEqual(0);
       expect(Number.isInteger(s.tdsPaise)).toBe(true);
     }
   });

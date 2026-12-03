@@ -308,9 +308,10 @@ export class FaresService {
    * The quote an order books on, if it may: the same customer and platform, unused, unexpired, for the same trip,
    * reporting within the tolerance of the quoted pickup time and on the same side of the night window. The order claims it with `claimQuote` in its own transaction.
    */
-  async checkQuote(quoteId: string, who: { customerId: string; apiClientId: string | null }, terms: QuoteTerms, reportingAt: Date): Promise<Quote> {
+  async checkQuote(quoteId: string, who: { customerId: string; apiClientId: string | null; channel: OrderChannel }, terms: QuoteTerms, reportingAt: Date): Promise<Quote> {
     const quote = await this.prisma.quote.findUnique({ where: { id: quoteId } });
-    if (!quote || quote.customerId !== who.customerId || (quote.apiClientId ?? null) !== who.apiClientId) throw notFound('Quote');
+    // A quote books only through the channel that asked for it: each channel has its own pricing rule.
+    if (!quote || quote.customerId !== who.customerId || (quote.apiClientId ?? null) !== who.apiClientId || quote.channel !== who.channel) throw notFound('Quote');
     if (quote.orderId) throw conflict('QUOTE_USED', 'That quote has already been booked; ask for a new one');
     if (quote.expiresAt <= new Date()) throw new DomainError('QUOTE_EXPIRED', 'That quote has expired; ask for a new one');
     const quoted = quote.terms as Record<string, unknown>;

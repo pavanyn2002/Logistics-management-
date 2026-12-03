@@ -35,7 +35,8 @@ export class OtpService {
     return this.config.otpDevEcho ? code : undefined;
   }
 
-  async verify(phone: string, purpose: OtpPurpose, refId: string, code: string): Promise<boolean> {
+  /** `consume: false` checks the code (a wrong one still counts as a try) and leaves it usable. */
+  async verify(phone: string, purpose: OtpPurpose, refId: string, code: string, opts: { consume?: boolean } = {}): Promise<boolean> {
     const challenge = await this.prisma.otpChallenge.findFirst({
       where: { phone, purpose, refId, consumedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
@@ -46,6 +47,7 @@ export class OtpService {
       await this.prisma.otpChallenge.update({ where: { id: challenge.id }, data: { attempts: { increment: 1 } } });
       return false;
     }
+    if (opts.consume === false) return true;
     // Consume atomically so one code cannot be used twice by parallel requests.
     const consumed = await this.prisma.otpChallenge.updateMany({ where: { id: challenge.id, consumedAt: null }, data: { consumedAt: new Date() } });
     return consumed.count === 1;
@@ -121,7 +123,8 @@ export class AuthService {
     const phone = normalisePhone(rawPhone);
     if (!phone) throw this.invalid();
     const user = await this.prisma.user.findUnique({ where: { phone } });
-    if (!user || !user.active) throw this.invalid();
+    // Booking customers sign in through /booking/auth, with codes of their own.
+    if (!user || !user.active || (user.role !== Role.DRIVER && user.role !== Role.SUPPLIER)) throw this.invalid();
     if (!(await this.otp.verify(phone, 'LOGIN', '', code))) throw this.invalid();
     return this.issueTokens(user);
   }

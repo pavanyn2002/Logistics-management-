@@ -68,10 +68,10 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 
 | PRD ID | Requirement | Status | Proof / what is missing |
 |---|---|---|---|
-| CHN-1 | Channels switched on or off in admin | Partial | `platform.e2e` "refuses orders while the API channel is closed", "marks staff orders as console orders and can be switched off"; `channels.spec`. Console and API work; the booking and upload switches exist but those channels are not built yet (L5, CHN-7). No admin screen yet (L11). |
+| CHN-1 | Channels switched on or off in admin | Partial | `platform.e2e` "refuses orders while the API channel is closed", "marks staff orders as console orders and can be switched off"; `channels.spec`. Console, API and booking (L5) work; the upload switch exists but that channel is not built yet (CHN-7). No admin screen yet (L11). |
 | CHN-2 | Channel, platform and external reference on every order; idempotent create | Done | `platform.e2e` "returns the same order when a request is repeated", "refuses a different order that reuses a reference", "creates exactly one order when the same request arrives twice at once" |
 | CHN-3 | Platform API with per-client hashed keys | Done | `platform.e2e` clients-and-keys and authentication groups (11 tests); `docs/PLATFORM_API.md`. No admin screen yet (L11). |
-| CHN-5 | Per-channel rules | Partial | Pricing part done (L4): `channelPricing` setting per channel, rate card, fare engine, or rate card then fare engine; intercity always on the rate card (`channels.spec`, `fares.e2e` "follows the channel rule…"). Which service types, vehicle types and payment modes each channel may book are not built yet (L5). No admin screen (L11). |
+| CHN-5 | Per-channel rules | Partial | Pricing part done (L4): `channelPricing` setting per channel, rate card, fare engine, or rate card then fare engine; intercity always on the rate card (`channels.spec`, `fares.e2e` "follows the channel rule…"). The booking channel books same-city service types only, on its own quotes, in cash (L5, `booking.e2e`). Per-channel lists of vehicle types and payment modes are not built: no channel needs them yet. No admin screen (L11). |
 | CHN-3c | Materials marketplace connected (task L13) | Done (in the fork) | `materials-commerce-platform-logistics` `logistics-platform.test.ts` (26) and `logistics-platform.contract.test.ts` (live run, 2 Dec 2026), and `scripts/smoke-logistics-platform.ts`: a marketplace order on the running materials stack quoted, booked, driven by an owner-driver with a POD photo and delivered by poll on this API (2 Dec 2026, 8/8 steps). Polling until webhooks (L2). |
 | CHN-3b | What a marketplace adapter needs (task L1b): serviceability and quotes by PIN code, status events, proof of delivery, safe repeated cancel | Done | `platform.e2e` "adapter support" group (6 tests); `service-area.spec`; `docs/PLATFORM_API.md`. Serviceability and quotes now answer from cities and zones (L3). |
 | SVC-1 | Service type on each order, enabled per install | Partial | `platform.e2e` "refuses a service type the install does not sell"; `channels.spec`. The type is recorded and gated, and same-city orders are checked against zones (L3); fares and dispatch are L4–L8. |
@@ -82,6 +82,11 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | FARE-3 | Contract customers keep rate cards; the channel rule picks the pricing (task L4) | Done | as CHN-5 |
 | FARE-4 | Driver earning rule per vehicle type; commission recorded and settled (task L4) | Done | `fares.spec` driverEarning; `fares.e2e` "pays the driver from the earning rule when staff leave the hire price empty": share or fixed plus per km fills the hire price, the trip records the rule, P&L margin is the commission, settlement posts the hire cost as before. |
 | TAX-1 | Tax mode per service type, fixed on the order; invoices follow it (task L4) | Done | `tax.spec`; `tax.e2e` "fixes the mode on the order when it is created…": GTA (customer's reverse or forward charge, 5% or 18%), delivery service 5% forward, exempt hire. Only GTA orders get a consignment note. Cancellation fees (FARE-5, P1) will take the order's mode when built. ⚠ The CA must confirm each client's choice. |
+| BKG-1 | Customer accounts by mobile OTP; staff link business customers' logins (task L5) | Done | `booking.e2e` "signing in" group: new number becomes an individual customer once the terms are accepted (consent kept), sign-in again, partner numbers refused with an SMS to their owner, partner and booking codes kept apart, customer tokens refused on every non-booking route; "lets staff give a company customer booking logins…". API in `docs/BOOKING_API.md`; the app is L10. |
+| BKG-2 | Book: quote, then book on it (task L5) | Done | `booking.e2e` "quotes with the GST to pay, books on the quote in cash…": same-city only, outside zones refused, no distance from the app, the trip copied from the quote, quote used once, others' and console quotes refused, channel switch. |
+| BKG-5 | Booking history and receipt (task L5) | Done | `booking.e2e` "shows a customer only their own bookings…" and the cash-order tests (provisional receipt, then the tax invoice with the cash paid). No PDF yet (release 0 gap). |
+| BKG-6 | Cancel a booking (task L5) | Partial | Free while no vehicle is assigned; after that the customer is asked to call (`booking.e2e`). Cancellation fees are FARE-5 (P1). |
+| PAY-1 | Cash orders and driver cash-in-hand (task L5) | Done | `domain.spec` "nets the cash a driver holds…" and the random settlement identity with cash; `booking.e2e` "cash orders" group: amount to collect, collection once and no more than due, netting at approval, invoice raised as paid, part-cash invoice, deposits never above what is held, cash limit refusing new cash orders, and approval racing two deposits (checked to fail without the deposit lock). |
 | TAX-2 | TDS thresholds and section numbers (task L4) | Done | `domain.spec` "TDS thresholds" (8 tests); `tax.e2e` "takes none up to ₹30,000 a payment, catches up the year…" (including two approvals at once; checked to fail without the lock) and "names the no-PAN and declaration sections…". Fixed at approval; ⚠ section numbers and thresholds are settings to confirm with a CA. |
 
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
@@ -92,7 +97,6 @@ Release 1 (Bengaluru same-city pilot) is planned in `docs/PLAN.md` §0.1, tasks 
 are PRD 0.2 sections 5.14–5.22. In this order; each is one task for the ship-task skill.
 
 1. **L2 — Outbox and signed status webhooks** (CHN-4).
-4. **L5 — Customer booking API, cash orders and driver cash-in-hand** (BKG-1, BKG-2, BKG-5, BKG-6, PAY-1).
 5. **L6 — Driver presence and live positions** (DSP-1).
 6. **L7 — Auto-dispatch and atomic driver acceptance** (DSP-2 to DSP-4; closes SRC-2).
 7. **L8 — Real-time channel** (DSP-5, BKG-4).
@@ -118,6 +122,16 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
   connected (L17); quotes are marked `estimated`. A request with only PIN codes cannot be priced by a fare
   (`DISTANCE_REQUIRED`); the materials adapter sends only PIN codes, so it needs rate-card pricing on the API channel
   (the default) or coordinates added to it.
+- **Booking-app GST for individuals follows the GTA setting** (forward charge at the GTA rate, place of supply the
+  operator's state). ⚠ Whether GTA services to unregistered individuals are taxable, and at what rate, is for the CA;
+  set the tax mode per service type accordingly (`taxModes`).
+- **Booking customers see the driver's name and vehicle number, not the phone number.** Masked calling comes with
+  SMS/voice (L15).
+- **A booking login moved to a company keeps its old account for up to 15 minutes** (until its access token expires).
+- **Booking addresses are free text**, not checked against the quoted map points; the price and the trip come from
+  the points. Drivers should navigate by the points (the app, L10/L12, must show them).
+- **Cash over what is due is refused, and a later tax-rate change could leave cash above the invoice**; the
+  difference would stay as a customer credit on the receivable account, with no refund flow.
 - **TDS on a draft settlement can change at approval**, when it is fixed against the payee's year so far; the
   approver sees the final figures in the approved settlement.
 - **TDS catch-up uses settlements only.** Payments to the same payee outside settlements (none today) would not count
@@ -164,6 +178,11 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 21 | Review of L4 | A client could send real coordinates with `distanceKm: 1` and pay only the base fare; a per-km driver was paid on the same 1 km | A sent distance was trusted ahead of the coordinates | `fares.e2e` "refuses a distance shorter than the straight line…" (`DISTANCE_TOO_SHORT`, quotes and orders) |
 | 22 | Review of L4 | Waiting could be charged twice: once from the fare rule and once by hand | `WAITING` was also a manual charge kind | `fares.e2e` "charges waiting beyond the free minutes once…": a manual `WAITING` charge is refused (400) |
 | 23 | Review of L4 | An intercity platform quote could never be booked (`QUOTE_MISMATCH` on the city every time) | Platform quotes are placed by city zones; intercity orders are not | `fares.e2e` "quotes only same-city trips to a platform…" (`SAME_CITY_ONLY`); the same test covers `PRICE_TOO_LARGE` on a quote (was a server error), and the console quote now respects the console channel switch |
+| 24 | Review of L5 | Cash could be recorded at pickup, where the trip can still be cancelled; the reassigned trip's driver collected again and the first payment was stranded | Collection opened at `AT_PICKUP` | `booking.e2e` "has the driver collect the invoice amount…": refused at `AT_PICKUP` (`TRIP_NOT_COLLECTABLE`), allowed from `LOADED` |
+| 25 | Review of L5 | An agency could read the customer's price (the amount its driver is to collect), and responses carried internal ids | Cash views let the trip's supplier in and returned the whole row | `booking.e2e` "shows the amount to collect to the driver, not to the driver's agency"; collection responses are amount and time only |
+| 26 | Review of L5 | Anyone could tell whether a number had any login (staff and drivers included) from the booking sign-in | `TERMS_REQUIRED` was answered before the code was checked, only for unknown numbers | `booking.e2e` "keeps partner and booking logins apart": a wrong code is 401 for unknown, partner and customer numbers alike |
+| 27 | Review of L5 | A booking login staff removed from a company could keep booking on its account until its access token ran out | Booking routes trusted the account in the token | `booking.e2e` "lets staff give a company customer booking logins…": a removed login gets 401 at once |
+| 28 | Review of L5 | Per-number code limits could be escaped by writing the number differently (`+91 …`, `0…`), letting someone flood a phone with SMS | The limit counted the raw text | `auth.e2e` "counts a number the same however it is written…" (applies to the partner and booking sign-ins) |
 
 ## Gate history
 
@@ -176,4 +195,5 @@ One line per run of `npm run verify` at the end of a task.
 | 2 Dec 2026 | L1b (on `2fa25ef`) | PASSED, 14 of 14 steps | API: 6 new unit tests (`service-area.spec`) and 6 new end-to-end tests (`platform.e2e` adapter-support group). Web unchanged; browser journey passed. Audit clean. |
 | 2 Dec 2026 | L1b review fixes (on `b4edaf7`) | PASSED, 14 of 14 steps | Bug log rows 11–12; 1 new end-to-end test. Materials adapter contract test rerun against this build: passed. |
 | 3 Dec 2026 | L3 (on `4ca7619`) | PASSED, 14 of 14 steps | API: 85 unit tests (20 new in `zones.spec`; the 4 interim service-area tests removed) and 110 end-to-end tests (16 new in `cities.e2e`, 3 new in `platform.e2e`). Run three times: after the build, after bug 13, after the review fixes (bugs 14–18). Web unchanged apart from the order form's vehicle list; browser journey passed. Data migration checked by hand on copies with an L1b service area. Materials adapter tests and its contract test against this build: passed (26). |
+| 3 Dec 2026 | L5 (on `5d22bfa`) | PASSED, 14 of 14 steps | API: 122 unit tests (2 new: cash netting in `domain.spec`, invoice tax from settings in `tax.spec`; settlement identity now includes cash) and 141 end-to-end tests (14 new in `booking.e2e`, 1 in `auth.e2e`). Run twice: after the build, and after the review fixes (bugs 24–28). The driver cash lock on deposits checked by removing it: the race test then fails. Web unchanged; browser journey passed. |
 | 3 Dec 2026 | L4 (on `83cb14a`) | PASSED, 14 of 14 steps | API: 120 unit tests (35 new: `fares.spec`, `tax.spec`, TDS thresholds in `domain.spec`, channel pricing and setting values in `channels.spec`) and 126 end-to-end tests (12 new in `fares.e2e`, 4 in `tax.e2e`; `finance.e2e` recoverable-balance test updated: ₹14,000 is now under the TDS threshold). Run twice: after the build, and after the review fixes (bugs 19–23). The TDS approval lock checked by removing it: the concurrent-approval test then fails. Web: exempt invoices labelled; browser journey passed. |

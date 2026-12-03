@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import { AppConfig, CONFIG } from '../config';
+import { normalisePhone } from './dto';
 import { RedisService } from './redis.service';
 
 export interface RateLimitSpec {
@@ -123,7 +124,9 @@ export class RateLimitGuard implements CanActivate {
       if (spec.by === 'body') {
         const raw = (req.body as Record<string, unknown> | undefined)?.[spec.field ?? ''];
         if (typeof raw !== 'string' || !raw) continue; // validation will reject the request
-        subject = spec.perIp ? `${raw.trim().toLowerCase()}|${ip}` : raw.trim().toLowerCase();
+        // A phone number counts as itself however it is written ("+91 98…", "098…"), or reformatting escapes the limit.
+        const value = spec.field === 'phone' ? (normalisePhone(raw) ?? raw.trim().toLowerCase()) : raw.trim().toLowerCase();
+        subject = spec.perIp ? `${value}|${ip}` : value;
       }
       const { count, ttlSec } = await this.limiter.hit(`${spec.name}:${subject}`, spec.windowSec);
       if (spec.name === 'global') {
