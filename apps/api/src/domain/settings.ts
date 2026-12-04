@@ -1,4 +1,5 @@
 import { LANGUAGES } from './languages';
+import { MAX_ACK_HOURS, MAX_RESOLVE_DAYS } from './helpdesk';
 import { TAX_MODES, type TaxModeCode } from './tax';
 
 /** How a channel prices a same-city order (PRD CHN-5, FARE-3). Intercity orders always use the rate card. */
@@ -115,6 +116,12 @@ export interface AppSettings {
     liabilityFreightMultiple: number; riskRateBps: number; restrictedWords: string[];
     duplicateWindowHours: number; passThroughMaxPaise: number;
   };
+  /**
+   * The customer help desk (PRD CTL-6, SAF-6). A ticket is acknowledged within `ackHours` and resolved within
+   * `resolveDays` of receipt (Consumer Protection (E-Commerce) Rules 2020, r.4(5): at most 48 hours and one month); a
+   * resolved ticket can be reopened for `reopenDays`; a damage or loss claim is made within `claimDays` of delivery.
+   */
+  helpdesk: { ackHours: number; resolveDays: number; reopenDays: number; claimDays: number };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -158,6 +165,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     liabilityFreightMultiple: 10, riskRateBps: 0, restrictedWords: [],
     duplicateWindowHours: 24, passThroughMaxPaise: 1000_00,
   },
+  helpdesk: { ackHours: 48, resolveDays: 30, reopenDays: 14, claimDays: 30 },
 };
 
 /** Settings that are lists of words; every other list setting is a list of numbers. */
@@ -207,6 +215,10 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'bookingRules.riskRateBps': { min: 0, max: 1000 },
   'bookingRules.duplicateWindowHours': { min: 1, max: 168 },
   'bookingRules.passThroughMaxPaise': { min: 0, max: 10_000_00 },
+  'helpdesk.ackHours': { min: 1, max: MAX_ACK_HOURS },
+  'helpdesk.resolveDays': { min: 1, max: MAX_RESOLVE_DAYS },
+  'helpdesk.reopenDays': { min: 0, max: 90 },
+  'helpdesk.claimDays': { min: 1, max: 180 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };

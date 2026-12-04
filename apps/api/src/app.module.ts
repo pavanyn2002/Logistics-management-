@@ -34,6 +34,8 @@ import { SettingsController, SettingsService } from './modules/settings';
 import { SourcingController, SourcingService } from './modules/sourcing';
 import { TripSafeguardsController, TripSafeguardsService } from './modules/trip-safeguards';
 import { BookingRulesController, BookingRulesService } from './modules/booking-rules';
+import { HelpdeskController, HelpdeskService } from './modules/helpdesk';
+import { BookingFilesController } from './modules/documents';
 import { TripsController, TripsService } from './modules/trips';
 import { UsersController } from './modules/users';
 import { VehicleTypesController } from './modules/vehicle-types';
@@ -56,12 +58,14 @@ import { VehiclesController } from './modules/vehicles';
     ConsentTextsController,
     TripSafeguardsController,
     BookingRulesController,
+    HelpdeskController,
+    BookingFilesController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

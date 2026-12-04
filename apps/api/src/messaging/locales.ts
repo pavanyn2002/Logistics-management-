@@ -38,6 +38,10 @@ const hi: Record<TranslatedKind, LocalText> = {
   DELIVERY_HELD: { title: 'डिलीवरी नहीं हो सकी', render: (p) => `ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी: प्राप्तकर्ता उपलब्ध नहीं था। सामान हमारे पास सुरक्षित है; डिलीवरी तय करने के लिए हम आपको कॉल करेंगे।` },
   TRIP_CANCELLED: { title: 'ट्रिप रद्द', render: (p) => `ट्रिप ${p.tripNo} ग्राहक ने रद्द कर दी है। पिकअप पर न जाएं।` },
   DROP_CHANGED: { title: 'ड्रॉप बदला गया', render: (p) => `ट्रिप ${p.tripNo}: ड्रॉप बदलकर ${p.dropName}, ${p.dropAddress} हो गया है। नया रास्ता देखने के लिए ऐप खोलें।` },
+  TICKET_RECEIVED: { title: 'शिकायत मिली', render: (p) => `आपकी शिकायत ${p.ticketNo} हमें मिल गई है। हम 48 घंटे में जवाब देंगे और ${p.days} दिन में इसका समाधान करेंगे।` },
+  TICKET_ACKNOWLEDGED: { title: 'शिकायत पर काम शुरू', render: (p) => `आपकी शिकायत ${p.ticketNo} पर काम हो रहा है।` },
+  TICKET_REPLY: { title: 'आपकी शिकायत का जवाब', render: (p) => `आपकी शिकायत ${p.ticketNo} का जवाब आया है। पढ़ने के लिए ऐप खोलें।` },
+  TICKET_RESOLVED: { title: 'शिकायत का समाधान', render: (p) => `आपकी शिकायत ${p.ticketNo} का समाधान हो गया है। क्या किया गया, ऐप में देखें; संतुष्ट न हों तो वहीं इसे फिर से खोलें।` },
 };
 
 const kn: Record<TranslatedKind, LocalText> = {
@@ -66,6 +70,10 @@ const kn: Record<TranslatedKind, LocalText> = {
   DELIVERY_HELD: { title: 'ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ', render: (p) => `ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ: ಸ್ವೀಕರಿಸುವವರು ಲಭ್ಯವಿರಲಿಲ್ಲ. ಸರಕು ನಮ್ಮ ಬಳಿ ಸುರಕ್ಷಿತವಾಗಿದೆ; ಡೆಲಿವರಿ ಏರ್ಪಡಿಸಲು ನಾವು ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇವೆ.` },
   TRIP_CANCELLED: { title: 'ಟ್ರಿಪ್ ರದ್ದಾಗಿದೆ', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo} ಅನ್ನು ಗ್ರಾಹಕರು ರದ್ದು ಮಾಡಿದ್ದಾರೆ. ಪಿಕಪ್‌ಗೆ ಹೋಗಬೇಡಿ.` },
   DROP_CHANGED: { title: 'ಡ್ರಾಪ್ ಬದಲಾಗಿದೆ', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo}: ಡ್ರಾಪ್ ಅನ್ನು ${p.dropName}, ${p.dropAddress} ಗೆ ಬದಲಾಯಿಸಲಾಗಿದೆ. ಹೊಸ ಮಾರ್ಗಕ್ಕಾಗಿ ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
+  TICKET_RECEIVED: { title: 'ದೂರು ಸ್ವೀಕರಿಸಲಾಗಿದೆ', render: (p) => `ನಿಮ್ಮ ದೂರು ${p.ticketNo} ನಮಗೆ ತಲುಪಿದೆ. 48 ಗಂಟೆಗಳಲ್ಲಿ ಉತ್ತರಿಸುತ್ತೇವೆ ಮತ್ತು ${p.days} ದಿನಗಳಲ್ಲಿ ಪರಿಹರಿಸುತ್ತೇವೆ.` },
+  TICKET_ACKNOWLEDGED: { title: 'ದೂರು ಪರಿಶೀಲನೆಯಲ್ಲಿದೆ', render: (p) => `ನಿಮ್ಮ ದೂರು ${p.ticketNo} ಅನ್ನು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ.` },
+  TICKET_REPLY: { title: 'ನಿಮ್ಮ ದೂರಿಗೆ ಉತ್ತರ', render: (p) => `ನಿಮ್ಮ ದೂರು ${p.ticketNo} ಗೆ ಉತ್ತರ ಬಂದಿದೆ. ಓದಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
+  TICKET_RESOLVED: { title: 'ದೂರು ಪರಿಹರಿಸಲಾಗಿದೆ', render: (p) => `ನಿಮ್ಮ ದೂರು ${p.ticketNo} ಪರಿಹರಿಸಲಾಗಿದೆ. ಏನು ಮಾಡಲಾಯಿತು ಎಂದು ಆ್ಯಪ್‌ನಲ್ಲಿ ನೋಡಿ; ತೃಪ್ತಿ ಇಲ್ಲದಿದ್ದರೆ ಅಲ್ಲೇ ಮತ್ತೆ ತೆರೆಯಿರಿ.` },
 };
 
 export const LOCALES = { hi, kn } as const;

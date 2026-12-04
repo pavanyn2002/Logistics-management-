@@ -161,6 +161,36 @@ Nothing is pre-selected for the customer: carrier's risk is off unless they choo
 from cancellations, settled on the next booking. The release record against the Dark Patterns Guidelines is
 `docs/DARK_PATTERNS.md`.
 
+## Help and claims (PRD CTL-6, SAF-6; task L23)
+
+A complaint or request is a ticket. It is acknowledged within 48 hours and resolved within 30 days of receipt
+(Consumer Protection (E-Commerce) Rules 2020, r.4(5)); the install may set shorter clocks (settings `helpdesk`), never
+longer. The customer is told by message when it is received, acknowledged, answered and resolved.
+
+- `POST /booking/tickets {category, orderId?, subject?, description, fileIds?, claimedRupees?}` (10 a day). Categories:
+  `FARE_DISPUTE`, `DAMAGE`, `LOSS`, `DRIVER_CONDUCT`, `LOST_ITEM`, `DELAY` (each names the booking: `422
+  ORDER_REQUIRED`) and `OTHER`. Attach your own uploads (`POST /booking/files`, multipart `file`: JPEG, PNG, WebP or
+  PDF up to 8 MB, 30 a day; `422 BAD_FILE` for anyone else's). `DAMAGE` and `LOSS`
+  are claims and need `claimedRupees` (up to ₹2 crore; `422 CLAIM_AMOUNT_REQUIRED`; other categories `422
+  NOT_A_CLAIM`), once the goods were picked up (`422 NOTHING_CARRIED`), within `helpdesk.claimDays` (30) of delivery
+  or return (`422 CLAIM_WINDOW_CLOSED`; goods never delivered can be claimed at any time), one open claim per booking
+  (`409 CLAIM_EXISTS`, also for two submits at once; a new one after a rejection is fine).
+  Answers the ticket: `{id, ticketNo, category, channel, subject, status, order, ackDueAt, resolveDueAt, acknowledgedAt,
+  resolvedAt, resolution, closedAt, overdue: "ACK" | "RESOLVE" | null, claim, messages: [{side, body, fileIds, at}]}`.
+  `claim` is `{status, claimedPaise, capPaise, declaredValueRupees, carrierRisk, approvedPaise, decisionNote, decidedAt,
+  settledAt, paidMode}`: the cap is the one fixed on the booking (BKG-12).
+- `GET /booking/tickets/:id/files/:fileId` opens a file on your ticket (yours or one staff sent you).
+- `GET /booking/tickets?status=` lists yours with `grievanceOfficer` (where to go if the desk does not resolve it);
+  `GET /booking/tickets/:id` shows one, also with `grievanceOfficer`.
+- `POST /booking/tickets/:id/messages {body, fileIds?}` adds to an open ticket (`409 TICKET_RESOLVED`, `409
+  TICKET_CLOSED`).
+- `POST /booking/tickets/:id/reopen {body}`: not satisfied with the resolution, within `helpdesk.reopenDays` (14) of it
+  (`409 REOPEN_CLOSED`, `409 NOT_RESOLVED`); the resolve clock keeps its date. `POST /booking/tickets/:id/close`
+  confirms a resolved ticket.
+- `GET /booking/tickets/:id/certificate`: for a claim, a certificate of facts for your own insurer: the booking, the
+  trip and its LR number, what the receiver noted at delivery, the photos on record (`trip.photosOnRecord`) and the
+  ones you sent (`customerPhotos`), the declared value and liability, and the decision so far.
+
 ## Cash (PRD PAY-1)
 
 Cash orders come from the booking app, and staff can mark a console order `paymentMode: "CASH"`.

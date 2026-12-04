@@ -147,6 +147,16 @@ export class AlertsService {
     for (const t of late) {
       raised += await this.raise({ type: 'DELIVERY_LATE', severity: 'HIGH', subjectType: 'TRIP', subjectId: t.id, message: `${t.tripNo} has passed its planned delivery time`, dedupeKey: `late:${t.id}` });
     }
+
+    // Customer complaints past the acknowledgement or resolution clock (PRD CTL-6).
+    const unanswered = await this.prisma.ticket.findMany({ where: { status: 'OPEN', ackDueAt: { lt: now } }, select: { id: true, ticketNo: true }, take: 1000 });
+    for (const t of unanswered) {
+      raised += await this.raise({ type: 'TICKET_ACK_OVERDUE', severity: 'HIGH', subjectType: 'TICKET', subjectId: t.id, message: `Complaint ${t.ticketNo} has not been acknowledged in time`, dedupeKey: `ticket-ack:${t.id}` });
+    }
+    const unresolved = await this.prisma.ticket.findMany({ where: { status: { in: ['OPEN', 'ACKNOWLEDGED'] }, resolveDueAt: { lt: now } }, select: { id: true, ticketNo: true, reopenedCount: true }, take: 1000 });
+    for (const t of unresolved) {
+      raised += await this.raise({ type: 'TICKET_RESOLVE_OVERDUE', severity: 'HIGH', subjectType: 'TICKET', subjectId: t.id, message: `Complaint ${t.ticketNo} has passed its resolution date`, dedupeKey: `ticket-resolve:${t.id}:${t.reopenedCount}` });
+    }
     return raised;
   }
 

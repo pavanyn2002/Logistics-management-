@@ -163,6 +163,7 @@ model Party {
   consents       Consent[]
   laneRates      LaneRate[]
   orders         Order[]
+  tickets        Ticket[]
   adjustments    AccountAdjustment[]
   offers         Offer[]
   driverTrips    Trip[]              @relation("TripDriver")
@@ -544,6 +545,7 @@ model Order {
   updatedAt           DateTime            @updatedAt
   offers              Offer[]
   trips               Trip[]
+  tickets             Ticket[]
   dispatch            Dispatch?
   driverOffers        DriverOffer[]
   carrierBookings     CarrierBooking[]
@@ -1413,4 +1415,115 @@ model Call {
   @@unique([providerCode, providerRef])
   @@index([tripId, createdAt])
   @@index([createdAt])
+}
+
+
+/// What a customer's help ticket is about (PRD CTL-6).
+enum TicketCategory {
+  FARE_DISPUTE
+  DAMAGE
+  LOSS
+  DRIVER_CONDUCT
+  LOST_ITEM
+  DELAY
+  OTHER
+}
+
+enum TicketStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  CLOSED
+}
+
+/// How the complaint reached us: the customer app, or staff taking it on the phone or by email.
+enum TicketChannel {
+  APP
+  PHONE
+  EMAIL
+}
+
+/// A customer's complaint or request (PRD CTL-6), acknowledged within 48 hours and resolved within a month
+/// (Consumer Protection (E-Commerce) Rules 2020, r.4(5)); the clocks are fixed when it is received.
+model Ticket {
+  id             String         @id @default(uuid())
+  ticketNo       String         @unique
+  partyId        String
+  party          Party          @relation(fields: [partyId], references: [id])
+  orderId        String?
+  order          Order?         @relation(fields: [orderId], references: [id])
+  category       TicketCategory
+  channel        TicketChannel  @default(APP)
+  subject        String
+  status         TicketStatus   @default(OPEN)
+  createdById    String
+  assignedToId   String?
+  ackDueAt       DateTime
+  resolveDueAt   DateTime
+  acknowledgedAt DateTime?
+  acknowledgedById String?
+  resolvedAt     DateTime?
+  resolution     String?
+  reopenedCount  Int            @default(0)
+  closedAt       DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  messages       TicketMessage[]
+  claim          DamageClaim?
+
+  @@index([partyId, createdAt])
+  @@index([status, ackDueAt])
+  @@index([status, resolveDueAt])
+  @@index([orderId])
+}
+
+model TicketMessage {
+  id        String   @id @default(uuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId  String
+  /// CUSTOMER or STAFF.
+  side      String
+  body      String
+  fileIds   String[]
+  /// A staff note the customer never sees.
+  internal  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+enum ClaimStatus {
+  SUBMITTED
+  APPROVED
+  PART_APPROVED
+  REJECTED
+  SETTLED
+}
+
+/// A damage or loss claim on a booking (PRD SAF-6). The cap and the declared value are copied from the order when the
+/// claim is made, so a later change to the order cannot move them.
+model DamageClaim {
+  id                  String      @id @default(uuid())
+  ticketId            String      @unique
+  ticket              Ticket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  orderId             String
+  claimedPaise        Int
+  capPaise            Int
+  declaredValueRupees Int
+  carrierRisk         Boolean
+  status              ClaimStatus @default(SUBMITTED)
+  approvedPaise       Int?
+  decisionNote        String?
+  decidedById         String?
+  decidedAt           DateTime?
+  /// What is taken back from the supplier's settlement for the trip, if anything.
+  recoveredPaise      Int         @default(0)
+  paidMode            PaymentMode?
+  paidReference       String?
+  settledById         String?
+  settledAt           DateTime?
+  createdAt           DateTime    @default(now())
+
+  @@index([orderId])
 }

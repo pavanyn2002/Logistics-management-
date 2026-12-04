@@ -793,3 +793,28 @@ service and routes in `src/modules/booking-rules.ts`.
   customer ADD and a supplier ADD charge (`TripCharge.fileId`), so it reaches the invoice, the cash to collect and the
   settlement, and a `PASS_THROUGH` trip event. The customer lists the charges and opens the receipts of their own
   booking.
+
+### 16.17 Help desk and claims (L23)
+
+- **Tickets (CTL-6).** `Ticket` (number `TKT/<FY>/<n>`), `TicketMessage` (internal notes for staff only) and
+  `DamageClaim`. The acknowledgement and resolution clocks are fixed at receipt from settings `helpdesk` (at most 48
+  hours and 30 days, the Consumer Protection (E-Commerce) Rules 2020, r.4(5)); reopening keeps the resolve date. A staff
+  reply or acknowledgement acknowledges an open ticket; an internal note does not. The alert scan raises
+  `TICKET_ACK_OVERDUE` and `TICKET_RESOLVE_OVERDUE` once per ticket. Staff take complaints by phone or email
+  (`POST /tickets` with `channel`), assign them to an admin, operations or finance login, and filter by status,
+  category, overdue clock, customer or order. Status changes run under a row lock on the ticket.
+- **Claims (SAF-6).** A `DAMAGE` or `LOSS` ticket carries the claimed amount; the claim copies the cap
+  (`Order.liabilityCapPaise`, or the freight multiple for orders without one), the declared value and the carrier's
+  risk choice when it is made, so later changes to the order cannot move them. Finance or an admin decides it
+  (`APPROVED`, `PART_APPROVED`, `REJECTED`); above the cap needs an admin's `aboveCap`. Someone other than the decider
+  pays it (`MAKER_CHECKER`); cash stays within `cash.dailyCapPaise` per customer per day. Settling posts claims expense
+  against the bank or cash and can take part back from the supplier: a `DAMAGE_RECOVERY` deduction on the trip's draft
+  settlement, up to hire plus additions less deductions (`BAD_RECOVERY` with `maxPaise`), or, once that settlement is
+  approved or the trip closed, a `SUPPLIER_RECOVERABLE` debit on the supplier against claims expense. One open claim
+  per booking is checked under an advisory lock on the booking. The claim window runs from the POD, unloading or
+  return; goods never delivered keep it open. A ticket with an undecided claim cannot be resolved. The certificate of
+  facts is built from the order, trip, POD, the trip's photos and the customer's own.
+- **Attachments.** Customers and drivers attach their own uploads; staff attach their own, the ticket customer's, or
+  the booking's trip files. A ticket staff enter from a call or email starts acknowledged.
+- **Messages.** `TICKET_RECEIVED`, `TICKET_ACKNOWLEDGED`, `TICKET_REPLY`, `TICKET_RESOLVED` in English, Hindi and
+  Kannada, by SMS and push, best effort (a failed message never undoes the ticket).

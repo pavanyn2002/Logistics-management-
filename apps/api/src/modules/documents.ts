@@ -26,6 +26,35 @@ class UploadQuery {
   @IsOptional() @IsUUID() tripId?: string;
 }
 
+const MAX_UPLOAD = 8 * 1024 * 1024;
+
+/** Checks and stores an upload; the type comes from the file's own bytes. */
+async function storeUpload(prisma: PrismaService, config: AppConfig, file: Express.Multer.File | undefined, userId: string, tripId?: string) {
+  if (!file?.buffer?.length) throw new BadRequestException({ code: 'NO_FILE', message: 'Attach a file in the "file" field' });
+  if (file.size > config.maxUploadBytes) throw new DomainError('FILE_TOO_LARGE', 'File is too large', 413);
+  const type = sniffType(file.buffer);
+  if (!type) throw new DomainError('BAD_FILE_TYPE', 'Only JPEG, PNG, WebP images and PDF files are accepted', 415);
+  const now = new Date();
+  const relDir = path.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'));
+  const id = randomUUID();
+  const rel = path.join(relDir, `${id}.${type.ext}`);
+  await mkdir(path.join(config.storageDir, relDir), { recursive: true });
+  await writeFile(path.join(config.storageDir, rel), file.buffer, { mode: 0o600 });
+  return prisma.storedFile.create({
+    data: { id, originalName: path.basename(file.originalname).slice(0, 200), mime: type.mime, size: file.size, path: rel, uploadedById: userId, tripId },
+    select: { id: true, originalName: true, mime: true, size: true, createdAt: true },
+  });
+}
+
+/** Streams a stored file with headers that stop the browser guessing its type or caching it. */
+export function sendStoredFile(res: Response, file: { id: string; mime: string; path: string }, storageDir: string) {
+  res.setHeader('Content-Type', file.mime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `inline; filename="${file.id}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.sendFile(path.resolve(storageDir, file.path));
+}
+
 @Controller('files')
 export class FilesController {
   constructor(
@@ -36,24 +65,10 @@ export class FilesController {
   @Post()
   @AnyUser()
   @RateLimit({ name: 'upload', limit: 60, windowSec: 600, by: 'user' })
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024, files: 1 } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
   async upload(@UploadedFile() file: Express.Multer.File | undefined, @Query() q: UploadQuery, @CurrentUser() user: AuthUser) {
-    if (!file?.buffer?.length) throw new BadRequestException({ code: 'NO_FILE', message: 'Attach a file in the "file" field' });
-    if (file.size > this.config.maxUploadBytes) throw new DomainError('FILE_TOO_LARGE', 'File is too large', 413);
-    const type = sniffType(file.buffer);
-    if (!type) throw new DomainError('BAD_FILE_TYPE', 'Only JPEG, PNG, WebP images and PDF files are accepted', 415);
     if (q.tripId) await this.assertTripAccess(q.tripId, user);
-
-    const now = new Date();
-    const relDir = path.join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'));
-    const id = randomUUID();
-    const rel = path.join(relDir, `${id}.${type.ext}`);
-    await mkdir(path.join(this.config.storageDir, relDir), { recursive: true });
-    await writeFile(path.join(this.config.storageDir, rel), file.buffer, { mode: 0o600 });
-    return this.prisma.storedFile.create({
-      data: { id, originalName: path.basename(file.originalname).slice(0, 200), mime: type.mime, size: file.size, path: rel, uploadedById: user.id, tripId: q.tripId },
-      select: { id: true, originalName: true, mime: true, size: true, createdAt: true },
-    });
+    return storeUpload(this.prisma, this.config, file, user.id, q.tripId);
   }
 
   @Get(':id')
@@ -65,17 +80,33 @@ export class FilesController {
       if (!file.tripId) throw forbidden();
       await this.assertTripAccess(file.tripId, user);
     }
-    res.setHeader('Content-Type', file.mime);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', `inline; filename="${id}"`);
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.sendFile(path.resolve(this.config.storageDir, file.path));
+    sendStoredFile(res, file, this.config.storageDir);
   }
 
   private async assertTripAccess(tripId: string, user: AuthUser) {
     if (isStaff(user)) return;
     const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { driverId: true, supplierId: true } });
     if (!trip || (trip.driverId !== user.partyId && trip.supplierId !== user.partyId)) throw forbidden();
+  }
+}
+
+/**
+ * Uploads by customers in the booking app: photos and PDFs for a help ticket or claim (PRD CTL-6, SAF-6). They are
+ * attached to nothing until the customer names them on a ticket; customers open them through that ticket.
+ */
+@Controller('booking/files')
+export class BookingFilesController {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  @Post()
+  @Roles(Role.CUSTOMER)
+  @RateLimit({ name: 'booking-upload', limit: 30, windowSec: 86_400, by: 'user' })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
+  upload(@UploadedFile() file: Express.Multer.File | undefined, @CurrentUser() user: AuthUser) {
+    return storeUpload(this.prisma, this.config, file, user.id);
   }
 }
 

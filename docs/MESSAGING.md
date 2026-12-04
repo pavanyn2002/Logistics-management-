@@ -113,6 +113,10 @@ WhatsApp. Variables are in braces. The Hindi and Kannada wording is in `apps/api
 | `DELIVERY_HELD` | Customer (SMS and push) (task L21) | Order {orderNo} could not be delivered: the receiver was not available. We are holding the goods and will call you to arrange delivery. |
 | `DROP_CHANGED` | Driver (SMS and push) (task L21) | Trip {tripNo}: the drop has changed to {dropName}, {dropAddress}. Open the app for the new route. |
 | `TRIP_CANCELLED` | Driver (push) (task L22) | Trip {tripNo} was cancelled by the customer. Do not go to the pickup. |
+| `TICKET_RECEIVED` | Customer (SMS and push) (task L23) | We have received your complaint {ticketNo}. We will reply within 48 hours and resolve it within {days} days. |
+| `TICKET_ACKNOWLEDGED` | Customer (task L23) | Your complaint {ticketNo} is being looked into. |
+| `TICKET_REPLY` | Customer (task L23) | There is a reply to your complaint {ticketNo}. Open the app to read it. |
+| `TICKET_RESOLVED` | Customer (task L23) | Your complaint {ticketNo} is resolved. Open the app to see what was done; reopen it there if you are not satisfied. |
 
 ★ One-time codes: sent over SMS even when WhatsApp comes first, unless `codesOverWhatsapp` is on; they expire after
 5 minutes and are never retried or resent after that (the person asks for a new code). The "Track:" part is left
