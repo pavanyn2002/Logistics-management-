@@ -132,7 +132,7 @@ describe('agencies, onboarding and privacy', () => {
     const owner = await world.ownerDriver();
     const req = await ctx.api().post('/auth/otp/request', { phone: owner.phone });
     const login = await ctx.api().post('/auth/otp/verify', { phone: owner.phone, code: req.body.devCode }).expect(200);
-    await A.post(`/parties/${owner.id}/status`, { status: 'SUSPENDED' }).expect(201);
+    await A.post(`/parties/${owner.id}/deactivations`, { ground: 'HARM_TO_PEOPLE', reasons: 'Assaulted a loader at the pickup on 3 Dec; seen on the site camera.' }).expect(201);
     await ctx.api().post('/auth/refresh', { refreshToken: login.body.refreshToken }).expect(401);
     expect((await ctx.api().post('/auth/otp/request', { phone: owner.phone })).body.devCode).toBeUndefined();
   });

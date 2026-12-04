@@ -15,7 +15,9 @@ module.exports = {
       testMatch: ['<rootDir>/test/**/*.e2e.ts'],
       globalSetup: '<rootDir>/test/global-setup.js',
       setupFiles: ['<rootDir>/test/env.js'],
-      testTimeout: 30000,
+      // Not testTimeout: Jest reads that from the top-level config only and drops it from a project
+      // entry, which left the e2e suite on the 5-second default (timeouts on a loaded gate VM).
+      setupFilesAfterEnv: ['<rootDir>/test/timeout.js'],
     },
   ],
 };

@@ -18,7 +18,8 @@ import { AuthService, OtpService } from './auth';
 import { CitiesService } from './cities';
 import { FaresService, quoteView } from './fares';
 import { BookingRulesService } from './booking-rules';
-import { FinanceService } from './finance';
+import { PaymentsService } from './payments';
+import { FinanceService, onlineReceivedPaise } from './finance';
 import { Notifier } from './notify';
 import { OrdersService } from './orders';
 import { SettingsService } from './settings';
@@ -96,6 +97,8 @@ class BookingOrderDto {
   @IsOptional() @IsBoolean() confirmDuplicate?: boolean;
   /** The price the customer was shown (the quote's `bookingPricePaise`); the booking is refused if it changed. */
   @IsOptional() @IsInt() @Min(0) expectedPricePaise?: number;
+  /** Cash to the driver (the default), or online before a vehicle is looked for when the quote offered it (task L16). */
+  @IsOptional() @IsIn(['CASH', 'ONLINE']) paymentMode?: 'CASH' | 'ONLINE';
 }
 
 class CancelBookingDto {
@@ -115,7 +118,7 @@ class LinkBookingUserDto {
 // ---------- what a customer is shown ----------
 
 const BOOKING_ORDER_SELECT = {
-  id: true, orderNo: true, status: true, channel: true, serviceType: true, vehicleType: true, paymentMode: true,
+  id: true, orderNo: true, status: true, channel: true, serviceType: true, vehicleType: true, paymentMode: true, paymentStatus: true, payBy: true,
   pricePaise: true, fareLines: true, helpers: true, taxMode: true,
   pickupName: true, pickupAddress: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropPincode: true, dropLat: true, dropLng: true, consigneePhone: true,
@@ -172,6 +175,7 @@ export class BookingService {
     private readonly orders: OrdersService,
     private readonly finance: FinanceService,
     private readonly rules: BookingRulesService,
+    private readonly payments: PaymentsService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -308,6 +312,8 @@ export class BookingService {
     const tax = invoiceTaxFor(settings, party, taxModeFor(settings, dto.serviceType, !!party.gstin), booking.pricePaise, city.stateCode);
     return {
       ...quoteView(quote, vehicle, priced), city: city.name, paymentMode: OrderPaymentMode.CASH,
+      // How this booking can be paid: cash to the driver, and online when a payment gateway is switched on (task L16).
+      paymentModes: (await this.payments.onlineAvailable()) ? ['CASH', 'ONLINE'] : ['CASH'],
       bookingPricePaise: booking.pricePaise, earlierCancellationsPaise: booking.earlierCancellationsPaise,
       taxPaise: tax.totalPaise - booking.pricePaise, totalPayablePaise: tax.totalPaise,
       // What the carrier answers for, and what carrier's risk on a higher declared value would add (PRD BKG-12).
@@ -331,9 +337,12 @@ export class BookingService {
       if (same) throw new DomainError('POSSIBLE_DUPLICATE', `You already have booking ${same.orderNo} for this trip. Book again only if you need a second vehicle.`, 409, { orderId: same.id, orderNo: same.orderNo });
     }
     const extras = { declaredValuePaise: dto.declaredValueRupees != null ? dto.declaredValueRupees * 100 : null, carrierRisk: !!dto.carrierRisk, expectedPricePaise: dto.expectedPricePaise };
+    const online = dto.paymentMode === 'ONLINE';
+    if (online && !(await this.payments.onlineAvailable())) throw conflict('ONLINE_PAYMENT_OFF', 'Paying online is not available just now; choose cash to the driver');
+    const { payments: paySettings } = await this.settings.get();
     const order = await this.orders.create(
       {
-        customerId: party.id, quoteId: quote.id, paymentMode: OrderPaymentMode.CASH, serviceType: quote.serviceType, vehicleType: quote.vehicleType,
+        customerId: party.id, quoteId: quote.id, paymentMode: online ? OrderPaymentMode.ONLINE : OrderPaymentMode.CASH, serviceType: quote.serviceType, vehicleType: quote.vehicleType,
         pickupName: dto.pickupName, pickupAddress: dto.pickupAddress, pickupCity: city.name, pickupState: city.stateCode,
         pickupPincode: t.pickupPincode ?? undefined, pickupLat: t.pickupLat ?? undefined, pickupLng: t.pickupLng ?? undefined,
         dropName: dto.dropName, dropAddress: dto.dropAddress, dropCity: city.name, dropState: city.stateCode,
@@ -345,11 +354,23 @@ export class BookingService {
         channel: OrderChannel.BOOKING, createdById: user.id,
         onCreate: async (tx, created) => {
           await this.rules.atBooking(tx, created, extras, user.id);
-          await tx.order.update({ where: { id: created.id }, data: { goodsTermsVersion: dto.goodsAccepted } });
+          // An online booking waits for its payment: no vehicle is looked for until it is paid, and it lapses if not paid in time.
+          const payment = online ? { paymentStatus: 'AWAITING' as const, payBy: new Date(Date.now() + paySettings.payWithinMinutes * 60_000) } : {};
+          await tx.order.update({ where: { id: created.id }, data: { goodsTermsVersion: dto.goodsAccepted, ...payment } });
         },
       },
     );
     return this.getOrder(user, order.id);
+  }
+
+  async pay(user: AuthUser, id: string) {
+    const party = await this.account(user);
+    return this.payments.pay(id, party.id, user.id);
+  }
+
+  async paymentsOf(user: AuthUser, id: string) {
+    const party = await this.account(user);
+    return this.payments.forCustomer(id, party.id);
   }
 
   async listOrders(user: AuthUser, q: BookingOrderQuery) {
@@ -397,7 +418,11 @@ export class BookingService {
     const settings = await this.settings.get();
     const issuer = { name: settings.company.name, gstin: settings.company.gstin, address: settings.company.address };
     const trip = order.trips[0];
-    const cash = trip?.cashCollection ? { paidInCashPaise: trip.cashCollection.amountPaise, paidAt: trip.cashCollection.collectedAt } : { paidInCashPaise: 0, paidAt: null };
+    const paidOnlinePaise = await onlineReceivedPaise(this.prisma, id);
+    const cash = {
+      ...(trip?.cashCollection ? { paidInCashPaise: trip.cashCollection.amountPaise, paidAt: trip.cashCollection.collectedAt } : { paidInCashPaise: 0, paidAt: null }),
+      paidOnlinePaise,
+    };
     if (trip?.invoice) {
       const inv = trip.invoice;
       return {
@@ -545,6 +570,21 @@ export class BookingController {
   @RateLimit({ name: 'booking-cancel', limit: 20, windowSec: 600, by: 'user' })
   cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelBookingDto) {
     return this.booking.cancel(user, id, dto);
+  }
+
+  /** Starts paying for an online booking, or gives back the attempt still open (task L16). */
+  @Post('orders/:id/payment')
+  @HttpCode(200)
+  @Roles(Role.CUSTOMER)
+  @RateLimit({ name: 'booking-pay', limit: 20, windowSec: 600, by: 'user' })
+  pay(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.booking.pay(user, id);
+  }
+
+  @Get('orders/:id/payments')
+  @Roles(Role.CUSTOMER)
+  payments(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.booking.paymentsOf(user, id);
   }
 
   @Get('orders/:id/receipt')

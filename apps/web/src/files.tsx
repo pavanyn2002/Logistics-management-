@@ -100,7 +100,12 @@ export function FileOpenButton({ fileId, children = 'View file' }: { fileId: str
 
 /** Triggers a browser download of JSON data (e.g. a data-access export). */
 export function downloadJson(filename: string, data: unknown): void {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  downloadBlob(filename, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+}
+
+/** Saves a blob (e.g. a CSV fetched through the authenticated client) as a file. */
+export function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;

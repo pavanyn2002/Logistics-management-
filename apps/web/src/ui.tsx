@@ -208,6 +208,8 @@ interface ActionOptions<D> {
   onSuccess?: (data: D) => void;
   /** Show failures as a toast (for buttons with no form to put the message beside). */
   errorToast?: boolean;
+  /** False for a read that only looks like an action (a download): nothing on screen changed. */
+  invalidate?: boolean;
 }
 
 /**
@@ -221,7 +223,7 @@ export function useAction<V = void, D = unknown>(fn: (vars: V) => Promise<D>, op
   const mutation = useMutation({
     mutationFn: fn,
     onSuccess: async (data) => {
-      await queryClient.invalidateQueries();
+      if (opts.invalidate !== false) await queryClient.invalidateQueries();
       if (opts.success) toast.success(typeof opts.success === 'function' ? opts.success(data) : opts.success);
       opts.onSuccess?.(data);
     },

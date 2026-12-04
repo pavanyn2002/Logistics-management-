@@ -117,6 +117,9 @@ WhatsApp. Variables are in braces. The Hindi and Kannada wording is in `apps/api
 | `TICKET_ACKNOWLEDGED` | Customer (task L23) | Your complaint {ticketNo} is being looked into. |
 | `TICKET_REPLY` | Customer (task L23) | There is a reply to your complaint {ticketNo}. Open the app to read it. |
 | `TICKET_RESOLVED` | Customer (task L23) | Your complaint {ticketNo} is resolved. Open the app to see what was done; reopen it there if you are not satisfied. |
+| `TERMS_CHANGED` | Driver (push) (task L24) | Your partner terms change on {date} (version {version}). Open the app to read what changes. |
+| `DEACTIVATION_NOTICE` | Driver (SMS and push) (task L24) | There is a notice about your partner account, taking effect on {date}. Open the app to read the reasons and to appeal; if you cannot sign in, call {contact}. (The last part only when a support number is set.) |
+| `APPEAL_DECIDED` | Driver (SMS and push) (task L24) | Your appeal has been decided. Open the app to read the decision. |
 
 ★ One-time codes: sent over SMS even when WhatsApp comes first, unless `codesOverWhatsapp` is on; they expire after
 5 minutes and are never retried or resent after that (the person asks for a new code). The "Track:" part is left
@@ -170,7 +173,14 @@ Set both keys and the subject, or none (the API refuses to start with only some)
 A push is logged as a `PUSH` message to the login (not a phone). The audit log keeps neither endpoints nor keys.
 A browser posting an endpoint another login holds takes it over (one browser, one login at a time). A browser the push service reports as gone
 (404/410) is forgotten. Push is not retried. The web app's service worker and the "allow notifications" prompt come
-with L10 (customer app) and L12 (driver app).
+with L10 (customer app).
+
+**The native driver app (task L12)** gets the same pushes through the Expo push service, which hands them to
+Firebase Cloud Messaging (and APNs on iPhones). Turn it on with `NATIVE_PUSH=expo`, and set `EXPO_ACCESS_TOKEN` when
+the Expo project requires access tokens; the app build carries the Expo project linked to the client's Firebase
+project (`apps/driver/README.md`). The phone registers at `POST /me/device-tokens` (`docs/DRIVER_API.md`). A push to a
+login goes to its browsers and its phones and is logged once; `GET /push/key` also answers `native: true|false`.
+Without `NATIVE_PUSH` the phones are registered but sent nothing. Tests use an in-memory transport.
 
 ## 6. Settings (Admin → Settings → messaging)
 

@@ -7,6 +7,7 @@ process.env.DATA_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
 process.env.CORS_ORIGINS = 'http://localhost:5173';
 process.env.STORAGE_DIR = require('node:path').join(require('node:os').tmpdir(), 'lms-test-storage');
 process.env.OTP_DEV_ECHO = 'true';
+process.env.DEMO_MODE = 'true';
 process.env.ADMIN_EMAIL = 'admin@test.local';
 process.env.ADMIN_PASSWORD = 'Admin-Password-123';
 // Generous by default so busy test files are not throttled; the rate-limit tests set their own low limit.

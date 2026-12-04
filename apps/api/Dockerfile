@@ -11,6 +11,9 @@ RUN npm run build -w apps/api \
  && cd apps/api && npx prisma generate
 
 FROM node:22-alpine
+# The commit this image was built from, reported by /health (deploy/upgrade.sh passes it; docs/RELEASES.md).
+ARG GIT_COMMIT=unknown
+ENV GIT_COMMIT=$GIT_COMMIT
 ENV NODE_ENV=production STORAGE_DIR=/data/storage CHECKPOINT_DISABLE=1 NPM_CONFIG_UPDATE_NOTIFIER=false
 WORKDIR /app
 COPY --from=build /app/node_modules node_modules

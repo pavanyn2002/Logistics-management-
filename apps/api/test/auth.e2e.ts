@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Ctx, World, phone, start } from './helpers';
 
 describe('authentication and access control', () => {
@@ -13,10 +15,11 @@ describe('authentication and access control', () => {
   });
   afterAll(() => ctx.close());
 
-  it('reports health without login', async () => {
+  it('reports health and the running release without login (PRD INS-2)', async () => {
     const res = await ctx.api().get('/health');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ok', db: true, redis: true });
+    const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string };
+    expect(res.body).toEqual({ status: 'ok', db: true, redis: true, version: pkg.version, commit: expect.stringMatching(/^([0-9a-f]{7,40}|unknown)$/) });
   });
 
   it('logs in the seeded admin and rejects wrong passwords without saying which part was wrong', async () => {

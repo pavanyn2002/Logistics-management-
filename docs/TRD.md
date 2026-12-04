@@ -818,3 +818,288 @@ service and routes in `src/modules/booking-rules.ts`.
   the booking's trip files. A ticket staff enter from a call or email starts acknowledged.
 - **Messages.** `TICKET_RECEIVED`, `TICKET_ACKNOWLEDGED`, `TICKET_REPLY`, `TICKET_RESOLVED` in English, Hindi and
   Kannada, by SMS and push, best effort (a failed message never undoes the ticket).
+
+### 16.18 Platform drivers' rights (L24)
+
+- **Terms (s.12).** `DriverTerms` versions with the text in three languages; after the first, a version takes effect
+  at least 14 days after it is published, and versions are published in date order. Acceptance is a `Consent` with
+  purpose `DRIVER_TERMS`, one per driver and version under an advisory lock.
+- **Automated decisions (s.13).** `automatedDecisions` builds the explanation from the dispatch settings, the earning
+  rules in force and `gig.payoutDays`, so it cannot drift from what the system does; it names the one dispatch
+  exception (cash bookings skip drivers over the cash limit).
+- **Deactivation (s.14).** `Deactivation` rows: `NOTICE` → `IN_EFFECT` (on its date, unless an appeal waits; the cron
+  query and the update both check that) → `WITHDRAWN` or `REVERSED`. Only an active, unerased driver is deactivated,
+  one open notice at a time (advisory lock per driver). The party's status follows the rows: `syncStatus` reads them
+  under an advisory lock per driver and suspends while one is in effect or reinstates when none is, never an erased
+  party (`Party.erasedAt`, set by the erasure). The cron also repairs a driver whose status drifted (a failed status
+  change). The appeal is decided by someone other than the issuer; staff can record an appeal made by phone.
+  `setStatusByStaff` and `PATCH /users` refuse the other ways to suspend or reinstate a driver, and no erased party
+  is made active again (`409 ERASED`).
+- **Payouts (s.15).** The statement lists each delivered trip's due date and every supplier-side charge with its
+  reason (the note, or the standard reason of its kind); a deduction without either is refused. `PAYOUT_LATE` alerts.
+- **Grievances (ss.17, 18, 22).** Driver tickets are help-desk tickets with `forDriver`, their own categories, the
+  resolve clock capped at 14 days, pushes to the driver's logins, and the support contact, committee and Board.
+- **State report (s.21).** Paid settlements of drivers in a range, with the worker IDs, as JSON or CSV (text cells
+  that start with a formula character are neutralised; numbers are not).
+
+### 16.19 The native driver app (L12)
+
+- **Where.** `apps/driver`: Expo SDK 58, React Native, TypeScript; outside the npm workspaces (own lock file), with
+  its own typecheck and tests in the gate (skipped when its packages are not installed).
+- **Session.** The partner OTP; the refresh token in the phone's keystore (SecureStore), written before anything else
+  after each renewal, since the old one is spent. The user is kept on the phone, so the app opens with no signal and
+  renews the session when the signal is back; only a refused refresh token signs the driver out. A session that ends
+  by itself stops location sharing and returns to the sign-in.
+- **Position.** A background location task (an Android foreground service with a lasting notification while online)
+  pings at the server's interval. Taken offline (a timeout in a tunnel) during a trip, it goes online again at once
+  with the same vehicle; the server refuses a suspended driver, so this never undoes a deactivation. Arrivals and the
+  emergency button take a fresh fix within a few seconds or the last known one; the server judges freshness.
+- **No signal.** Loading, starting, unloading and preset messages wait in an ordered queue on the phone (at most 200;
+  a full queue drops its oldest message, never a step). A step whose earlier send arrived with the answer lost is
+  counted as sent when the trip is already at or past it. A new step queues behind waiting ones; an arrival waits for
+  them to be sent. Arrivals are never queued.
+- **Push.** Expo push tokens (`DeviceToken`, one row per phone, five per login) beside the browsers' subscriptions;
+  `PushService.send` reaches both and forgets a phone the push service reports as gone.
+- **Release build.** Refuses to start with the placeholder API host or plain http; no Android backup, no storage
+  permissions; the camera for proof photos and receipts only.
+
+### 16.20 Console screens (L11)
+
+- **Where.** `apps/web/src/staff`, one file per area; the rules each form checks before sending are pure functions in
+  `apps/web/src/lib` (`settingsInput`, `fares`, `zones`, `dispatch`, `gig`, `helpdesk`, `console`) with unit tests.
+  The API checks everything again; the screens give the message early.
+- **Who sees what.** `lib/perm.ts` copies the `@Roles` of each route; a route guard hides a page from a role the API
+  would refuse, and the nav hides its link. Routes without `@Roles` are open to all staff, so their pages are too.
+- **Settings.** One editor for every group: the input follows the stored value and the setting (rates shown in per
+  cent and sent in basis points, money in rupees and sent in paise, lists of words or of whole numbers); a group saves
+  as a whole and the API refuses a bad value with the field named.
+- **Rules that are never edited.** Fare and earning rules, driver terms and zones keep their history: a new rule or
+  version is added and the old one withdrawn or replaced. A rule withdrawn before it starts reads as ended.
+- **Masked values.** Carrier credentials and API keys come back masked or not at all; the carrier form leaves masked
+  values out and refuses a masked value typed back, so a save never overwrites a credential with its mask. A new API
+  key is shown once and kept only in the screen's state.
+- **Order page.** For an open order, each carrier's price with the margin left and booking; the carrier bookings with
+  cancel (an admin can force it); drop changes for same-city orders: priced first, accepted with a note of how the
+  customer agreed, history.
+- **Times.** Dates of the State report are India dates (midnight IST), whatever the browser's zone.
+
+### 16.21 The customer booking web app (L10)
+
+- **Where.** `apps/web/src/book`, served at `/book` from the same build as the console and the driver web app; a
+  customer token is refused everywhere else (BKG-1). Texts in English, Hindi and Kannada (`strings.*.ts`, all keys
+  and placeholders checked by a test); the language picker also saves the choice for messages.
+- **Branding.** `GET /public/branding` (name, colour, logo path, customer care) before sign-in; the colour is checked
+  on the server and again in the app before it is used. The logo is one stored file an admin uploaded on its own,
+  served at `/public/branding/logo` with `nosniff`, a short cache and a JSON 404 when the file is gone; no trip's,
+  document's, proof's or ticket's file can become the logo, nor the logo any of those.
+- **Booking.** Points from the phone's position or a pasted map link (no map pin or address search until L17); times
+  are read and shown as India time. The price card lists the fare lines, carrier's risk, earlier cancellations and
+  GST, which add up to the total; the cancellation fees and the operator's details are shown before booking. The
+  booking is made on the quote with the price shown; a price that moved sends the customer back to the new one, and
+  the server alone decides whether a quote has expired.
+- **After booking.** Live status and position over the booking stream (L8), the pickup code, preset messages and the
+  masked call while the trip is live, cancel with the fee for the stage, the drop change (price first, then accept),
+  charges with their receipts, the receipt page, and help requests and claims with photos uploaded once per form.
+
+
+### 16.22 Install kit and releases (L19)
+
+As built (4 Dec 2026). PRD INS-1 and INS-2; the procedures are in `docs/INSTALL.md` and `docs/RELEASES.md`.
+
+- **The install profile** (`deploy/install.example.json`, `apps/api/src/install/profile.ts`). One JSON file holds the
+  settings groups, vehicle types, cities with their zones and fare rules, earning rules and carriers. `parseProfile`
+  checks only the file's shape: unknown top-level keys, required codes and names, ISO times with an offset, and
+  repeats within the file. Every error names its place, e.g. `cities[1].fareRules[0].validFrom`. Keys starting with
+  `_` are notes and are removed before anything is sent. `applyProfile` then goes through the public API, signed in
+  as an admin, so the values pass the same DTOs and domain checks as the console. The order is: settings, vehicle
+  types (by code), cities (by code), each city's zones (by trimmed name) and fare rules, earning rules, carriers, and
+  last the `channels` settings group, so a refused fare never leaves the booking app open. Each item is compared with
+  what `GET` returns and only the differing keys are sent, named in the step label (`update city bengaluru
+  (centreLat)`). The file wins for the values it lists; keys it leaves out are not touched. Carriers are saved every
+  time, because their credentials come back masked. A fare or earning rule that already exists for the same vehicle
+  type, service type or kind and the same `validFrom` instant (looked up filtered, not from a capped list) is
+  reported unchanged and never edited. A new vehicle type listed as inactive is added, then withdrawn. The first
+  refusal stops the run, and its message is prefixed with the step's label. A dry run reads what exists and lists the
+  differing steps without sending them, so values are checked only on the real run.
+- **The CLI** (`dist/install/cli.js`, wrapped by `deploy/configure.sh`). It runs inside the API container against
+  `http://127.0.0.1:3000/api/v1`. The password reaches it through the container's environment, not its command
+  line. It reads the profile from stdin. Exit codes: 0 applied; 1 the API refused a step; 2 a bad file, a bad login
+  or a login that is not an admin.
+- **Carrier credentials on saving.** A carrier saved again keeps its stored credentials when a credential key
+  (token, secret, key or password) is left out, or is sent back in its masked form (`…1234`, or a URL ending `?…`).
+  A masked value with nothing stored behind it is refused with `MASKED_VALUE`, never saved as the credential
+  (`keepStoredCredentials` in `common/mask.ts`). This lets a profile or the console switch a carrier off without the
+  token.
+- **Release in /health.** `/health` adds `version` (the API's `package.json`) and `commit`. The commit is
+  `GIT_COMMIT` when it is 7–40 hex characters, otherwise `unknown`. The Dockerfile takes it as a build argument, and
+  compose passes `${GIT_COMMIT:-unknown}`.
+- **Upgrade and rollback** (`deploy/upgrade.sh <tag>`, `deploy/rollback.sh <stamp> <commit>`, helpers in
+  `release-lib.sh`). Both run as the checkout's owner. Under `sudo`, git refuses the checkout and the scripts stop.
+  - **Upgrade.** It refuses a dirty tree or an unknown tag, and says "already on" only when both the checkout and
+    `/health` are on the tag's commit. It takes a backup (the stamp is read from the backup's output), checks out the
+    tag, builds, then starts. It waits up to `HEALTH_WAIT_SECONDS` (default 300) for `/health` to answer `ok` or
+    `degraded` from that commit, read inside the API container.
+  - **When an upgrade fails.** An EXIT trap prints a recovery step for the stage reached. Before start: check out
+    the previous commit, with no data lost. After start: read the logs, re-run, or roll back to the backup. A re-run
+    after a failure takes no second backup, because the data may already be migrated.
+  - **Rollback.** It checks the dump with `pg_restore --list` inside the backup container (backups are root's
+    0600), then asks for `ROLLBACK` unless `--yes` is given. It builds the previous commit, checking out back if the
+    build fails. It stops the API, then in one `psql --single-transaction` drops and recreates `public` and replays
+    the dump, so a failed restore changes nothing. The file archive is given to uid 1000 before the API image
+    extracts it. It starts everything and waits for the previous commit; a pre-L19 release counts once it answers.
+  - **Running both safely.** Both scripts run inside a `main` function, called on the same line as `exit`, so a
+    checkout that replaces the running script cannot change what runs.
+
+### 16.23 Online payments (L16)
+
+As built (4 Dec 2026). PRD PAY-2 and PAY-3; the operator's guide is `docs/PAYMENTS.md`.
+
+- **Adapters** (`src/payments/types.ts`): `checkConfig`, `createPayment` (returns the aggregator's order reference and a
+  checkout: `REDIRECT {url}` or `SCRIPT`), `fetchPayment` (the aggregator's view, for reconciliation), `refund`,
+  `verifyWebhook` (raw body and headers against the gateway's secret) and `parseWebhook` (to `PaymentNotice`s with a
+  dedupe key each). `PaymentError(message, refused)` tells a refusal from an unreachable aggregator. The test
+  aggregator `MockPayments` keeps its payments in memory, signs with HMAC-SHA256 in `X-Mock-Signature`, and is
+  `testOnly`: listed, used and accepted by webhooks only outside production.
+- **Data.** `PaymentGateway` (code, encrypted settings and webhook secret, one enabled at a time), `Payment` (unique
+  per gateway and aggregator order; `CREATED`, `PAID`, `FAILED`, `EXPIRED`; the checkout kept to hand back),
+  `Refund` (`PENDING`, `PROCESSED`, `FAILED`, with the error), `PaymentEvent` (unique per gateway and dedupe key: each
+  notice is applied once, whether it came by webhook or reconciliation) and `PaymentReconciliation`. `Order` gains
+  `paymentMode ONLINE`, `paymentStatus` (`NOT_DUE`, `AWAITING`, `PAID`) and `payBy`.
+- **Booking.** The quote lists `paymentModes`; ONLINE needs the setting `payments.onlineBooking` and an enabled
+  gateway. An ONLINE order starts `AWAITING` with `payBy`. Dispatch's due filter, staff assignment, carrier hand-off and
+  the drop change refuse it while unpaid (the drop change always, `PREPAID_DROP_LOCKED`); so do a search started by
+  hand and an offer to an agency or owner. Only the booking app creates ONLINE orders (the console's and the API
+  channel's order forms accept CREDIT or CASH), and only an order still `AWAITING` can be paid. The amount is the
+  invoice total for the order as it would be raised at that moment (`invoiceTaxFor`): it equals the quote's
+  `totalPayablePaise` unless the tax settings changed in between, and it is what the invoice will charge. An attempt
+  for the same amount under 10 minutes old is returned again; the attempt carries `payBy` to the aggregator as its
+  expiry.
+- **Applying a notice** runs in one transaction: store the event (skip a duplicate), then apply. Paid: lock the order,
+  check the amount (a mismatch raises an alert and applies nothing), mark the payment with a conditional update (two
+  notices of one payment under different keys mark and post it once), post Dr `PAYMENT_GATEWAY` / Cr
+  `CUSTOMER_RECEIVABLE`, and move the order from `AWAITING` to `PAID`. A payment for an order no longer awaiting
+  (cancelled, or paid by another attempt) has its refund recorded in the same transaction and sent after it. Refund
+  processed: post the reverse; refund failed: alert `REFUND_FAILED`. A refund webhook naming an aggregator refund id
+  not saved yet, while a refund of that payment waits for its id, rolls back and answers `503 TRY_AGAIN`, so the
+  aggregator sends it again. Webhooks are accepted from any configured gateway with a secret, switched on or not:
+  switching a gateway off stops new payments only.
+- **Refunds** are recorded first (`recordRefund`: lock the payment row `FOR UPDATE`, check what is left with
+  `refundDue`, `refundedSoFar` ignoring failed ones), so concurrent refunds cannot exceed the payment, then sent
+  (`sendRefund`) with the refund's id as the reference, which adapters must pass as the aggregator's idempotency key.
+  A refusal (`PaymentError.refused`), or an aggregator answer of FAILED, fails the refund and raises `REFUND_FAILED`.
+  Anything else (unreachable, a timeout, an answer not saved) leaves it `PENDING` with no aggregator id and the reason
+  in `error`. A job each minute sends again the refunds without an aggregator id recorded 2 minutes to a day ago; after
+  a day it stops and raises `REFUND_UNCONFIRMED`. A cancelled booking (by the customer or staff) has its refunds
+  recorded in the cancellation's transaction (`recordCancelledRefunds`) and sent after it; the cancellation fee goes
+  to the next booking as for cash.
+- **Unpaid bookings** are cancelled each minute once `payBy` passes. `closeOpenOrder` (in `order-close.ts`, so booking
+  rules and payments do not import each other) expires the order's open attempts on every cancellation.
+- **Invoices.** `onlineReceivedPaise` (paid, less refunds not failed) counts like cash collected: the invoice is raised
+  `PAID` when the two cover it, and marking it paid posts only the rest. Paid online more than the invoice (the price
+  lowered after paying) raises `ORDER_OVERPAID`. The booking receipt shows `paidOnlinePaise`.
+- **Reconciliation** (`@Cron 04:30 Asia/Kolkata` for the India day before, or by hand) fetches each payment started on
+  the day or refunded on it, every payment with a refund still pending, and payments still open from the three days
+  before; it compares them with `compareWithProvider`. A refund without an aggregator id is first matched to the
+  aggregator's by its reference. A paid payment or finished refund the platform missed is applied through the same
+  notice path (dedupe key `reconcile:…`); other mismatches are stored for a person. A refund refused before it reached
+  the aggregator is not compared.
+- **Web.** The booking app offers the choice when the quote does, goes to the checkout after booking (or from "Pay
+  now" on the booking), polls the payments every 5 seconds while awaiting, and shows refunds. Checkout addresses are
+  followed only to the app's own pages or https (`checkoutTarget`); the test checkout returns to the path of its back
+  address only (`safeBack`). The console has Admin → Payment gateways, Finance → Online payments with reconciliation,
+  and an Online payment card with refunds on the order page.
+
+### 16.24 Maps, routing and the live view (L17)
+
+As built (4 Dec 2026). PRD RTE-1, CTL-1 and BKG-2; the operator's guide is `docs/MAPS.md`.
+
+- **Adapters** (`src/maps/types.ts`): `checkConfig`, `route(points, profile)` (metres and seconds, or null for no
+  road), `search(query, near, limit)` and `reverse(point)`. `MapsError(message, refused)`. `MapplsMaps` calls Mappls'
+  `route_adv` (profiles `trucking`, `driving`, `biking`; longitude first), `geocode` and `rev-geocode` with the static
+  key, a 6-second timeout, 204/404 as nothing found, 400/401/403/412 as refused and anything else as unreachable; the
+  geocoder takes no location bias, so answers are sorted nearest first here. Answers outside India's box are dropped.
+  `TestMaps` (`testOnly`): roads are the straight line × 1.4 at 20 km/h, seven Bengaluru places, `unreachable` and
+  `noRoute` switches.
+- **Data.** `MapProvider` (code, name, enabled, encrypted settings); one enabled at a time; test adapters are neither
+  listed nor used in production. Settings group `maps` (`tileUrl`, an https address with `{z}`, `{x}`, `{y}`;
+  `tileAttribution`).
+- **Profiles** (`domain/maps.ts` `routeProfile`): up to 50 kg payload or `TWO_WHEELER` a two-wheeler, from 1,500 kg a
+  truck, else a car.
+- **Quotes.** `FaresService` asks `MapsService.roadFor` when a price needs a distance that was not given: a fare rule
+  takes the road's metres and `ceil(seconds / 60)` minutes; a per-km rate card takes `ceil(metres / 1000)` km. Either
+  is then `estimated: false`. `road()` never throws: no provider, no road or a failure gives null and the estimate is
+  used, and so do settings that cannot be read; a failure also stops asking for 60 seconds. Roads are cached for an hour (2,000 entries, oldest out first) by
+  `roadKey` (points to 4 decimals and the profile); saving a provider empties the cache. Saving takes an advisory lock
+  (`maps-provider`), so two providers switched on at once leave one on. Place queries are trimmed before checking.
+- **Places.** `GET /places`, `/places/reverse` (admin, operations) and `GET /booking/places`, `/booking/places/reverse`,
+  `/booking/places/available` (customers, rate-limited). No provider is `503 MAPS_OFF`; a provider failure is `503
+  MAPS_UNAVAILABLE`, and the app falls back to sharing a point.
+- **Live view.** `GET /trips/live` (admin, operations; registered before `TripsController` so `/trips/live` is not
+  taken for a trip id) lists up to 200 trips in `ASSIGNED` to `RETURNING` (not POD or later) with the last position,
+  pickup and drop, due times, open trip alerts and `delayRisk`: `LATE_TO_PICKUP` (still assigned 15 minutes after
+  reporting), `PAST_DELIVERY` (past the order's expected delivery or the trip's planned end), `WILL_BE_LATE` (loaded or
+  in transit and the road time from the last position passes it; `UNLOADED` is not carrying), `STALE_SIGNAL` / `NO_SIGNAL` (no position for 10
+  minutes). The first two are HIGH, the rest MEDIUM; sorted by level, then the earliest due. The road time left is
+  cached per trip for two minutes, asked for at most 8 trips at once, and not asked while the provider is backing off
+  (the view then shows no road time, never an error).
+- **Web.** The booking app's `LocationField` searches addresses (after a 400 ms pause, three letters at least) when
+  `/booking/places/available` says so, and looks up the address when a point is shared; a chosen place fills the PIN
+  code and starts the details step's address, and never replaces an address the customer wrote (`suggestAddress`,
+  `refill`: a field is refilled only while it holds what was filled). A moved pin's address lookup waits 600 ms and
+  only the latest answer is used.
+  The console has Admin → Maps and Operations → Live map (Leaflet 1.9.4, loaded only on that page; tiles only from an
+  https tile address, `usableTiles`; tooltips are text nodes and the attribution is escaped), refreshed every 15
+  seconds. nginx's CSP allows images from `MAP_TILE_ORIGIN` only (templated at start).
+
+### 16.25 Porter adapter (L18)
+
+As built (4 Dec 2026). PRD CAR-2; operator's guide `docs/CARRIERS.md` § Porter.
+
+- `PorterCarrier` (`src/carriers/porter.ts`) implements `CarrierAdapter` against Porter's business API v1: `POST
+  /v1/get_quote`, `POST /v1/orders/create`, `GET /v1[.1]/orders/:id`, `POST /v1/orders/:id/cancel`, header `x-api-key`,
+  money as `{currency, minor_amount}` in paise (`porterPaise`: whole, non-negative, rupees only).
+- `unservedReason` keeps to what Porter's API serves: a mapped vehicle type (two-wheelers), up to `maxKg` (20), both map
+  points, both mobiles, and a reporting time at most `PORTER_ADVANCE_MIN` (30) minutes ahead.
+- `book` quotes first, then creates with `request_id` = order number (non-alphanumerics as `-`, 22 characters at most) +
+  `-` + the time in base 36; the cost is the create answer's estimate when above 0, else the quote. A failure while
+  quoting inside `book` is rethrown as a refusal ("nothing was placed"). 401/403 and other 4xx answers are refusals
+  except 408, 429 and anything mentioning "duplicate"; 5xx, timeouts, a body cut off mid-read and non-JSON are
+  failures. A 2xx whose body has a numeric `code` outside 200-299 is read as that code. `CarriersService.book` releases
+  a booking that failed with an unforeseen error as uncertain (staff check the carrier).
+- Webhooks: the adapter interface's `verifyWebhook` now also receives the account's settings, so Porter checks the secret
+  in the configured header (`Bearer` accepted; SHA-256 digests compared; an empty secret accepts nothing).
+  `parseWebhook` reads `order_id` (or `order_details.order_id`) and `event` / `event_type` / `status`, keyed
+  `webhook:<event>:<event_ts | timestamp | updated_at>`, or a hash of the body when there is no time. Polls are keyed
+  `poll:<status>:<rider's vehicle or name>`, so a second rider's acceptance after a reopen is applied.
+- `CarrierStop` gained `city` and `state`; the state is the name from the GST code (`src/domain/states.ts`).
+- Tests: `porter.spec.ts` (fake server: settings, what is served, quote, book, refusal against failure, cancel, track,
+  statuses, money, webhook secret and parsing); `test/porter.e2e.ts` (set-up, quotes, booking to delivered on callbacks,
+  catch-up by asking, a reopen and a second rider, a cancel refused inside a 200, cancel, a refusal).
+
+### 16.26 Demo mode (L26)
+
+As built (4 Dec 2026). PRD ADM-5; operator's guide `docs/DEMO.md`.
+
+- `DemoService` and `DemoController` (`src/modules/demo.ts`): `GET /demo`, `POST /demo/start` (`drivers` 1-20, default
+  5; `vehicleType`, default `TWO_WHEELER`; `cityId`, default the first active city with a centre), `POST /demo/stop`;
+  admins only. Without `DEMO_MODE=true` (`config.demoMode`, independent of `NODE_ENV`) start and stop are
+  `403 DEMO_NOT_ALLOWED` and status says `allowed: false`. Start, stop and each beat run one at a time (a promise queue
+  in the service). A start answers the status with `skipped: [{name, reason}]` for drivers that could not go online
+  (a domain refusal from `goOnline`); `409 DEMO_NO_DRIVER_ONLINE` when none could.
+- `Party.isDemo` (migration `20261207030000_demo_parties`) marks the demo drivers. A driver `i` is made in one
+  transaction: the party with phone `demoPhone(i)` (`555` + 7 digits) and PAN `demoPan(i)`, a driving licence, a
+  `DRIVER` user with no password, and its vehicle of the type (found by owner and type; new ones numbered `demoRegNo(i)`
+  + `demoTypeTag(type)` unless a two-wheeler, the next free suffix when taken) with every document `VERIFIED` and
+  `verifiedById` the starting admin; all reused on a later start. Drivers beyond the count are taken offline.
+- The beat (`@Interval`, skipped under `NODE_ENV=test`, where tests call `tick(now)`), one at a time: each demo driver
+  online with no trip accepts an offer at least `DEMO_ACCEPT_AFTER_MS` (6 s) old through `DispatchService.accept`, or
+  wanders; with a trip it follows `demoStep(status)`: drive `DEMO_STEP_M` (400 m) a beat towards the site through
+  `PresenceService.ping`, then `TripsService.transition` with that position (the arrival check sees it; a site with no
+  point is reported with the current position); `LOADED` with the trip's pickup code; `UNLOADED` →
+  `requestPodOtp(id, user, {reveal: true})` and `submitPod`. `OtpService.issue` returns the code when `OTP_DEV_ECHO`,
+  or when `reveal` and `DEMO_MODE`; the HTTP route never passes `reveal`. Any error for one driver is logged and retried
+  next beat, the others carry on. Whether the demo runs is held in memory.
+- Web: Admin → Demo (`staff/Demo.tsx`, permission `demo.manage`), refreshed every 5 seconds.
+- Tests: `domain/demo.spec.ts`, `modules/demo.spec.ts`, `modules/otp.spec.ts`, `test/demo.e2e.ts` (with codes not
+  echoed; a site without a point; a restart with another type; two starts at once; a suspended driver left out; a stop
+  during a beat), web `lib/demo.test.ts`.

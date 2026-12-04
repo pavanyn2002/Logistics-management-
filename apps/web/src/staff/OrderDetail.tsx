@@ -6,6 +6,8 @@ import { ApiError, api } from '../lib/api';
 import { fmtDateTime, label, localInputToIso, mapsUrl, stateName, textError } from '../lib/format';
 import { formatPaise, formatRupees, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
+import { CarrierBookings, CarrierHandOff, DropChanges } from './OrderExtras';
+import { OrderPayments } from './Payments';
 import type { CheckResult, EligibleVehicle, Offer, OrderDetail as OrderDetailData, TripBase } from '../lib/types';
 import {
   Badge, Button, Card, ConfirmButton, Empty, ErrorBanner, Info, Notice, PageHeader, PartyPicker, QueryView, SelectField, Table, TextAreaField, TextField,
@@ -410,7 +412,11 @@ export function OrderDetail() {
                 </ul>
               </Card>
             )}
+            <OrderPayments order={o} />
+            <DropChanges order={o} />
             {o.status === 'OPEN' && <FindVehicles order={o} />}
+            <CarrierHandOff order={o} />
+            <CarrierBookings order={o} />
             <Offers order={o} />
           </div>
         </>

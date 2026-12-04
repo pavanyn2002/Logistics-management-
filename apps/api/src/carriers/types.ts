@@ -12,6 +12,8 @@ export interface CarrierStop {
   name: string;
   phone: string | null;
   address: string;
+  city: string;
+  state: string;
   pincode: string | null;
   lat: number | null;
   lng: number | null;
@@ -19,7 +21,7 @@ export interface CarrierStop {
 
 /** What a carrier is asked to move: built from an order, with nothing about the customer's price. */
 export interface CarrierJob {
-  /** Our order number, given to the carrier as its client reference. */
+  /** Our order number, given to the carrier as its client reference. Stops carry the state's name, not its GST code. */
   reference: string;
   vehicleType: string;
   weightKg: number;
@@ -84,7 +86,8 @@ export interface CarrierAdapter {
   /** Throws a refused CarrierError when the carrier will not cancel (the courier has the goods, say). */
   cancel(externalRef: string, config: CarrierConfig): Promise<void>;
   track(externalRef: string, config: CarrierConfig): Promise<CarrierUpdate>;
-  verifyWebhook(rawBody: Buffer, headers: IncomingHttpHeaders, secret: string): boolean;
+  /** `config` is the account's settings, for carriers whose callbacks are checked in a way the admin sets up. */
+  verifyWebhook(rawBody: Buffer, headers: IncomingHttpHeaders, secret: string, config: CarrierConfig): boolean;
   parseWebhook(body: unknown): CarrierUpdate[];
 }
 

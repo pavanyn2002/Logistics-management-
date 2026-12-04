@@ -37,6 +37,7 @@ model User {
   updatedAt         DateTime           @updatedAt
   refreshTokens     RefreshToken[]
   pushSubscriptions PushSubscription[]
+  deviceTokens      DeviceToken[]
 
   @@index([partyId])
 }
@@ -148,9 +149,16 @@ model Party {
   upiId                    String?
   bankVerified             Boolean      @default(false)
   aadhaarLast4             String?
+  /// The worker's e-Shram UAN (12 digits) and the State's platform-worker ID, for the worker reports (PRD GIG-1, GIG-2).
+  eshramUan                String?
+  stateWorkerId            String?
   /// en, hi or kn; null uses the install's default language (settings messaging.defaultLanguage).
   preferredLanguage        String?
+  /// A simulated driver of demo mode (PRD ADM-5, task L26); never on a production install.
+  isDemo                   Boolean      @default(false)
   status                   RecordStatus @default(PENDING)
+  /// Set when the party was erased on request (DPDP); an erased party is never reinstated.
+  erasedAt                 DateTime?
   parentId                 String?
   parent                   Party?       @relation("PartyParent", fields: [parentId], references: [id])
   children                 Party[]      @relation("PartyParent")
@@ -164,6 +172,7 @@ model Party {
   laneRates      LaneRate[]
   orders         Order[]
   tickets        Ticket[]
+  deactivations  Deactivation[]
   adjustments    AccountAdjustment[]
   offers         Offer[]
   driverTrips    Trip[]              @relation("TripDriver")
@@ -460,10 +469,19 @@ enum ServiceType {
   CITY_SCHEDULED
 }
 
-/// How the customer pays for an order (PRD PAY-1): invoiced to an account, or in cash to the driver.
+/// How the customer pays for an order (PRD PAY-1, PAY-2): invoiced to an account, in cash to the driver, or online
+/// through the payment aggregator before a vehicle is looked for.
 enum OrderPaymentMode {
   CREDIT
   CASH
+  ONLINE
+}
+
+/// Whether an order paid online has been paid (PRD PAY-2). Orders paid otherwise are NOT_DUE.
+enum OrderPaymentStatus {
+  NOT_DUE
+  AWAITING
+  PAID
 }
 
 enum OrderStatus {
@@ -526,6 +544,10 @@ model Order {
   /// Fixed when the order is created; its invoice follows it.
   taxMode             TaxMode             @default(GTA)
   paymentMode         OrderPaymentMode    @default(CREDIT)
+  /// An online order is not dispatched, assigned or handed to a carrier until it is PAID (task L16).
+  paymentStatus       OrderPaymentStatus  @default(NOT_DUE)
+  /// An online order still not paid by then is cancelled.
+  payBy               DateTime?
   status              OrderStatus         @default(OPEN)
   notes               String?
   channel             OrderChannel        @default(CONSOLE)
@@ -550,6 +572,7 @@ model Order {
   driverOffers        DriverOffer[]
   carrierBookings     CarrierBooking[]
   dropChanges         DropChange[]
+  payments            Payment[]
   adjustments         AccountAdjustment[] @relation("AdjustmentSource")
   appliedAdjustments  AccountAdjustment[] @relation("AdjustmentApplied")
 
@@ -1336,6 +1359,19 @@ model Message {
 }
 
 /// A browser's Web Push subscription for one login.
+/// A phone running the native driver app (L12): its Expo push token, one row per phone.
+model DeviceToken {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token        String    @unique
+  platform     String
+  registeredAt DateTime  @default(now())
+  lastUsedAt   DateTime?
+
+  @@index([userId])
+}
+
 model PushSubscription {
   id         String    @id @default(uuid())
   userId     String
@@ -1426,6 +1462,12 @@ enum TicketCategory {
   DRIVER_CONDUCT
   LOST_ITEM
   DELAY
+  /// A driver's grievances for the dispute committee (GIG-2; Karnataka gig-worker Act 2025, s.22).
+  PAYMENT
+  DEACTIVATION
+  ALLOCATION
+  CONDUCT
+  SAFETY
   OTHER
 }
 
@@ -1465,6 +1507,8 @@ model Ticket {
   resolvedAt     DateTime?
   resolution     String?
   reopenedCount  Int            @default(0)
+  /// A driver's grievance (the dispute committee answers it with an action report within 14 days).
+  forDriver      Boolean        @default(false)
   closedAt       DateTime?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
@@ -1526,4 +1570,186 @@ model DamageClaim {
   createdAt           DateTime    @default(now())
 
   @@index([orderId])
+}
+
+/// A version of the terms platform drivers work on (PRD GIG-2; Karnataka Platform-based Gig Workers Act 2025, s.12).
+/// Published at least 14 days before it takes effect; each driver's acceptance is a Consent (purpose DRIVER_TERMS,
+/// textVersion = version).
+model DriverTerms {
+  id            String   @id @default(uuid())
+  version       String   @unique
+  /// The text in each language: { en, hi, kn }.
+  text          Json
+  changeSummary String
+  publishedAt   DateTime @default(now())
+  effectiveFrom DateTime
+  createdById   String
+
+  @@index([effectiveFrom])
+}
+
+enum DeactivationStatus {
+  /// Notice given; the driver keeps working until effectiveAt.
+  NOTICE
+  IN_EFFECT
+  WITHDRAWN
+  /// Reversed on appeal.
+  REVERSED
+}
+
+/// Deactivating a platform driver (GIG-2; s.14): a listed ground, written reasons, notice before it takes effect
+/// (at once only for harm to people), and an appeal decided by someone other than the person who issued it.
+model Deactivation {
+  id                String             @id @default(uuid())
+  partyId           String
+  party             Party              @relation(fields: [partyId], references: [id])
+  /// A code from src/domain/gig.ts DEACTIVATION_GROUNDS.
+  ground            String
+  reasons           String
+  immediate         Boolean
+  noticeAt          DateTime
+  effectiveAt       DateTime
+  status            DeactivationStatus @default(NOTICE)
+  createdById       String
+  appliedAt         DateTime?
+  appealText        String?
+  appealAt          DateTime?
+  /// Staff who wrote down an appeal the driver made by phone or in person (a suspended driver cannot sign in).
+  appealCapturedById String?
+  /// UPHELD or REVERSED.
+  appealDecision    String?
+  appealNote        String?
+  appealDecidedById String?
+  appealDecidedAt   DateTime?
+  closedAt          DateTime?
+  closedById        String?
+  closedNote        String?
+  createdAt         DateTime           @default(now())
+
+  @@index([status, effectiveAt])
+  @@index([partyId])
+}
+
+// ---------- online payments (PRD PAY-2, PAY-3; task L16) ----------
+
+/// A payment aggregator the operator has an account with. At most one is switched on at a time.
+model PaymentGateway {
+  /// The adapter: mock (test only), or a licensed aggregator's adapter.
+  code             String   @id
+  name             String
+  enabled          Boolean  @default(false)
+  /// Adapter settings and credentials as encrypted JSON.
+  configEnc        String
+  /// The secret the aggregator signs its webhooks with, encrypted.
+  webhookSecretEnc String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+enum PaymentStatus {
+  CREATED
+  PAID
+  FAILED
+  EXPIRED
+}
+
+/// One attempt to pay for an order online. The money is with the aggregator, never with the platform.
+model Payment {
+  id                String         @id @default(uuid())
+  orderId           String
+  order             Order          @relation(fields: [orderId], references: [id])
+  gateway           String
+  providerOrderId   String
+  providerPaymentId String?
+  amountPaise       Int
+  status            PaymentStatus  @default(CREATED)
+  /// UPI, card, netbanking, as the aggregator names it.
+  method            String?
+  /// What the customer's app needs to pay (a page to open, or checkout script parameters).
+  checkout          Json
+  paidAt            DateTime?
+  createdById       String
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  refunds           Refund[]
+  events            PaymentEvent[]
+
+  @@unique([gateway, providerOrderId])
+  @@index([orderId])
+  @@index([status, createdAt])
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+/// Money sent back through the aggregator (PRD PAY-3). A failed refund stays as it is; trying again is a new refund.
+model Refund {
+  id               String       @id @default(uuid())
+  paymentId        String
+  payment          Payment      @relation(fields: [paymentId], references: [id])
+  amountPaise      Int
+  status           RefundStatus @default(PENDING)
+  providerRefundId String?      @unique
+  reason           String
+  /// Why the aggregator refused it or could not be reached.
+  error            String?
+  createdById      String
+  createdAt        DateTime     @default(now())
+  processedAt      DateTime?
+
+  @@index([paymentId])
+  @@index([status, createdAt])
+}
+
+/// Everything the aggregator told us about a payment, applied once each (webhooks, and answers in reconciliation).
+model PaymentEvent {
+  id          String   @id @default(uuid())
+  gateway     String
+  dedupeKey   String
+  kind        String
+  /// WEBHOOK or RECONCILE.
+  source      String
+  rawStatus   String
+  amountPaise Int
+  paymentId   String?
+  payment     Payment? @relation(fields: [paymentId], references: [id])
+  receivedAt  DateTime @default(now())
+
+  @@unique([gateway, dedupeKey])
+  @@index([paymentId])
+}
+
+/// One day's payments compared with the aggregator's records (PRD PAY-2).
+model PaymentReconciliation {
+  id          String   @id @default(uuid())
+  /// The India day checked, as YYYY-MM-DD.
+  day         String
+  gateway     String
+  checked     Int
+  fixed       Int
+  /// [{ paymentId, orderNo, code, fixable, fixed, detail }]
+  mismatches  Json
+  /// Set when the aggregator could not be asked about some payments.
+  error       String?
+  /// Null when run on the nightly schedule.
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([day])
+}
+
+/// A maps provider's settings (task L17): road distance and time, place search, reverse geocoding. One is enabled at
+/// a time; without one, quotes use the straight-line estimate.
+model MapProvider {
+  /// The adapter: test (test only), mappls.
+  code      String   @id
+  name      String
+  enabled   Boolean  @default(false)
+  /// Adapter settings and credentials as encrypted JSON.
+  configEnc String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

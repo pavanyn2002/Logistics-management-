@@ -18,8 +18,11 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/', text: 'Dashboard', end: true },
       { to: '/orders', text: 'Orders' },
+      { to: '/dispatch', text: 'Dispatch board', needs: 'dispatch.view' },
+      { to: '/live', text: 'Live map', needs: 'trips.live' },
       { to: '/trips', text: 'Trips' },
       { to: '/alerts', text: 'Alerts' },
+      { to: '/helpdesk', text: 'Help desk', needs: 'ticket.list' },
     ],
   },
   {
@@ -29,6 +32,17 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/vehicles', text: 'Vehicles' },
       { to: '/documents/expiring', text: 'Documents expiring' },
       { to: '/lane-rates', text: 'Lane rates' },
+      { to: '/fares', text: 'Fares' },
+      { to: '/vehicle-types', text: 'Vehicle catalogue' },
+      { to: '/cities', text: 'Cities and zones' },
+    ],
+  },
+  {
+    title: 'Platform drivers',
+    items: [
+      { to: '/drivers/deactivations', text: 'Deactivations', needs: 'deactivation.list' },
+      { to: '/drivers/terms', text: 'Driver terms', needs: 'driverTerms.list' },
+      { to: '/drivers/transactions', text: 'State transaction report', needs: 'gig.report' },
     ],
   },
   {
@@ -38,6 +52,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/finance/invoices', text: 'Invoices', needs: 'invoice.list' },
       { to: '/finance/trial-balance', text: 'Trial balance', needs: 'ledger.view' },
       { to: '/finance/ledger', text: 'Ledger', needs: 'ledger.view' },
+      { to: '/finance/payments', text: 'Online payments', needs: 'payment.list' },
     ],
   },
   {
@@ -52,6 +67,11 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/admin/users', text: 'Users', needs: 'users.manage' },
       { to: '/admin/settings', text: 'Settings' },
+      { to: '/admin/carriers', text: 'Carriers', needs: 'carrier.list' },
+      { to: '/admin/payment-gateways', text: 'Payment gateways', needs: 'paymentGateway.list' },
+      { to: '/admin/maps', text: 'Maps', needs: 'maps.manage' },
+      { to: '/admin/demo', text: 'Demo', needs: 'demo.manage' },
+      { to: '/admin/api-clients', text: 'API clients', needs: 'apiClient.manage' },
       { to: '/admin/audit', text: 'Audit log', needs: 'audit.view' },
     ],
   },

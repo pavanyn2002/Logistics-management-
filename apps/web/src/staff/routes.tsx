@@ -5,9 +5,21 @@ import { can, type Permission } from '../lib/perm';
 import { PageHeader } from '../ui';
 import { Account } from './Account';
 import { AuditLogs, Settings, Users } from './Admin';
+import { ApiClients } from './ApiClients';
+import { Carriers, VehicleCatalogue } from './Catalogue';
+import { LiveTrips, MapsProviders } from './Maps';
+import { PaymentGateways, Payments } from './Payments';
+import { Cities } from './Cities';
 import { ComplianceOverrides, ComplianceRules } from './Compliance';
 import { Dashboard } from './Dashboard';
+import { DemoMode } from './Demo';
+import { Deactivations } from './Deactivations';
+import { HelpDesk, TicketPage } from './HelpDesk';
+import { Dispatch } from './Dispatch';
+import { DriverTerms } from './DriverTerms';
+import { Fares } from './Fares';
 import { Invoices, Ledger, Settlements, TrialBalance } from './Finance';
+import { GigReport } from './GigReport';
 import { LaneRates } from './LaneRates';
 import { StaffLayout } from './Layout';
 import { LrPrint } from './LrPrint';
@@ -18,6 +30,7 @@ import { PartiesList, PartyDetail, PartyNew } from './Parties';
 import { TripDetail } from './TripDetail';
 import { TripsList } from './Trips';
 import { VehicleDetail, VehicleNew, VehiclesList } from './Vehicles';
+import { CityDetail } from './Zones';
 
 function NotFound() {
   return (
@@ -53,6 +66,7 @@ export default function StaffApp() {
         <Route path="orders" element={<OrdersList />} />
         <Route path="orders/new" element={<Guard needs="order.create"><OrderNew /></Guard>} />
         <Route path="orders/:id" element={<OrderDetail />} />
+        <Route path="dispatch" element={<Guard needs="dispatch.view"><Dispatch /></Guard>} />
         <Route path="trips" element={<TripsList />} />
         <Route path="trips/:id" element={<TripDetail />} />
         <Route path="parties" element={<PartiesList />} />
@@ -62,17 +76,33 @@ export default function StaffApp() {
         <Route path="vehicles/new" element={<Guard needs="vehicle.create"><VehicleNew /></Guard>} />
         <Route path="vehicles/:id" element={<VehicleDetail />} />
         <Route path="lane-rates" element={<LaneRates />} />
+        <Route path="fares" element={<Fares />} />
+        <Route path="vehicle-types" element={<VehicleCatalogue />} />
+        <Route path="drivers/deactivations" element={<Guard needs="deactivation.list"><Deactivations /></Guard>} />
+        <Route path="drivers/terms" element={<Guard needs="driverTerms.list"><DriverTerms /></Guard>} />
+        <Route path="drivers/transactions" element={<Guard needs="gig.report"><GigReport /></Guard>} />
         <Route path="documents/expiring" element={<DocsExpiring />} />
         <Route path="alerts" element={<Alerts />} />
+        <Route path="helpdesk" element={<Guard needs="ticket.list"><HelpDesk /></Guard>} />
+        <Route path="helpdesk/:id" element={<Guard needs="ticket.list"><TicketPage /></Guard>} />
         <Route path="finance/settlements" element={<Settlements />} />
         <Route path="finance/invoices" element={<Guard needs="invoice.list"><Invoices /></Guard>} />
         <Route path="finance/trial-balance" element={<Guard needs="ledger.view"><TrialBalance /></Guard>} />
         <Route path="finance/ledger" element={<Guard needs="ledger.view"><Ledger /></Guard>} />
+        <Route path="finance/payments" element={<Guard needs="payment.list"><Payments /></Guard>} />
         <Route path="compliance/rules" element={<ComplianceRules />} />
         <Route path="compliance/overrides" element={<Guard needs="compliance.overrides"><ComplianceOverrides /></Guard>} />
         <Route path="admin/users" element={<Guard needs="users.manage"><Users /></Guard>} />
         <Route path="admin/settings" element={<Settings />} />
         <Route path="admin/audit" element={<Guard needs="audit.view"><AuditLogs /></Guard>} />
+        <Route path="admin/carriers" element={<Guard needs="carrier.list"><Carriers /></Guard>} />
+        <Route path="admin/payment-gateways" element={<Guard needs="paymentGateway.list"><PaymentGateways /></Guard>} />
+        <Route path="admin/maps" element={<Guard needs="maps.manage"><MapsProviders /></Guard>} />
+        <Route path="admin/demo" element={<Guard needs="demo.manage"><DemoMode /></Guard>} />
+        <Route path="live" element={<Guard needs="trips.live"><LiveTrips /></Guard>} />
+        <Route path="admin/api-clients" element={<Guard needs="apiClient.manage"><ApiClients /></Guard>} />
+        <Route path="cities" element={<Cities />} />
+        <Route path="cities/:id" element={<CityDetail />} />
         <Route path="account" element={<Account />} />
         <Route path="*" element={<NotFound />} />
       </Route>

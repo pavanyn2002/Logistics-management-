@@ -272,6 +272,8 @@ export class TripSafeguardsService {
   async proposeDropChange(orderId: string, dto: DropChangeDto, user: AuthUser) {
     const order = await this.ownOrder(orderId, user);
     if (!SAME_CITY.includes(order.serviceType) || !order.cityId) throw new DomainError('SAME_CITY_ONLY', 'The drop can be changed in the app for same-city orders; call us for an intercity order', 422);
+    // A new price would need a second payment or a part refund: not in this release (task L16).
+    if (order.paymentMode === 'ONLINE') throw new DomainError('PREPAID_DROP_LOCKED', 'A booking paid online cannot change its drop in the app; call us', 422);
     const trip = await this.changeableTrip(order);
     const drop: NewDrop = {
       dropName: dto.dropName.trim(), dropAddress: dto.dropAddress.trim(), dropPincode: dto.dropPincode ?? null,
@@ -369,9 +371,14 @@ export class TripSafeguardsService {
         // Read again under the update: a trip that reached the drop meanwhile keeps its old drop.
         const moved = await tx.trip.updateMany({
           where: { id: trip.id, status: { in: DROP_CHANGEABLE } },
-          data: { customerPricePaise: change.newPricePaise, ...(change.newHirePaise != null ? { hirePricePaise: change.newHirePaise } : {}) },
+          data: { customerPricePaise: change.newPricePaise },
         });
         if (moved.count !== 1) throw conflict('DROP_CHANGE_STALE', 'The vehicle has reached the drop; the drop can no longer change');
+        // The earning rule's new hire price replaces only the one the change was priced on: a hire price staff set by
+        // hand since then stays.
+        if (change.newHirePaise != null && change.oldHirePaise != null && change.newHirePaise !== change.oldHirePaise) {
+          await tx.trip.updateMany({ where: { id: trip.id, hirePricePaise: change.oldHirePaise }, data: { hirePricePaise: change.newHirePaise } });
+        }
         await tx.tripEvent.create({
           data: {
             tripId: trip.id, type: 'DROP_CHANGED', actorId: user.id, note: `Drop changed to ${drop.dropName}, ${drop.dropAddress}${dto.note ? ` (${dto.note})` : ''}`,

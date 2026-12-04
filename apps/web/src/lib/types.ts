@@ -1,6 +1,6 @@
 /** Shapes returned by the API. Mirrors apps/api/prisma/schema.prisma and the controller responses. */
 
-export type Role = 'ADMIN' | 'OPS' | 'FINANCE' | 'COMPLIANCE' | 'SUPPLY' | 'DRIVER' | 'SUPPLIER';
+export type Role = 'ADMIN' | 'OPS' | 'FINANCE' | 'COMPLIANCE' | 'SUPPLY' | 'DRIVER' | 'SUPPLIER' | 'CUSTOMER';
 export const STAFF_ROLES: Role[] = ['ADMIN', 'OPS', 'FINANCE', 'COMPLIANCE', 'SUPPLY'];
 
 export interface User {
@@ -59,6 +59,10 @@ export interface Party {
   upiId: string | null;
   bankVerified: boolean;
   aadhaarLast4: string | null;
+  /** The e-Shram Universal Account Number (PRD GIG-1). */
+  eshramUan?: string | null;
+  /** The ID the State gives a platform worker. */
+  stateWorkerId?: string | null;
   /** null: the install's default language. */
   preferredLanguage: string | null;
   status: RecordStatus;
@@ -169,6 +173,8 @@ export interface Order {
   orderNo: string;
   /** Where the order came from: the console, the customer app, a marketplace. */
   channel?: string;
+  /** INTERCITY_FTL, CITY_ON_DEMAND or CITY_SCHEDULED. */
+  serviceType?: string;
   customerId: string;
   pickupName: string;
   pickupAddress: string;
@@ -196,6 +202,11 @@ export interface Order {
   distanceKm: number | null;
   /** Hidden from drivers and suppliers. */
   pricePaise?: number;
+  /** CREDIT, CASH or ONLINE (L16). */
+  paymentMode?: string;
+  /** ONLINE orders: AWAITING until paid (not dispatched meanwhile), then PAID. */
+  paymentStatus?: 'NOT_DUE' | 'AWAITING' | 'PAID';
+  payBy?: string | null;
   status: OrderStatus;
   notes: string | null;
   createdAt: string;
@@ -566,7 +577,7 @@ export interface AuditLog {
   createdAt: string;
 }
 
-export type SettingValue = string | number | boolean | number[];
+export type SettingValue = string | number | boolean | number[] | string[];
 /** Groups of business parameters. New groups and fields appear without a web release, so the screen renders them by type. */
 export type AppSettings = Record<string, Record<string, SettingValue>>;
 

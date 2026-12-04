@@ -40,6 +40,36 @@ const RULES = {
   'audit.view': ['ADMIN', 'COMPLIANCE'],
   'users.manage': ['ADMIN'],
   'settings.edit': ['ADMIN'],
+  // L11: fares.ts, cities.ts, platform.ts, dispatch.ts, gig.ts
+  'fareRule.manage': ['ADMIN', 'FINANCE'],
+  'earningRule.list': ['ADMIN', 'FINANCE', 'OPS'],
+  'city.manage': ['ADMIN'],
+  'apiClient.manage': ['ADMIN'],
+  'dispatch.view': ['ADMIN', 'OPS'],
+  'deactivation.list': ['ADMIN', 'COMPLIANCE', 'OPS'],
+  'deactivation.manage': ['ADMIN', 'COMPLIANCE'],
+  'driverTerms.list': ['ADMIN', 'COMPLIANCE'],
+  'driverTerms.publish': ['ADMIN'],
+  'gig.report': ['ADMIN', 'FINANCE', 'COMPLIANCE'],
+  // L11: helpdesk.ts (staff desk and claims)
+  'ticket.list': ['ADMIN', 'OPS', 'FINANCE'],
+  // L11: vehicle-types.ts, carriers.ts, drop-change.ts, booking-rules.ts
+  'vehicleType.manage': ['ADMIN'],
+  'carrier.list': ['ADMIN', 'OPS'],
+  'carrier.manage': ['ADMIN'],
+  'carrier.book': ['ADMIN', 'OPS'],
+  'dropChange.manage': ['ADMIN', 'OPS'],
+  'bookingAccount.view': ['ADMIN', 'OPS', 'FINANCE'],
+  // L16: payments.ts
+  'maps.manage': ['ADMIN'],
+  // L26: demo.ts
+  'demo.manage': ['ADMIN'],
+  'trips.live': ['ADMIN', 'OPS'],
+  'paymentGateway.list': ['ADMIN', 'FINANCE'],
+  'paymentGateway.manage': ['ADMIN'],
+  'payment.list': ['ADMIN', 'FINANCE', 'OPS'],
+  'payment.refund': ['ADMIN', 'FINANCE'],
+  'payment.reconcile': ['ADMIN', 'FINANCE'],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof RULES;

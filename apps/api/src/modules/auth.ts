@@ -11,6 +11,7 @@ import { RateLimit, RateLimiter } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { LANGUAGES, Language } from '../domain/languages';
 import { Notifier } from './notify';
+import { PushService } from './push';
 
 /** The messages that carry a one-time code. */
 type CodeKind = 'LOGIN_CODE' | 'BOOKING_CODE' | 'DELIVERY_CODE';
@@ -26,8 +27,11 @@ export class OtpService {
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
-  /** Creates a one-time code, invalidating earlier ones for the same phone, purpose and reference. */
-  async issue(phone: string, purpose: OtpPurpose, refId: string, kind: CodeKind, params: Record<string, string> = {}, language?: Language): Promise<string | undefined> {
+  /**
+   * Creates a one-time code, invalidating earlier ones for the same phone, purpose and reference. The code comes back only
+   * with OTP_DEV_ECHO, or to demo mode's simulated driver (`reveal`, honoured only with DEMO_MODE); never over HTTP otherwise.
+   */
+  async issue(phone: string, purpose: OtpPurpose, refId: string, kind: CodeKind, params: Record<string, string> = {}, language?: Language, opts: { reveal?: boolean } = {}): Promise<string | undefined> {
     const code = randomOtp();
     await this.prisma.$transaction([
       this.prisma.otpChallenge.updateMany({ where: { phone, purpose, refId, consumedAt: null }, data: { consumedAt: new Date() } }),
@@ -36,7 +40,7 @@ export class OtpService {
       }),
     ]);
     await this.notifier.send(kind, phone, { ...params, code }, { type: 'OTP', id: purpose }, language);
-    return this.config.otpDevEcho ? code : undefined;
+    return this.config.otpDevEcho || (opts.reveal && this.config.demoMode) ? code : undefined;
   }
 
   /** `consume: false` checks the code (a wrong one still counts as a try) and leaves it usable. */
@@ -99,6 +103,7 @@ export class AuthService {
     if (row.revokedAt) {
       // A used token came back: assume it was stolen and end every session in this chain.
       await this.prisma.refreshToken.updateMany({ where: { familyId: row.familyId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await PushService.forgetDevices(this.prisma, [row.userId]);
       throw this.invalid();
     }
     if (row.expiresAt.getTime() < Date.now() || !row.user.active) throw this.invalid();
@@ -165,6 +170,8 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(next) } }),
       this.prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } }),
+      this.prisma.deviceToken.deleteMany({ where: { userId: id } }),
+      this.prisma.pushSubscription.deleteMany({ where: { userId: id } }),
     ]);
     return { ok: true };
   }

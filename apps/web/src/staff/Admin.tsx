@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useUser } from '../auth';
-import { api } from '../lib/api';
+import { api, errorMessage } from '../lib/api';
 import { RE, fmtDate, fmtDateTime, label, textError } from '../lib/format';
-import { bpsToPercent, formatPaise, paiseToInput, parseRupees, percentToBps } from '../lib/money';
+import { formatPaise } from '../lib/money';
+import { fromInput, kindOf, textMax, toInput } from '../lib/settingsInput';
 import { can } from '../lib/perm';
 import type { AppSettings, AuditLog, Page, Role, SettingValue, StaffUser } from '../lib/types';
 import {
@@ -138,6 +139,7 @@ export function Users() {
 const GROUP_TITLE: Record<string, string> = {
   company: 'Company', gst: 'GST', tds: 'TDS on supplier payments', eway: 'E-way bill', cash: 'Cash', alerts: 'Alerts',
   tracking: 'Tracking', detention: 'Detention', notifications: 'Notifications',
+  channels: 'Order channels', gig: 'Platform drivers (gig workers)', branding: 'Booking app branding',
 };
 const FIELD_LABEL: Record<string, string> = {
   gstin: 'GSTIN', stateCode: 'State code (2 digits)', carrierRegistrationNo: 'Carrier registration no.', controlRoomPhone: 'Control room phone (receives SOS)',
@@ -146,6 +148,12 @@ const FIELD_LABEL: Record<string, string> = {
   dailyCapPaise: 'Daily cash cap per supplier', documentExpiryDays: 'Document expiry reminders (days before)', staleTrackingMinutes: 'Alert when no location for (minutes)',
   geofenceRadiusM: 'Arrival radius around a site (metres)', freeHoursPickup: 'Free waiting hours at pickup', freeHoursDrop: 'Free waiting hours at drop',
   milestones: 'Send milestone messages to customers', expiryReminders: 'Send document expiry reminders',
+  consoleEnabled: 'Console: staff create orders', apiEnabled: 'API: booking platforms create orders with a key', bookingEnabled: 'Booking app: customers book themselves',
+  uploadEnabled: 'Upload: orders from a spreadsheet',
+  supportName: 'Named contact for drivers', supportPhone: 'Contact phone', supportEmail: 'Contact email', disputeCommittee: 'Dispute resolution committee',
+  boardContact: 'Welfare Board contact (if the committee does not settle it)', payoutDays: 'Pay drivers within (days of delivery, at most 7)',
+  noticeDays: 'Deactivation notice (days, at least 14)',
+  appName: 'App name shown to customers (blank: the company name)', primaryColor: 'Main colour (#RRGGBB)',
 };
 
 /** "freeHoursPickup" -> "Free hours pickup", for settings added after this screen was written. */
@@ -154,45 +162,11 @@ function camelLabel(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-type FieldKind = 'bool' | 'text' | 'percent' | 'rupees' | 'number' | 'list';
-const kindOf = (key: string, value: SettingValue): FieldKind =>
-  typeof value === 'boolean' ? 'bool' : typeof value === 'string' ? 'text' : Array.isArray(value) ? 'list' : key.endsWith('Bps') ? 'percent' : key.endsWith('Paise') ? 'rupees' : 'number';
-
-function toInput(kind: FieldKind, value: SettingValue): string | boolean {
-  if (kind === 'bool') return value === true;
-  if (kind === 'percent') return bpsToPercent(Number(value));
-  if (kind === 'rupees') return paiseToInput(Number(value));
-  if (kind === 'list') return (value as number[]).join(', ');
-  return String(value);
-}
-
-/** Converts what was typed back to the stored type; returns an error message instead when it is not acceptable. */
-function fromInput(kind: FieldKind, raw: string | boolean): { value: SettingValue } | { error: string } {
-  if (kind === 'bool') return { value: raw === true };
-  const s = String(raw).trim();
-  if (kind === 'text') return { value: s };
-  if (kind === 'percent') {
-    const bps = percentToBps(s);
-    return bps == null ? { error: 'Enter a percentage from 0 to 100, with at most two decimals' } : { value: bps };
-  }
-  if (kind === 'rupees') {
-    const paise = parseRupees(s);
-    return paise == null ? { error: 'Enter an amount in rupees' } : { value: paise };
-  }
-  if (kind === 'list') {
-    const parts = s.split(/[\s,]+/).filter(Boolean);
-    if (parts.length === 0 || parts.some((x) => !/^\d+$/.test(x))) return { error: 'Enter whole numbers separated by commas' };
-    return { value: parts.map(Number) };
-  }
-  if (!/^\d+(\.\d+)?$/.test(s)) return { error: 'Enter a number that is zero or more' };
-  return { value: Number(s) };
-}
-
 function SettingsGroup({ group, values, editable }: { group: string; values: Record<string, SettingValue>; editable: boolean }) {
   const keys = Object.keys(values);
-  const [draft, setDraft] = useState<Record<string, string | boolean>>(() => Object.fromEntries(keys.map((k) => [k, toInput(kindOf(k, values[k] as SettingValue), values[k] as SettingValue)])));
+  const [draft, setDraft] = useState<Record<string, string | boolean>>(() => Object.fromEntries(keys.map((k) => [k, toInput(kindOf(group, k, values[k] as SettingValue), values[k] as SettingValue)])));
   const [tried, setTried] = useState(false);
-  const parsed = Object.fromEntries(keys.map((k) => [k, fromInput(kindOf(k, values[k] as SettingValue), draft[k] ?? '')]));
+  const parsed = Object.fromEntries(keys.map((k) => [k, fromInput(kindOf(group, k, values[k] as SettingValue), draft[k] ?? '')]));
   const extra = (k: string): string | undefined => {
     const p = parsed[k];
     if (!p || 'error' in p) return undefined;
@@ -230,7 +204,7 @@ function SettingsGroup({ group, values, editable }: { group: string; values: Rec
       >
         <div className="form-grid">
           {keys.map((k) => {
-            const kind = kindOf(k, values[k] as SettingValue);
+            const kind = kindOf(group, k, values[k] as SettingValue);
             const text = FIELD_LABEL[k] ?? camelLabel(k);
             const p = parsed[k];
             if (kind === 'bool') return <CheckField key={k} label={text} checked={draft[k] === true} disabled={!editable} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.checked }))} />;
@@ -241,18 +215,20 @@ function SettingsGroup({ group, values, editable }: { group: string; values: Rec
                   ? formatPaise(Number(p.value))
                   : kind === 'list'
                     ? 'Comma-separated, e.g. 30, 15, 7, 1'
-                    : undefined;
+                    : kind === 'words'
+                      ? 'Comma-separated words or phrases; may be empty'
+                      : undefined;
             return (
               <TextField
                 key={k}
                 label={kind === 'percent' ? `${text} (%)` : kind === 'rupees' ? `${text} (₹)` : text}
                 value={String(draft[k] ?? '')}
-                inputMode={kind === 'text' || kind === 'list' ? undefined : 'decimal'}
+                inputMode={kind === 'percent' || kind === 'rupees' ? 'decimal' : kind === 'number' ? 'numeric' : undefined}
                 disabled={!editable}
                 onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))}
                 error={tried ? errorOf(k) : undefined}
                 hint={hint}
-                maxLength={300}
+                maxLength={kind === 'words' ? 4000 : textMax(group, k)}
               />
             );
           })}
@@ -264,6 +240,53 @@ function SettingsGroup({ group, values, editable }: { group: string; values: Rec
           </Button>
         )}
       </form>
+    </Card>
+  );
+}
+
+interface PublicBranding {
+  name: string;
+  logoPath: string | null;
+}
+
+/** The booking app's logo (PRD BKG-7): an image uploaded on its own, served publicly. */
+function BrandingLogo({ editable }: { editable: boolean }) {
+  const branding = useQuery({ queryKey: ['public-branding'], queryFn: () => api.get<PublicBranding>('/public/branding') });
+  const [problem, setProblem] = useState<string | null>(null);
+  const set = useAction((fileId: string | null) => api.put<PublicBranding>('/branding/logo', { fileId }), { success: 'Logo saved' });
+  const upload = async (file: File | undefined) => {
+    setProblem(null);
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return setProblem('Choose a PNG, JPEG or WebP image');
+    if (file.size > 2 * 1024 * 1024) return setProblem('Choose an image under 2 MB');
+    try {
+      const stored = await api.upload(file, file.name);
+      set.run(stored.id);
+    } catch (e) {
+      setProblem(errorMessage(e));
+    }
+  };
+  // The cache-busting query makes a new logo show at once.
+  const src = branding.data?.logoPath ? `/api/v1${branding.data.logoPath}?v=${branding.dataUpdatedAt}` : null;
+  return (
+    <Card title="Booking app logo" testId="settings-branding-logo">
+      {src ? <img src={src} alt="Current logo" className="logo-preview" /> : <p className="muted">No logo: the booking app shows the name only.</p>}
+      {editable && (
+        <div className="row-actions">
+          <label className="btn">
+            Upload a logo
+            <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => void upload(e.target.files?.[0])} />
+          </label>
+          {src && (
+            <Button className="btn" pending={set.pending} onClick={() => set.run(null)}>
+              Remove logo
+            </Button>
+          )}
+        </div>
+      )}
+      {problem && <p className="text-error">{problem}</p>}
+      <ErrorBanner error={set.error} />
+      <p className="muted small">Customers see it at /book, with the app name and colour above and the customer-care contact from the company settings.</p>
     </Card>
   );
 }
@@ -285,6 +308,7 @@ export function Settings() {
                 // Remount after a save so the form shows exactly what the server stored.
                 <SettingsGroup key={`${group}:${JSON.stringify(values)}`} group={group} values={values} editable={editable} />
               ))}
+            <BrandingLogo editable={editable} />
           </div>
         )}
       </QueryView>

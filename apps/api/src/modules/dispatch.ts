@@ -168,7 +168,8 @@ export class DispatchService {
     const types: ServiceType[] = [...(s.autoCityOnDemand ? ['CITY_ON_DEMAND' as const] : []), ...(s.autoCityScheduled ? ['CITY_SCHEDULED' as const] : [])];
     if (types.length === 0) return;
     const due: Prisma.OrderWhereInput = {
-      status: 'OPEN', serviceType: { in: types }, pickupLat: { not: null }, pickupLng: { not: null },
+      // An online booking is looked for a vehicle only once it is paid (task L16).
+      status: 'OPEN', paymentStatus: { not: 'AWAITING' }, serviceType: { in: types }, pickupLat: { not: null }, pickupLng: { not: null },
       reportingAt: { gte: new Date(now.getTime() - STALE_ORDER_MS), lte: new Date(now.getTime() + s.leadMinutes * 60_000) },
     };
     const orders = await this.prisma.order.findMany({ where: { ...due, dispatch: { is: null } }, select: { id: true }, take: TICK_BATCH });
@@ -437,6 +438,7 @@ export class DispatchService {
       const order = await tx.order.findUnique({ where: { id: orderId }, include: { dispatch: true } });
       if (!order) throw notFound('Order');
       if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
+      if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first; a vehicle is looked for once paid', 409);
       if (!SAME_CITY.includes(order.serviceType)) throw new DomainError('SAME_CITY_ONLY', 'Auto-dispatch finds drivers for same-city orders only');
       if (order.pickupLat == null || order.pickupLng == null) throw new DomainError('NO_PICKUP_POSITION', 'The order has no pickup position to search around');
       if (order.dispatch && RUNNING.includes(order.dispatch.status)) throw new DomainError('DISPATCH_RUNNING', 'A search is already running for this order', 409);

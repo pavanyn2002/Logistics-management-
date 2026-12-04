@@ -1,9 +1,25 @@
 import { loadConfig } from '../config';
 import { redact } from './audit.interceptor';
+import { keepStoredCredentials, maskCredentials } from './mask';
 import { decryptField, encryptField, hashPassword, randomOtp, safeEqual, verifyPassword } from './crypto';
 import { normalisePhone, normaliseRegNo } from './dto';
 import { RateLimiter } from './rate-limit';
 import { sniffType } from '../modules/documents';
+
+describe('carrier credentials on saving', () => {
+  const stored = { authToken: 'secret-token-1234', environment: 'test', callbackUrl: 'https://x.example/cb?apikey=k1' };
+
+  it('keeps a stored credential left out or sent back masked, and drops other settings left out', () => {
+    expect(keepStoredCredentials(stored, { environment: 'live' })).toEqual({ config: { authToken: 'secret-token-1234', environment: 'live' } });
+    expect(keepStoredCredentials(stored, maskCredentials(stored))).toEqual({ config: stored });
+    expect(keepStoredCredentials(stored, { authToken: 'new-token-9999' })).toEqual({ config: { authToken: 'new-token-9999' } });
+  });
+
+  it('refuses a masked value with nothing stored behind it', () => {
+    expect(keepStoredCredentials({}, { authToken: '…1234' })).toEqual({ maskedKey: 'authToken' });
+    expect(keepStoredCredentials({ environment: 'test' }, { callbackUrl: 'https://x.example/cb?…' })).toEqual({ maskedKey: 'callbackUrl' });
+  });
+});
 
 describe('crypto', () => {
   it('hashes and verifies passwords, with a fresh salt each time', async () => {
@@ -93,6 +109,13 @@ describe('configuration', () => {
     expect(() => loadConfig({ ...base, JWT_SECRET: 'dev-only-secret-change-me-dev-only-secret-change-me' })).toThrow(/placeholder/);
     expect(() => loadConfig({ ...base, DATA_ENCRYPTION_KEY: 'abc' })).toThrow(/32 bytes/);
     expect(() => loadConfig({ ...base, DATABASE_URL: '' })).toThrow(/DATABASE_URL/);
+  });
+
+  it('turns native push on only for the Expo service', () => {
+    expect(loadConfig(base).nativePush).toBeNull();
+    expect(loadConfig({ ...base, NATIVE_PUSH: 'expo', EXPO_ACCESS_TOKEN: 'tok' }).nativePush).toEqual({ url: 'https://exp.host/--/api/v2/push/send', accessToken: 'tok' });
+    expect(loadConfig({ ...base, NATIVE_PUSH: 'expo' }).nativePush).toMatchObject({ accessToken: null });
+    expect(() => loadConfig({ ...base, NATIVE_PUSH: 'firebase' })).toThrow(/NATIVE_PUSH/);
   });
 
   it('refuses to echo OTPs in production', () => {

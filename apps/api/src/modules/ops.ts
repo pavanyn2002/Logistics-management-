@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpStatus, Injectable, Logger, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import { MAX_PAYOUT_DAYS } from '../domain/gig';
 import { Cron } from '@nestjs/schedule';
 import { AlertStatus, Prisma, Role, RuleSeverity } from '@prisma/client';
 import { IsBoolean, IsEnum, IsObject, IsOptional, IsUUID } from 'class-validator';
@@ -8,6 +9,7 @@ import { PageQuery, paging } from '../common/dto';
 import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { SkipRateLimit } from '../common/rate-limit';
+import { APP_COMMIT, APP_VERSION } from '../common/version';
 import { RedisService } from '../common/redis.service';
 import { CHECKS } from '../domain/compliance';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES } from '../domain/trip-state';
@@ -157,6 +159,20 @@ export class AlertsService {
     for (const t of unresolved) {
       raised += await this.raise({ type: 'TICKET_RESOLVE_OVERDUE', severity: 'HIGH', subjectType: 'TICKET', subjectId: t.id, message: `Complaint ${t.ticketNo} has passed its resolution date`, dedupeKey: `ticket-resolve:${t.id}:${t.reopenedCount}` });
     }
+
+    // Platform drivers paid later than the payout period after delivery (PRD GIG-2; Karnataka gig-worker Act 2025, s.15).
+    const payoutCutoff = new Date(now.getTime() - Math.min(s.gig.payoutDays, MAX_PAYOUT_DAYS) * 86_400_000);
+    const unpaid = await this.prisma.trip.findMany({
+      where: {
+        status: { in: ['POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED'] }, supplier: { roles: { has: 'DRIVER' } }, pod: { submittedAt: { lt: payoutCutoff } },
+        OR: [{ settlement: { is: null } }, { settlement: { status: { not: 'PAID' } } }],
+      },
+      select: { id: true, tripNo: true },
+      take: 1000,
+    });
+    for (const t of unpaid) {
+      raised += await this.raise({ type: 'PAYOUT_LATE', severity: 'HIGH', subjectType: 'TRIP', subjectId: t.id, message: `The driver of ${t.tripNo} has not been paid within ${s.gig.payoutDays} days of delivery`, dedupeKey: `payout-late:${t.id}` });
+    }
     return raised;
   }
 
@@ -272,6 +288,7 @@ export class ReportsController {
       this.redis.ping(),
     ]);
     // Redis being down degrades rate limiting to per-process counters but does not stop the service.
-    res.status(db ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE).json({ status: db ? (redis ? 'ok' : 'degraded') : 'down', db, redis });
+    // The release lets an upgrade wait for the new version to answer (PRD INS-2); a release number is not a secret.
+    res.status(db ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE).json({ status: db ? (redis ? 'ok' : 'degraded') : 'down', db, redis, version: APP_VERSION, commit: APP_COMMIT });
   }
 }

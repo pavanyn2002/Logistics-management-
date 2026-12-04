@@ -30,9 +30,9 @@ git clone <this repository> lms && cd lms/deploy
 # and prints the first admin password once.
 ./gen-env.sh app.yourcompany.in you@yourcompany.in
 
-docker compose up -d --build        # first build takes a few minutes
+GIT_COMMIT=$(git rev-parse HEAD) docker compose up -d --build   # first build takes a few minutes; /health reports the commit
 docker compose ps                   # every service should be "healthy" or "running"
-curl -s http://localhost/api/v1/health   # {"status":"ok","db":true,"redis":true}
+curl -s http://localhost/api/v1/health   # {"status":"ok","db":true,"redis":true,"version":...,"commit":...}
 
 # Once DNS points at this server:
 ./enable-tls.sh you@yourcompany.in  # gets a Let's Encrypt certificate and switches to HTTPS
@@ -44,6 +44,9 @@ Open `https://app.yourcompany.in`, log in with the admin email and the printed p
 2. Admin → Settings → **company**: your legal name, GSTIN, GST state code, address, common-carrier registration number. These print on consignment notes and decide CGST/SGST versus IGST.
 3. Admin → Settings: confirm the GST, TDS, e-way bill and cash-cap values with your accountant (see `docs/COMPLIANCE.md`).
 4. Admin → Users: create accounts for your staff. Use a different person for preparing and approving settlements.
+   For the customer booking app at `/book`: Admin → Settings → **Booking app branding** (the app's name and colour) and the
+   logo (upload a PNG, JPEG or WebP on its own, not a file used elsewhere), the company's customer care and grievance
+   officer, then switch on the booking channel in **Order channels**.
 5. Copy `deploy/.env` to a password manager. **If you lose `DATA_ENCRYPTION_KEY`, stored bank account numbers cannot be recovered.**
 
 ### Without a domain yet
@@ -71,6 +74,11 @@ pair: run `npx web-push generate-vapid-keys`, put `VAPID_PUBLIC_KEY`, `VAPID_PRI
 `VAPID_SUBJECT` (`mailto:` your operations address) in `deploy/.env`, and restart the API. Keep the
 private key secret and do not change the pair later: browsers subscribed with the old key stop
 receiving pushes until they subscribe again.
+
+**The driver app's pushes** go through the Expo push service: set `NATIVE_PUSH=expo` in `deploy/.env` (and
+`EXPO_ACCESS_TOKEN` if the client's Expo project requires access tokens). Build the app for the client first
+(`apps/driver/README.md`: the API host and the Expo project linked to the client's Firebase project); a release build
+with the placeholder host or a plain `http://` address refuses to start.
 
 ## 4. Rate limiting
 
@@ -115,6 +123,9 @@ sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo
 - Built in already: API container runs as a non-root user on a read-only filesystem with all Linux
   capabilities dropped; Redis requires a password; request bodies are capped; security headers and a strict
   Content-Security-Policy are set; bank account numbers are encrypted at rest; every change is audit-logged.
+- The Content-Security-Policy allows images only from the site itself, plus the live map's tile server when
+  `MAP_TILE_ORIGIN` is set in `deploy/.env` (one https origin; anything else is ignored; `MAPS.md`). After changing it:
+  `docker compose up -d web`.
 
 ## 6. Backups and restore
 
@@ -126,30 +137,35 @@ does not survive losing the VM.
 
 ```bash
 docker compose exec backup sh /usr/local/bin/backup.sh once     # take one now
+```
 
-# Restore the database (stops the API, replaces all data):
+To go back to the release and data from before an upgrade, use `./rollback.sh` (`docs/RELEASES.md`). By hand:
+
+```bash
+# Restore the database (stops the API, replaces all data, in one transaction):
 docker compose stop api
-docker compose exec -T postgres pg_restore -U lms -d lms --clean --if-exists --no-owner < backups/db-YYYYMMDD-HHMMSS.dump
+docker compose exec -T backup sh -c "{ echo 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'; pg_restore --no-owner -f - /backups/db-YYYYMMDD-HHMMSS.dump; } | psql -q -v ON_ERROR_STOP=1 --single-transaction"
 docker compose start api
 
-# Restore uploaded files:
-docker compose run --rm -v "$PWD/backups:/b" --entrypoint sh api -c "tar -xzf /b/files-YYYYMMDD-HHMMSS.tgz -C /data"
+# Restore uploaded files (the backup belongs to root; the API's user writes the uploads):
+docker compose exec -T backup chown 1000:1000 /backups/files-YYYYMMDD-HHMMSS.tgz
+docker compose run --rm --no-deps -v "$PWD/backups:/b:ro" --entrypoint sh api -c "tar -xzf /b/files-YYYYMMDD-HHMMSS.tgz -C /data"
 ```
 
 Practise a restore on a spare VM before you depend on it, and again every quarter.
 
 ## 7. Updating
 
+Installs run tagged releases. Upgrade to one with:
+
 ```bash
-cd lms && git pull
-cd deploy && docker compose exec backup sh /usr/local/bin/backup.sh once
-docker compose up -d --build
-docker compose logs -f api      # watch it apply migrations and start
+cd lms/deploy && ./upgrade.sh v0.2.0
 ```
 
-Database migrations run automatically when the API starts. If a migration fails the API does not
-start and the previous data is untouched; restore the backup taken above if you need to roll back
-past a migration.
+It takes a backup, checks out the tag, rebuilds and waits until `/health` reports the new commit.
+Migrations run automatically when the API starts. If anything fails it prints the `./rollback.sh`
+command that restores the previous release and the backup. `docs/RELEASES.md` has the details and
+the rules releases follow; `docs/INSTALL.md` is the procedure for a new client.
 
 ## 8. Watching it
 

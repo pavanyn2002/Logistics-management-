@@ -8,6 +8,8 @@ import { Loading } from './ui';
 // The staff console and the driver app are separate bundles: a driver's phone never downloads the console.
 const StaffApp = lazy(() => import('./staff/routes'));
 const DriverApp = lazy(() => import('./driver/routes'));
+// The customer booking app (task L10) is a third bundle, opened at /book.
+const BookApp = lazy(() => import('./book/routes'));
 
 /** Last line of defence: a rendering bug shows a message and a way out instead of a blank page. */
 class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -60,6 +62,8 @@ function SignedIn() {
       </Routes>
     );
   }
+  // A customer who reaches the staff or driver pages belongs in the booking app.
+  if (user.role === 'CUSTOMER') return <Navigate to="/book" replace />;
   if (location.pathname === '/login') {
     const from = (location.state as { from?: unknown } | null)?.from;
     return <Navigate to={typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : '/'} replace />;
@@ -72,6 +76,14 @@ export function App() {
     <ErrorBoundary>
       <Routes>
         <Route path="/track/:token" element={<Track />} />
+        <Route
+          path="/book/*"
+          element={
+            <Suspense fallback={<FullPageLoading />}>
+              <BookApp />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<SignedIn />} />
       </Routes>
     </ErrorBoundary>

@@ -4,14 +4,16 @@ import { ClaimStatus, PaymentMode, Prisma, Role, TicketCategory, TicketChannel, 
 import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, paging } from '../common/dto';
-import { DomainError, conflict, notFound } from '../common/errors';
+import { DomainError, conflict, forbidden, notFound } from '../common/errors';
+import { LOGO_KEY } from './branding';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { financialYear, seriesNumber } from '../domain/eway';
 import {
-  CLAIM_CATEGORIES, ORDER_CATEGORIES, canReopen, claimCap, claimDecisionProblem, claimOutcome, claimWindowOpen, overdueClock, ticketClocks,
+  CLAIM_CATEGORIES, CUSTOMER_TICKET_CATEGORIES, DRIVER_TICKET_CATEGORIES, ORDER_CATEGORIES, canReopen, claimCap, claimDecisionProblem, claimOutcome, claimWindowOpen, overdueClock, ticketClocks,
 } from '../domain/helpdesk';
+import { DISPUTE_REPORT_DAYS } from '../domain/gig';
 import { bookingAccount } from './booking-account';
 import { sendStoredFile } from './documents';
 import { FinanceService } from './finance';
@@ -82,6 +84,7 @@ class TicketQuery extends PageQuery {
   @IsOptional() @IsIn(['ACK', 'RESOLVE', 'ANY']) overdue?: 'ACK' | 'RESOLVE' | 'ANY';
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsUUID() orderId?: string;
+  @IsOptional() @IsIn(['true', 'false']) forDriver?: 'true' | 'false';
 }
 
 class MyTicketQuery extends PageQuery {
@@ -97,6 +100,14 @@ const TICKET_INCLUDE = {
  * The customer help desk (PRD CTL-6, SAF-6): tickets per booking with the acknowledgement and resolution clocks, and
  * damage and loss claims against the liability cap, settled with a ledger posting.
  */
+/** Whom a driver can reach: the named contact and the dispute committee, and the Board after them (ss.17, 18, 22). */
+function driverContact(gig: { supportName: string; supportPhone: string; supportEmail: string; disputeCommittee: string; boardContact: string }) {
+  return {
+    support: gig.supportName ? { name: gig.supportName, phone: gig.supportPhone || null, email: gig.supportEmail || null } : null,
+    disputeCommittee: gig.disputeCommittee || null, board: gig.boardContact || null,
+  };
+}
+
 @Injectable()
 export class HelpdeskService {
   constructor(
@@ -111,8 +122,24 @@ export class HelpdeskService {
   // ---- opening a ticket ----
 
   async openByCustomer(user: AuthUser, dto: NewTicketDto) {
+    if (!CUSTOMER_TICKET_CATEGORIES.includes(dto.category)) throw new DomainError('WRONG_CATEGORY', 'Choose what the complaint is about from the list', 422);
     const { party } = await bookingAccount(this.prisma, user.id);
     return this.open(party.id, dto, user, TicketChannel.APP);
+  }
+
+  /** A driver's grievance for the dispute committee (s.22): its action report is due within 14 days. */
+  async openByDriver(user: AuthUser, dto: NewTicketDto) {
+    if (!(DRIVER_TICKET_CATEGORIES as readonly string[]).includes(dto.category)) throw new DomainError('WRONG_CATEGORY', 'Choose what the grievance is about from the list', 422);
+    if (dto.orderId || dto.claimedRupees) throw new DomainError('NOT_FOR_DRIVERS', 'A grievance names no booking or claim amount; describe it in the text', 422);
+    if (!user.partyId) throw forbidden();
+    return this.open(user.partyId, dto, user, TicketChannel.APP, true);
+  }
+
+  /** The party a login acts for at the desk: a customer's booking account, or the driver's own party. */
+  private async partyOf(user: AuthUser): Promise<string> {
+    if (user.role === Role.CUSTOMER) return (await bookingAccount(this.prisma, user.id)).party.id;
+    if (!user.partyId) throw forbidden();
+    return user.partyId;
   }
 
   async openByStaff(dto: StaffTicketDto, user: AuthUser) {
@@ -121,15 +148,15 @@ export class HelpdeskService {
     return this.open(party.id, dto, user, dto.channel);
   }
 
-  private async open(partyId: string, dto: NewTicketDto, user: AuthUser, channel: TicketChannel) {
+  private async open(partyId: string, dto: NewTicketDto, user: AuthUser, channel: TicketChannel, forDriver = false) {
     const { helpdesk, bookingRules } = await this.settings.get();
-    const needsOrder = ORDER_CATEGORIES.includes(dto.category);
+    const needsOrder = (ORDER_CATEGORIES as readonly string[]).includes(dto.category);
     if (needsOrder && !dto.orderId) throw new DomainError('ORDER_REQUIRED', 'Choose the booking this is about', 422);
     const order = dto.orderId
       ? await this.prisma.order.findFirst({ where: { id: dto.orderId, customerId: partyId }, include: { trips: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, include: { pod: true } } } })
       : null;
     if (dto.orderId && !order) throw notFound('Order');
-    const isClaim = CLAIM_CATEGORIES.includes(dto.category);
+    const isClaim = (CLAIM_CATEGORIES as readonly string[]).includes(dto.category);
     if (isClaim && !dto.claimedRupees) throw new DomainError('CLAIM_AMOUNT_REQUIRED', 'Say how much the damage or loss is worth', 422);
     if (!isClaim && dto.claimedRupees) throw new DomainError('NOT_A_CLAIM', 'Only a damage or loss ticket carries a claim amount', 422);
     if (isClaim && order) {
@@ -142,7 +169,7 @@ export class HelpdeskService {
     const staffEntered = channel !== TicketChannel.APP;
     const files = await this.ownFiles(dto.fileIds ?? [], user, staffEntered ? { partyId, orderId: order?.id ?? null } : null);
     const now = new Date();
-    const clocks = ticketClocks(now, helpdesk);
+    const clocks = ticketClocks(now, forDriver ? { ...helpdesk, resolveDays: Math.min(helpdesk.resolveDays, DISPUTE_REPORT_DAYS) } : helpdesk);
     const subject = (dto.subject?.trim() || dto.description.trim().split('\n')[0]).slice(0, 120);
     const ticket = await this.prisma.$transaction(async (tx) => {
       // One open claim per booking, checked under a lock on the booking so a double submit cannot make two.
@@ -154,9 +181,9 @@ export class HelpdeskService {
       const ticketNo = seriesNumber('TKT', fy, await this.prisma.nextCounter(tx, `TKT/${fy}`));
       const created = await tx.ticket.create({
         data: {
-          ticketNo, partyId, orderId: order?.id ?? null, category: dto.category, channel, subject, createdById: user.id, ...clocks,
+          ticketNo, partyId, orderId: order?.id ?? null, category: dto.category, channel, subject, createdById: user.id, forDriver, ...clocks,
           ...(staffEntered ? { status: TicketStatus.ACKNOWLEDGED, acknowledgedAt: now, acknowledgedById: user.id } : {}),
-          messages: { create: { authorId: user.id, side: channel === TicketChannel.APP ? 'CUSTOMER' : 'STAFF', body: dto.description.trim(), fileIds: files } },
+          messages: { create: { authorId: user.id, side: channel === TicketChannel.APP ? (forDriver ? 'DRIVER' : 'CUSTOMER') : 'STAFF', body: dto.description.trim(), fileIds: files } },
         },
       });
       if (isClaim && order) {
@@ -194,6 +221,10 @@ export class HelpdeskService {
     }
     const found = await this.prisma.storedFile.count({ where: { AND: [{ id: { in: unique } }, allowed] } });
     if (found !== unique.length) throw new DomainError('BAD_FILE', 'Attach only files you uploaded or files on this booking', 422);
+    // The logo is public; a ticket's files are not, so one file is never both.
+    const logo = await this.prisma.setting.findUnique({ where: { key: LOGO_KEY } });
+    const logoId = (logo?.value as { fileId?: string | null } | null)?.fileId;
+    if (logoId && unique.includes(logoId)) throw conflict('FILE_IN_USE', 'That file is the booking app logo; attach a copy uploaded on its own');
     return unique;
   }
 
@@ -213,26 +244,35 @@ export class HelpdeskService {
     return {
       id: t.id, ticketNo: t.ticketNo, category: t.category, channel: t.channel, subject: t.subject, status: t.status, order: t.order,
       ackDueAt: t.ackDueAt, resolveDueAt: t.resolveDueAt, acknowledgedAt: t.acknowledgedAt, resolvedAt: t.resolvedAt, resolution: t.resolution, closedAt: t.closedAt,
-      createdAt: t.createdAt, overdue, claim,
+      createdAt: t.createdAt, overdue, claim, forDriver: t.forDriver,
       ...(staff ? { partyId: t.partyId, assignedToId: t.assignedToId, reopenedCount: t.reopenedCount } : {}),
       messages: t.messages.map((m) => ({ id: m.id, side: m.side, body: m.body, fileIds: m.fileIds, at: m.createdAt, ...(staff ? { internal: m.internal, authorId: m.authorId } : {}) })),
     };
   }
 
   private async customerTicket(user: AuthUser, id: string) {
-    const { party } = await bookingAccount(this.prisma, user.id);
-    const t = await this.prisma.ticket.findFirst({ where: { id, partyId: party.id } });
+    const partyId = await this.partyOf(user);
+    const t = await this.prisma.ticket.findFirst({ where: { id, partyId, forDriver: user.role !== Role.CUSTOMER } });
     if (!t) throw notFound('Ticket');
     return t;
   }
 
   async mine(user: AuthUser, q: MyTicketQuery) {
-    const { party } = await bookingAccount(this.prisma, user.id);
-    const where: Prisma.TicketWhereInput = { partyId: party.id, ...(q.status ? { status: q.status } : {}) };
+    const forDriver = user.role !== Role.CUSTOMER;
+    const where: Prisma.TicketWhereInput = { partyId: await this.partyOf(user), forDriver, ...(q.status ? { status: q.status } : {}) };
     const [rows, total] = await Promise.all([
       this.prisma.ticket.findMany({ where, include: TICKET_INCLUDE, orderBy: { createdAt: 'desc' }, ...paging(q) }),
       this.prisma.ticket.count({ where }),
     ]);
+    const { gig } = await this.settings.get();
+    if (forDriver) {
+      return {
+        items: rows.map((t) => ({ id: t.id, ticketNo: t.ticketNo, category: t.category, subject: t.subject, status: t.status, createdAt: t.createdAt, resolveDueAt: t.resolveDueAt })),
+        total,
+        // The named contact and committee, and the Board if the committee's answer does not settle it (ss.17, 18, 22).
+        contact: driverContact(gig),
+      };
+    }
     return {
       items: rows.map((t) => ({ id: t.id, ticketNo: t.ticketNo, category: t.category, subject: t.subject, status: t.status, order: t.order, createdAt: t.createdAt, resolveDueAt: t.resolveDueAt, claimStatus: t.claim?.status ?? null })),
       total,
@@ -251,6 +291,8 @@ export class HelpdeskService {
 
   async mineOne(user: AuthUser, id: string) {
     await this.customerTicket(user, id);
+    // A driver's grievance goes to the dispute committee, then the Board; a customer's to the grievance officer.
+    if (user.role !== Role.CUSTOMER) return { ...(await this.view(id, false)), contact: driverContact((await this.settings.get()).gig) };
     return { ...(await this.view(id, false)), grievanceOfficer: await this.grievanceOfficer() };
   }
 
@@ -271,6 +313,7 @@ export class HelpdeskService {
       AND: [overdue, q.status ? { status: q.status } : {}],
       ...(q.category ? { category: q.category } : {}),
       ...(q.customerId ? { partyId: q.customerId } : {}), ...(q.orderId ? { orderId: q.orderId } : {}),
+      ...(q.forDriver ? { forDriver: q.forDriver === 'true' } : {}),
     };
     const [rows, total] = await Promise.all([
       this.prisma.ticket.findMany({ where, include: { ...TICKET_INCLUDE, party: { select: { id: true, name: true } } }, orderBy: [{ resolveDueAt: 'asc' }], ...paging(q) }),
@@ -279,7 +322,7 @@ export class HelpdeskService {
     return {
       items: rows.map((t) => ({
         id: t.id, ticketNo: t.ticketNo, category: t.category, channel: t.channel, subject: t.subject, status: t.status, customer: t.party, order: t.order,
-        ackDueAt: t.ackDueAt, resolveDueAt: t.resolveDueAt, assignedToId: t.assignedToId, overdue: overdueClock(t, now), claimStatus: t.claim?.status ?? null, createdAt: t.createdAt,
+        ackDueAt: t.ackDueAt, resolveDueAt: t.resolveDueAt, assignedToId: t.assignedToId, overdue: overdueClock(t, now), claimStatus: t.claim?.status ?? null, createdAt: t.createdAt, forDriver: t.forDriver,
       })),
       total,
     };
@@ -297,7 +340,7 @@ export class HelpdeskService {
     if (t.status === 'CLOSED') throw conflict('TICKET_CLOSED', 'This ticket is closed. Open a new one.');
     if (t.status === 'RESOLVED') throw conflict('TICKET_RESOLVED', 'This ticket is resolved. Reopen it to add more.');
     const files = await this.ownFiles(dto.fileIds ?? [], user);
-    await this.prisma.ticketMessage.create({ data: { ticketId: id, authorId: user.id, side: 'CUSTOMER', body: dto.body.trim(), fileIds: files } });
+    await this.prisma.ticketMessage.create({ data: { ticketId: id, authorId: user.id, side: user.role === Role.CUSTOMER ? 'CUSTOMER' : 'DRIVER', body: dto.body.trim(), fileIds: files } });
     return this.view(id, false);
   }
 
@@ -369,7 +412,7 @@ export class HelpdeskService {
       if (t.status !== 'RESOLVED') throw conflict('NOT_RESOLVED', 'Only a resolved ticket can be reopened');
       if (!canReopen(t.resolvedAt, new Date(), helpdesk.reopenDays)) throw conflict('REOPEN_CLOSED', `A ticket can be reopened within ${helpdesk.reopenDays} days of being resolved. Open a new one.`);
       await tx.ticket.update({ where: { id }, data: { status: 'ACKNOWLEDGED', resolvedAt: null, resolution: null, reopenedCount: { increment: 1 } } });
-      await tx.ticketMessage.create({ data: { ticketId: id, authorId: user.id, side: 'CUSTOMER', body: dto.body.trim(), fileIds: files } });
+      await tx.ticketMessage.create({ data: { ticketId: id, authorId: user.id, side: user.role === Role.CUSTOMER ? 'CUSTOMER' : 'DRIVER', body: dto.body.trim(), fileIds: files } });
     });
     return this.view(id, false);
   }
@@ -520,7 +563,8 @@ export class HelpdeskService {
     try {
       const party = await this.prisma.party.findUniqueOrThrow({ where: { id: partyId }, select: { phone: true } });
       if (party.phone) await this.notifier.send(kind, party.phone, params, { type: 'TICKET', id: ticketId });
-      this.push.later(await this.push.loginsOf(partyId, [Role.CUSTOMER]), kind, params, null);
+      const ticket = await this.prisma.ticket.findUnique({ where: { id: ticketId }, select: { forDriver: true } });
+      this.push.later(await this.push.loginsOf(partyId, ticket?.forDriver ? [Role.DRIVER, Role.SUPPLIER] : [Role.CUSTOMER]), kind, params, null);
     } catch {
       /* best effort: the ticket is saved either way and the app shows it */
     }
@@ -581,6 +625,46 @@ export class HelpdeskController {
   @Roles(Role.CUSTOMER)
   myCertificate(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.desk.certificate(id, user);
+  }
+
+  // drivers: grievances for the dispute committee (GIG-2)
+
+  @Post('partner/tickets')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  @RateLimit({ name: 'ticket-open', limit: 10, windowSec: 86_400, by: 'user' })
+  openGrievance(@CurrentUser() user: AuthUser, @Body() dto: NewTicketDto) {
+    return this.desk.openByDriver(user, dto);
+  }
+
+  @Get('partner/tickets')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  grievances(@CurrentUser() user: AuthUser, @Query() q: MyTicketQuery) {
+    return this.desk.mine(user, q);
+  }
+
+  @Get('partner/tickets/:id')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  grievance(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.desk.mineOne(user, id);
+  }
+
+  @Post('partner/tickets/:id/messages')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  @RateLimit({ name: 'ticket-reply', limit: 30, windowSec: 3600, by: 'user' })
+  grievanceReply(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReplyDto) {
+    return this.desk.customerReply(user, id, dto);
+  }
+
+  @Post('partner/tickets/:id/reopen')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  grievanceReopen(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReplyDto) {
+    return this.desk.reopen(user, id, dto);
+  }
+
+  @Post('partner/tickets/:id/close')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  grievanceClose(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.desk.close(user, id);
   }
 
   // staff

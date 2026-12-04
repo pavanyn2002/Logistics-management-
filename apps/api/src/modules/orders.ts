@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Order, OrderChannel, OrderPaymentMode, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
@@ -72,8 +72,8 @@ class CreateOrderDto extends OrderFieldsDto {
   @IsUUID() customerId: string;
   /** Leave empty to price from a quote, the customer's rate card or the fare rules, as the console channel allows. */
   @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) pricePaise?: number;
-  /** CREDIT (invoiced, the default) or CASH (the driver collects it, PRD PAY-1). */
-  @IsOptional() @IsEnum(OrderPaymentMode) paymentMode?: OrderPaymentMode;
+  /** CREDIT (invoiced, the default) or CASH (the driver collects it, PRD PAY-1). ONLINE is for app bookings only. */
+  @IsOptional() @IsIn([OrderPaymentMode.CREDIT, OrderPaymentMode.CASH]) paymentMode?: OrderPaymentMode;
 }
 
 export type NewOrderInput = OrderFieldsDto & { customerId: string; pricePaise?: number; paymentMode?: OrderPaymentMode };

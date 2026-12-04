@@ -1,7 +1,7 @@
 # Customer booking API
 
 The API behind the customer booking app (PRD BKG-1, BKG-2, BKG-5, BKG-6; task L5, 3 Dec 2026). The app itself is
-task L10. All paths are under `/api/v1`. Money is in paise. Errors use the usual body `{code, message, details?}`.
+at `/book` (task L10, 4 Dec 2026). All paths are under `/api/v1`. Money is in paise. Errors use the usual body `{code, message, details?}`.
 
 The whole API is off until an admin turns on the booking channel (`PUT /settings/channels`
 `{"value": {"bookingEnabled": true}}`); until then every call is refused with `403 CHANNEL_CLOSED`. Which same-city
@@ -55,6 +55,17 @@ company and is signed out; its earlier bookings stay with its own account. Staff
 - `GET /booking/vehicle-types?serviceType=CITY_ON_DEMAND`: the types offered, with payload, body size and
   `photoPath` (public, e.g. `/vehicle-types/TATA_ACE/photo`).
 
+## Address search (PRD BKG-2; task L17)
+
+- `GET /booking/places/available`: `{search: true}` when a maps provider is switched on. Without one, ask for the
+  point instead (the phone's position or a map link).
+- `GET /booking/places?q=<2-120 letters, trimmed>&lat=&lng=`: up to 8 `{name, address, lat, lng, pincode}`, nearest
+  the point first when one is given. 60 a minute per login.
+- `GET /booking/places/reverse?lat=&lng=`: the address at a point, `{name, address, lat, lng, pincode}` or `null`.
+  30 a minute per login.
+- No provider: `503 MAPS_OFF`; the provider failing: `503 MAPS_UNAVAILABLE` (fall back to sharing a point). Fill the
+  address only while the customer has not written their own.
+
 ## Quotes
 
 `POST /booking/quotes`:
@@ -72,7 +83,8 @@ company and is signed out; its earlier bookings stay with its own account. Staff
 
 The answer is the platform quote (`quoteId`, `expiresAt`, `vehicleType`, `pricePaise`, `lines`, `estimated`,
 `distanceKm`, `durationMin`; see `docs/PLATFORM_API.md`) plus `city`, `taxPaise`, `totalPayablePaise` (what the
-customer pays, GST included) and `paymentMode: "CASH"`. GST follows the install's settings: an individual (no GSTIN)
+customer pays, GST included), `paymentMode: "CASH"` and `paymentModes`: `["CASH"]`, or `["CASH", "ONLINE"]` when
+the install takes online payments (task L16). GST follows the install's settings: an individual (no GSTIN)
 takes the tax mode in `taxModesUnregistered` for the service type, is charged forward, and the place of supply is the
 pickup state; a company with a GSTIN takes `taxModes` and its own GST set-up. The tax is worked out on
 `bookingPricePaise` (task L22): the fare (`pricePaise`) plus carrier's risk if chosen plus `earlierCancellationsPaise`
@@ -89,9 +101,11 @@ risk rate set (`carrierRiskOffered` in the terms) and a declared value above tha
 quote's, so it cannot differ from what was priced. The body adds the details:
 
 `{quoteId, pickupName, pickupAddress, dropName, dropAddress, consigneePhone?, material, packages?, notes?,
-goodsAccepted, declaredValueRupees?, carrierRisk?, confirmDuplicate?, expectedPricePaise?}`
+goodsAccepted, declaredValueRupees?, carrierRisk?, confirmDuplicate?, expectedPricePaise?, paymentMode?}`
 
-`consigneePhone` is who receives the goods; they get the delivery code. The booking is paid in cash to the driver.
+`consigneePhone` is who receives the goods; they get the delivery code. The booking is paid in cash to the driver,
+or online with `paymentMode: "ONLINE"` when the quote offered it (`409 ONLINE_PAYMENT_OFF` otherwise; see Paying
+online).
 `goodsAccepted` is the version of the list of goods the operator does not carry that the customer was shown and
 accepted (from `GET /public/booking-terms`); `carrierRisk` is never set for the customer (task L22). The price
 includes, as fare lines, `CARRIER_RISK` when chosen and `CANCELLATION_FEE` / `CANCELLATION_CREDIT` for earlier
@@ -106,7 +120,7 @@ trip, both ends within 150 m or the same PIN code, is still live from the last `
 with `confirmDuplicate: true` to book a second vehicle).
 
 The booking as the customer sees it: id, number, status, service and vehicle type, `pricePaise` and its `lines`,
-`paymentMode`, both ends, goods, times, and once a vehicle is assigned `trip: {tripNo, status, vehicleRegNo,
+`paymentMode`, `paymentStatus` (`NOT_DUE`, `AWAITING` or `PAID`) and `payBy`, both ends, goods, times, and once a vehicle is assigned `trip: {tripNo, status, vehicleRegNo,
 driverName, trackingUrl}`. It never carries the hire price, the supplier or the driver's number.
 
 - `GET /booking/orders?status=&page=&pageSize=`: the account's bookings, newest first.
@@ -137,9 +151,11 @@ driverName, trackingUrl}`. It never carries the hire price, the supplier or the 
   (`dropChangeMinutes`, 10). `POST /booking/orders/:id/drop-change/:changeId/accept` applies it and tells the
   driver. Refusals: `422 SAME_CITY_ONLY`, `409 DROP_LOCKED` (goods delivered or past the drop), `409
   CARRIER_TRIP`, `409 CASH_COLLECTED`, `422 DROP_LOCATION_REQUIRED` (the drop had map coordinates, so the new one
-  needs them), `422 OTHER_CITY`, `409 DROP_CHANGE_CLOSED` / `DROP_CHANGE_EXPIRED` / `DROP_CHANGE_STALE`.
+  needs them), `422 OTHER_CITY`, `409 DROP_CHANGE_CLOSED` / `DROP_CHANGE_EXPIRED` / `DROP_CHANGE_STALE`,
+  `422 PREPAID_DROP_LOCKED` (paid online: call us).
 - `GET /booking/orders/:id/receipt`: `kind: "INVOICE"` with the tax invoice once it is raised, otherwise
-  `kind: "PROVISIONAL"` with what it will come to; both show `paidInCashPaise`. A cancelled booking has none
+  `kind: "PROVISIONAL"` with what it will come to; both show `paidInCashPaise` and `paidOnlinePaise` (paid online,
+  less refunds). A cancelled booking has none
   (`409 NO_RECEIPT`).
 
 ## Terms, fees and credits (task L22)
@@ -191,6 +207,23 @@ longer. The customer is told by message when it is received, acknowledged, answe
   trip and its LR number, what the receiver noted at delivery, the photos on record (`trip.photosOnRecord`) and the
   ones you sent (`customerPhotos`), the declared value and liability, and the decision so far.
 
+## Paying online (PRD PAY-2, PAY-3; task L16)
+
+A booking made with `paymentMode: "ONLINE"` waits for its payment: `paymentStatus: "AWAITING"` until paid, and it is
+cancelled if not paid by `payBy` (`payments.payWithinMinutes` after booking, 15 by default). It is not given a vehicle
+until paid.
+
+- `POST /booking/orders/:id/payment` opens the payment for the price shown, tax included:
+  `{id, status, amountPaise, method, paidAt, checkout, refunds}`. `checkout` is `{kind: "REDIRECT", url}`: send the
+  customer there; the aggregator sends them back to the booking. Asked again within 10 minutes, it returns the same
+  attempt. Refusals: `409 NOT_ONLINE` (a cash booking), `409 ALREADY_PAID`, `409 PAYMENT_CLOSED` (cancelled, or
+  `payBy` passed: book again), `409 ONLINE_PAYMENT_OFF`, `502 PAYMENT_UNAVAILABLE` (try again in a minute).
+- `GET /booking/orders/:id/payments`: the attempts, newest first, each with its `refunds: [{amountPaise, status
+  (PENDING, PROCESSED or FAILED), createdAt, processedAt}]`. The aggregator tells the platform a few seconds after
+  the customer pays, so poll this while the booking is `AWAITING`.
+- A cancelled booking paid online is refunded in full through the aggregator. How it works for the operator:
+  `docs/PAYMENTS.md`.
+
 ## Cash (PRD PAY-1)
 
 Cash orders come from the booking app, and staff can mark a console order `paymentMode: "CASH"`.
@@ -208,6 +241,18 @@ cash still held from that trip is taken off the payment, up to what is left to p
 until deposited. The invoice of a trip whose cash covers it is raised as paid; a part-cash invoice takes only the
 rest when it is paid. A driver holding at least `cash.driverCashLimitPaise` (₹10,000 by default) gets no new cash
 orders (`422 CASH_LIMIT`) until they deposit.
+
+## Branding (PRD BKG-7; task L10)
+
+- `GET /public/branding` (no sign-in): `{name, primaryColor, logoPath, carePhone, careEmail, bookingEnabled}`. The
+  name is `branding.appName`, else the company's name; the colour is `#rrggbb`; `logoPath` is
+  `/public/branding/logo` or `null`.
+- `GET /public/branding/logo` serves the logo with its image type, `nosniff` and a five-minute cache; `404 NOT_FOUND`
+  when none is set or its file is gone.
+- Admin only: `PUT /settings/branding {"value": {"appName", "primaryColor"}}` and `PUT /branding/logo {fileId | null}`.
+  The file must be a PNG, JPEG or WebP image the admin uploaded on its own (`POST /files`); a file of a trip, a
+  document, a proof of delivery or a help ticket, or another user's upload, is refused with `409 FILE_IN_USE`, and
+  the logo cannot later be attached to a ticket or a document.
 
 ## Live updates (PRD BKG-4; task L8)
 

@@ -8,6 +8,10 @@
 export const TICKET_CATEGORIES = ['FARE_DISPUTE', 'DAMAGE', 'LOSS', 'DRIVER_CONDUCT', 'LOST_ITEM', 'DELAY', 'OTHER'] as const;
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number];
 
+/** What customers raise, and what drivers raise with the dispute committee (GIG-2; Karnataka gig-worker Act 2025, s.22). */
+export const CUSTOMER_TICKET_CATEGORIES: readonly string[] = TICKET_CATEGORIES;
+export { DRIVER_GRIEVANCE_CATEGORIES as DRIVER_TICKET_CATEGORIES } from './gig';
+
 /** Categories about one booking: the ticket must name it. */
 export const ORDER_CATEGORIES: readonly TicketCategory[] = ['FARE_DISPUTE', 'DAMAGE', 'LOSS', 'DRIVER_CONDUCT', 'LOST_ITEM', 'DELAY'];
 /** Categories that carry a money claim against the carrier's liability (SAF-6). */

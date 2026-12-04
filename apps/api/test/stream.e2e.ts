@@ -217,7 +217,7 @@ describe('live updates', () => {
 
     const d = await online(PEENYA);
     const driver = await signedIn(d.token);
-    await A().post(`/parties/${d.owner.id}/status`, { status: 'SUSPENDED' }).expect(201);
+    await A().post(`/parties/${d.owner.id}/deactivations`, { ground: 'HARM_TO_PEOPLE', reasons: 'Assaulted a loader at the pickup on 3 Dec; seen on the site camera.' }).expect(201);
     expect(await endsWithin(driver)).toBe(true);
 
     const w = await world.assigned({ order: { reportingAt: new Date(Date.now() + 20 * 60_000).toISOString() } });

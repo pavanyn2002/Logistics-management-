@@ -42,7 +42,7 @@ export interface ApiClientOptions {
 
 export const REFRESH_TOKEN_KEY = 'lms.refreshToken';
 /** Paths whose 401 means "wrong credentials", never "session expired". */
-const AUTH_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/otp/request', '/auth/otp/verify'];
+const AUTH_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/otp/request', '/auth/otp/verify', '/booking/auth/otp/request', '/booking/auth/otp/verify'];
 /** The only 401 codes that mean the access token itself was rejected. */
 const TOKEN_CODES = new Set(['UNAUTHENTICATED', 'TOKEN_INVALID']);
 const EARLY_REFRESH_MS = 20_000;
@@ -225,6 +225,13 @@ export function createApiClient(opts: ApiClientOptions) {
     patch: <T>(path: string, body: unknown = {}) => request<T>('PATCH', path, { body }),
     del: <T>(path: string) => request<T>('DELETE', path),
 
+    /** A booking customer's own upload (photos or a PDF for a help request), task L10. */
+    uploadBookingFile(file: Blob, filename: string): Promise<StoredFileInfo> {
+      const form = new FormData();
+      form.append('file', file, filename);
+      return request<StoredFileInfo>('POST', '/booking/files', { form });
+    },
+
     /** Multipart upload to POST /files. Passing tripId ties the file to a trip so the other side of the trip can view it. */
     upload(file: Blob, filename: string, tripId?: string): Promise<StoredFileInfo> {
       const form = new FormData();
@@ -249,6 +256,16 @@ export function createApiClient(opts: ApiClientOptions) {
 
     async verifyOtp(phone: string, code: string): Promise<User> {
       const session = await request<Session>('POST', '/auth/otp/verify', { body: { phone, code } });
+      setSession(session);
+      return session.user;
+    },
+
+    /** The booking app's sign-in (task L10): a customer's code, with the terms version and name on a first sign-in. */
+    requestBookingOtp: (phone: string, language?: string) =>
+      request<{ sent: boolean; devCode?: string }>('POST', '/booking/auth/otp/request', { body: language ? { phone, language } : { phone } }),
+
+    async verifyBookingOtp(body: { phone: string; code: string; name?: string; termsVersion?: string; language?: string }): Promise<User> {
+      const session = await request<Session>('POST', '/booking/auth/otp/verify', { body });
       setSession(session);
       return session.user;
     },

@@ -145,6 +145,7 @@ export class SourcingService {
       const order = await db.order.findUnique({ where: { id: orderId } });
       if (!order) throw notFound('Order');
       if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
+      if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first; it can be assigned once paid', 409);
 
       // Serialise competing assignments of the same vehicle or driver.
       for (const key of [dto.vehicleId, dto.driverId].sort()) {
@@ -218,6 +219,7 @@ export class SourcingService {
     ]);
     if (!order) throw notFound('Order');
     if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
+    if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first; it can be offered once paid', 409);
     if (!supplier || supplier.status !== 'ACTIVE' || !supplier.roles.some((r) => r === 'AGENCY' || r === 'OWNER')) {
       throw new DomainError('BAD_SUPPLIER', 'Supplier must be an active agency or owner');
     }

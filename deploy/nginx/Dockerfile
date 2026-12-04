@@ -11,7 +11,7 @@ RUN npm run build -w apps/web
 FROM nginx:1.27-alpine
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
-COPY deploy/nginx/site-http.conf.template deploy/nginx/site-https.conf.template deploy/nginx/common.conf deploy/nginx/proxy.conf deploy/nginx/proxy-base.conf deploy/nginx/headers.conf /etc/nginx/lms/
+COPY deploy/nginx/site-http.conf.template deploy/nginx/site-https.conf.template deploy/nginx/common.conf deploy/nginx/proxy.conf deploy/nginx/proxy-base.conf deploy/nginx/headers.conf.template /etc/nginx/lms/
 COPY deploy/nginx/40-select-site.sh /docker-entrypoint.d/40-select-site.sh
 RUN chmod +x /docker-entrypoint.d/40-select-site.sh
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html

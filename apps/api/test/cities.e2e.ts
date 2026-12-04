@@ -173,6 +173,11 @@ describe('cities, zones and the vehicle catalogue', () => {
       await A().post('/vehicle-types', { ...ev, code: 'ev-3w' }).expect(400);
       await A().post('/vehicle-types', { ...ev, code: 'EV_X', serviceTypes: [] }).expect(400);
       await A().post('/vehicle-types', { ...ev, code: 'EV_X', serviceTypes: ['HOVER'] }).expect(400);
+      // A size can be cleared on a change (null); a size that is not a number is still refused.
+      const cleared = (await A().patch('/vehicle-types/EV_THREE_WHEELER', { bodyHeightMm: null }).expect(200)).body;
+      expect(cleared).toMatchObject({ bodyLengthMm: 1800, bodyWidthMm: 1300, bodyHeightMm: null });
+      await A().patch('/vehicle-types/EV_THREE_WHEELER', { bodyHeightMm: 'tall' }).expect(400);
+      await A().patch('/vehicle-types/EV_THREE_WHEELER', { bodyHeightMm: 50 }).expect(400);
     });
 
     it('filters the catalogue by service type and lists it in its order', async () => {
@@ -223,6 +228,13 @@ describe('cities, zones and the vehicle catalogue', () => {
       const driverUpload = await ctx.api(await ctx.tokenForParty(owner2.id)).upload('/files', png, 'mine.png');
       expect(driverUpload.status).toBe(201);
       expect((await A().patch('/vehicle-types/TATA_ACE', { photoFileId: driverUpload.body.id }).expect(409)).body.code).toBe('FILE_IN_USE');
+
+      // Nor a file attached to a help ticket (an admin's scan of a customer's invoice).
+      const customer = await world.customer();
+      const ticket = (await A().post('/tickets', { customerId: customer.id, channel: 'EMAIL', category: 'OTHER', description: 'Sent the invoice by email' }).expect(201)).body;
+      const attached = await A().upload('/files', png, 'invoice.png');
+      await A().post(`/tickets/${ticket.id}/messages`, { body: 'Scan attached', fileIds: [attached.body.id], internal: true }).expect(201);
+      expect((await A().patch('/vehicle-types/TATA_ACE', { photoFileId: attached.body.id }).expect(409)).body.code).toBe('FILE_IN_USE');
 
       // And a catalogue photo cannot become a document's scan later.
       const photo2 = await A().upload('/files', png, 'pickup.png');

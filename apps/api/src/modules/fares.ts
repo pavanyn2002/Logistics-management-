@@ -11,8 +11,10 @@ import { estimateRoadKm, haversineKm } from '../domain/eway';
 import { FareLine, driverEarning, estimateMinutes, estimateRoadMetres, freightLine, inWindow, localMinuteOfDay, quoteFare, waitingCharge } from '../domain/fares';
 import { lanePricePaise } from '../domain/money';
 import { PINCODE } from '../domain/service-area';
+import { kmOf, minutesOf } from '../domain/maps';
 import { CitiesService } from './cities';
 import { FinanceService } from './finance';
+import { MapsService } from './maps';
 import { SettingsService } from './settings';
 import { fareOnlyPaise } from '../domain/booking-rules';
 
@@ -171,6 +173,7 @@ export class FaresService {
     private readonly settings: SettingsService,
     private readonly cities: CitiesService,
     private readonly finance: FinanceService,
+    private readonly maps: MapsService,
   ) {}
 
   /** The customer's lane rate in force at a time (PRD CUS-2). Lanes match city names case-insensitively. */
@@ -211,14 +214,16 @@ export class FaresService {
     const rate = await this.findRate(req.customerId, req.pickupCity, req.dropCity, req.vehicle.code, req.at);
     if (!rate) return null;
     const coords = this.coords(req);
-    const distanceKm = req.distanceKm ?? (coords ? estimateRoadKm(...coords) : null);
+    // Per km: the provider's road when there is one (RTE-1), else the estimate.
+    const road = rate.basis === RateBasis.PER_KM && req.distanceKm == null ? await this.road(req) : null;
+    const distanceKm = req.distanceKm ?? (road ? kmOf(road.distanceM) : coords ? estimateRoadKm(...coords) : null);
     const total = lanePricePaise(rate.basis, rate.ratePaise, req.weightKg, distanceKm);
     if (total == null) return 'DISTANCE_REQUIRED';
     const rupees = (rate.ratePaise / 100).toLocaleString('en-IN');
     return {
       pricing: 'RATE_CARD', totalPaise: total, lines: [freightLine(total, `Rate card: ₹${rupees} ${BASIS_LABEL[rate.basis]}`)],
-      fareRuleId: null, laneRateId: rate.id, distanceM: distanceKm == null ? null : distanceKm * 1000, durationMin: null,
-      estimated: rate.basis === RateBasis.PER_KM && req.distanceKm == null, atNight: false,
+      fareRuleId: null, laneRateId: rate.id, distanceM: road ? road.distanceM : distanceKm == null ? null : distanceKm * 1000, durationMin: null,
+      estimated: rate.basis === RateBasis.PER_KM && req.distanceKm == null && !road, atNight: false,
     };
   }
 
@@ -227,15 +232,24 @@ export class FaresService {
     const rule = await this.findFareRule(req.cityId, req.vehicle.code, req.serviceType, req.at);
     if (!rule) return null;
     const coords = this.coords(req);
-    const distanceM = req.distanceKm != null ? req.distanceKm * 1000 : coords ? estimateRoadMetres(...coords) : null;
+    // The provider's road distance and time when there is one (RTE-1, task L17); otherwise, or when it fails, the
+    // estimate from the straight line and the city speed (TRD 16.6).
+    const road = req.distanceKm == null ? await this.road(req) : null;
+    const distanceM = req.distanceKm != null ? req.distanceKm * 1000 : road ? road.distanceM : coords ? estimateRoadMetres(...coords) : null;
     if (distanceM == null) return 'DISTANCE_REQUIRED';
-    // Trip time is always an estimate until a routing provider is connected (TRD 16.6).
-    const durationMin = estimateMinutes(distanceM, speedKmph);
+    const durationMin = road ? minutesOf(road.durationS) : estimateMinutes(distanceM, speedKmph);
     const fare = quoteFare(rule, { distanceM, durationMin, helpers: req.helpers, at: req.at });
     return {
       pricing: 'FARE_ENGINE', totalPaise: fare.totalPaise, lines: fare.lines, fareRuleId: rule.id, laneRateId: null,
-      distanceM, durationMin, estimated: true, atNight: fare.atNight,
+      distanceM, durationMin, estimated: !road, atNight: fare.atNight,
     };
+  }
+
+  /** The provider's road from pickup to drop for this vehicle, or null (no coordinates, no provider, a failure). */
+  private async road(req: PriceRequest) {
+    const coords = this.coords(req);
+    if (!coords) return null;
+    return this.maps.roadFor([{ lat: coords[0], lng: coords[1] }, { lat: coords[2], lng: coords[3] }], req.vehicle);
   }
 
   private coords(req: PriceRequest): [number, number, number, number] | null {

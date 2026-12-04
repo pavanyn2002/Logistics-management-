@@ -33,6 +33,10 @@ CORS_ORIGINS=${DOMAIN:+https://${DOMAIN}}
 PUBLIC_BASE_URL=${DOMAIN:+https://${DOMAIN}}
 HTTP_PORT=80
 HTTPS_PORT=443
+# The live map's tile server origin, e.g. https://tiles.example.com (docs/MAPS.md). Blank: the live view has no map.
+MAP_TILE_ORIGIN=
+# true only on a demo install with no real customers: Admin → Demo (docs/DEMO.md).
+DEMO_MODE=false
 
 POSTGRES_PASSWORD=$(rand 32)
 REDIS_PASSWORD=$(rand 32)

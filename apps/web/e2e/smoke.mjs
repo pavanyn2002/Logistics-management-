@@ -58,6 +58,8 @@ const data = {
   ownerName: `Smoke Owner ${tag}`,
   ownerPhone: `9${last9}`,
   consigneePhone: `8${last9}`,
+  customerPhone: `7${last9}`,
+  bookingConsignee: `6${last9}`,
   regNo: `MH${String(Math.floor(secs / 175_760_000) % 100).padStart(2, '0')}${letters(Math.floor(secs / 10_000) % 17_576)}${String(secs % 10_000).padStart(4, '0')}`,
   priceRupees: 60_000,
   hireRupees: 48_000,
@@ -69,10 +71,15 @@ const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(
 const problems = [];
 let currentStep = 'start';
 
+// Refusals the flow expects and the browser logs anyway: a new number's first code check answers 400 TERMS_REQUIRED, so
+// the booking app asks for the name and the terms (docs/BOOKING_API.md).
+const EXPECTED_REFUSALS = [{ step: 'customer signs up in the booking app', url: '/api/v1/booking/auth/otp/verify', status: 400 }];
+const expectedRefusal = (text, url) => EXPECTED_REFUSALS.some((e) => currentStep === e.step && url.includes(e.url) && text.includes(`status of ${e.status} `));
+
 function watch(page, who) {
   page.setDefaultTimeout(TIMEOUT);
   page.on('console', (msg) => {
-    if (msg.type() === 'error') problems.push(`[${who}] console error during "${currentStep}": ${msg.text()} (${msg.location().url ?? ''})`);
+    if (msg.type() === 'error' && !expectedRefusal(msg.text(), msg.location().url ?? '')) problems.push(`[${who}] console error during "${currentStep}": ${msg.text()} (${msg.location().url ?? ''})`);
   });
   page.on('pageerror', (err) => problems.push(`[${who}] uncaught exception during "${currentStep}": ${err.message}`));
   page.on('response', (res) => {
@@ -140,6 +147,20 @@ async function addAndVerifyDoc(page, { type, number, expiresOn, classes }) {
   await row.locator('[data-status="VERIFIED"]').waitFor();
 }
 
+/** Calls the API as the signed-in staff member, for setup the console has no screen for in this test. */
+async function staffApi(ctx, auth, method, apiPath, body) {
+  assert(auth, 'No staff access token seen yet; the staff login step must run first');
+  const res = await ctx.request.fetch(`${BASE}/api/v1${apiPath}`, {
+    method,
+    headers: { Authorization: auth, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { data: JSON.stringify(body) }),
+  });
+  if (!res.ok()) throw new Error(`${method} ${apiPath} returned ${res.status()}: ${(await res.text()).slice(0, 300)}`);
+  return res.status() === 204 ? null : res.json();
+}
+
+const listOf = (x) => (Array.isArray(x) ? x : (x?.items ?? []));
+
 async function pickParty(page, label, name) {
   await page.getByLabel(label, { exact: true }).fill(name);
   await page.locator('.picker-item', { hasText: name }).first().click();
@@ -158,6 +179,12 @@ async function main() {
     const staff = await staffCtx.newPage();
     pages.set('staff', staff);
     watch(staff, 'staff');
+    // The console keeps its access token in memory; the booking-app setup below reuses it rather than logging in again.
+    let staffAuth = '';
+    staff.on('request', (req) => {
+      const h = req.headers().authorization;
+      if (h) staffAuth = h;
+    });
 
     await step('staff login', async () => {
       await staff.goto(`${BASE}/`);
@@ -396,7 +423,7 @@ async function main() {
     });
 
     // Leave the database tidy for the next run: a suspended vehicle is never offered for new orders.
-    await step('suspend the test vehicle and owner', async () => {
+    await step('suspend the test vehicle; the owner-driver is offered a deactivation notice instead', async () => {
       const suspend = async (testId) => {
         await staff.getByRole('button', { name: 'Suspend', exact: true }).click();
         await staff.getByRole('dialog').getByRole('button', { name: 'Suspend', exact: true }).click();
@@ -407,8 +434,171 @@ async function main() {
       await suspend('vehicle-status');
       await staff.getByRole('link', { name: data.ownerName, exact: true }).first().click();
       await staff.waitForURL(/\/parties\/[0-9a-f-]{36}$/);
-      await suspend('party-status');
+      // A platform driver is stopped only by a notice on a listed ground (PRD GIG-2), so there is no plain Suspend.
+      await staff.getByRole('heading', { name: 'Deactivation notices' }).waitFor();
+      assert((await staff.getByRole('button', { name: 'Suspend', exact: true }).count()) === 0, 'A driver must not be offered a plain suspension');
     });
+
+    // ---- the customer booking app (task L10) ----
+    await step('booking app is opened for Bengaluru', async () => {
+      const call = (method, p, body) => staffApi(staffCtx, staffAuth, method, p, body);
+      await call('PUT', '/settings/serviceTypes', { value: { cityOnDemand: true, cityScheduled: true } });
+      await call('PUT', '/settings/channels', { value: { bookingEnabled: true } });
+      // The smoke database is kept between runs, so the city, its zone and the fare rule are made only once.
+      let city = listOf(await call('GET', '/cities')).find((c) => c.code === 'bengaluru');
+      if (!city) city = await call('POST', '/cities', { code: 'bengaluru', name: 'Bengaluru', stateCode: '29', centreLat: 12.97, centreLng: 77.59 });
+      if (!listOf(await call('GET', `/cities/${city.id}/zones`)).length) await call('POST', `/cities/${city.id}/zones`, { name: 'Urban', pincodes: ['560'] });
+      const rules = listOf(await call('GET', '/fare-rules'));
+      const live = rules.some((r) => r.cityId === city.id && r.vehicleType === 'TATA_ACE' && r.serviceType === 'CITY_ON_DEMAND' && (!r.validTo || new Date(r.validTo) > new Date()));
+      if (!live) {
+        await call('POST', '/fare-rules', {
+          cityId: city.id, vehicleType: 'TATA_ACE', serviceType: 'CITY_ON_DEMAND', baseFarePaise: 250_00, includedKm: 2, perKmPaise: 25_00,
+          perMinPaise: 2_00, minFarePaise: 300_00, helperPaise: 200_00, waitingFreeMin: 20, waitingPerMinPaise: 3_00,
+          validFrom: new Date(Date.now() - 86_400_000).toISOString(),
+        });
+      }
+    });
+
+    // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
+    async function fillTrip(page, beforeDetails) {
+      await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');
+      await page.getByTestId('book-pickup-set').waitFor();
+      await page.getByTestId('book-pickup-pin').fill('560058');
+      await page.getByTestId('book-drop-input').fill('13.0035, 77.5709');
+      await page.getByTestId('book-drop-set').waitFor();
+      await page.getByTestId('book-drop-pin').fill('560003');
+      await page.getByTestId('book-when-NOW').check();
+      await page.getByTestId('vehicle-TATA_ACE').click();
+      await page.getByTestId('book-weight').fill('300');
+      await page.getByTestId('book-get-price').click();
+      await page.getByTestId('book-quote').waitFor();
+      const total = (await page.getByTestId('book-total').innerText()).trim();
+  assert(/₹\s?[\d,]+/.test(total), `The quote shows no price: "${total}"`);
+      await beforeDetails();
+      await page.getByTestId('book-pickup-name').fill('Asha');
+      await page.getByTestId('book-pickup-address').fill('12, 2nd Stage, Peenya');
+      await page.getByTestId('book-drop-name').fill('Ravi');
+      await page.getByTestId('book-drop-address').fill('4, Sampige Road, Malleswaram');
+      await page.getByTestId('book-consignee').fill(data.bookingConsignee);
+      await page.getByTestId('book-material').fill('Household goods');
+      await page.getByTestId('book-restricted').waitFor();
+  assert(!(await page.getByTestId('book-accept-goods').isChecked()), 'The restricted-goods box must not be ticked for the customer');
+      await page.getByTestId('book-accept-goods').check();
+    }
+
+    const custCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+    const cust = await custCtx.newPage();
+    pages.set('customer', cust);
+    watch(cust, 'customer');
+
+    await step('customer signs up in the booking app', async () => {
+      await cust.goto(`${BASE}/book`);
+      await cust.getByTestId('book-phone').fill(data.customerPhone);
+      await cust.getByTestId('book-submit').click();
+      await cust.getByTestId('book-code').waitFor();
+      const dev = cust.getByTestId('book-dev-code');
+      assert(await dev.isVisible().catch(() => false), 'No development code shown in the booking app. Start the API with OTP_DEV_ECHO=true for this test.');
+      await cust.getByTestId('book-code').fill((await dev.innerText()).trim());
+      await cust.getByTestId('book-submit').click();
+      // A new number is asked for a name and the terms; the box is never ticked for the customer.
+      await cust.getByTestId('book-name').fill(`Smoke Booker ${tag}`);
+      assert(!(await cust.getByTestId('book-accept-terms').isChecked()), 'The terms box must not be ticked for the customer');
+      await cust.getByTestId('book-accept-terms').check();
+      await cust.getByTestId('book-submit').click();
+      await cust.getByTestId('book-get-price').waitFor();
+      await shot(cust, '20-book-new');
+    });
+
+    let bookingNo = '';
+    await step('customer gets a price and books a vehicle', async () => {
+      await fillTrip(cust, () => undefined);
+      await cust.getByTestId('book-confirm').click();
+      await cust.getByTestId('book-detail').waitFor();
+      await cust.waitForURL(/\/book\/bookings\/[0-9a-f-]{36}$/);
+      bookingNo = (await cust.locator('[data-testid="book-detail"] h1').first().innerText()).trim();
+      const width = await cust.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert(width <= 0, `Booking screen scrolls sideways by ${width}px at 390px width`);
+      await shot(cust, '21-book-detail');
+    });
+
+    await step('customer sees the booking in the list and cancels it free', async () => {
+      await cust.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'My bookings', exact: true }).click();
+      if (bookingNo) await expectText(cust.getByTestId('book-order'), bookingNo, 'Booking list');
+      await cust.getByTestId('book-order').first().click();
+      await cust.getByTestId('book-cancel').click();
+      await cust.getByTestId('book-cancel-confirm').click();
+      await status(cust, 'book-status', 'CANCELLED');
+    });
+
+    await step('customer pays a booking online through the test aggregator, cancels it and sees the refund', async () => {
+      const call = (method, p, body) => staffApi(staffCtx, staffAuth, method, p, body);
+      await call('PUT', '/payment-gateways/mock', { enabled: true, config: {}, webhookSecret: 'smoke-webhook-secret' });
+      await call('PUT', '/settings/payments', { value: { onlineBooking: true, payWithinMinutes: 15 } });
+      try {
+        await cust.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Book', exact: true }).click();
+        await fillTrip(cust, async () => {
+          await cust.getByTestId('book-pay-choice').waitFor();
+          await cust.getByTestId('book-pay-online').check();
+        });
+        await cust.getByTestId('book-confirm').click();
+        await cust.waitForURL(/\/book\/test-pay\/mord_/);
+        await cust.getByTestId('book-test-pay').waitFor();
+        await shot(cust, '23-book-test-pay');
+        await cust.getByTestId('book-test-pay-ok').click();
+        await cust.waitForURL(/\/book\/bookings\/[0-9a-f-]{36}$/);
+        await cust.locator('[data-testid="book-payment"][data-state="PAID"]').waitFor();
+        const orderId = cust.url().split('/').pop();
+        await cust.getByTestId('book-cancel').click();
+        await cust.getByTestId('book-cancel-confirm').click();
+        await status(cust, 'book-status', 'CANCELLED');
+        await cust.getByTestId('book-refunds').waitFor();
+        await shot(cust, '24-book-refund');
+        await staff.goto(`${BASE}/orders/${orderId}`);
+        await expectText(staff.getByTestId('order-payments'), 'Paid', 'Order payments card');
+        await expectText(staff.getByTestId('order-payments'), 'Pending', 'Order payments card refund');
+      } finally {
+        await call('PUT', '/settings/payments', { value: { onlineBooking: false, payWithinMinutes: 15 } });
+      }
+    });
+
+    let ticketNo = '';
+    await step('customer asks for help about the booking', async () => {
+      await cust.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Help', exact: true }).click();
+      await cust.getByTestId('ticket-category').selectOption('FARE_DISPUTE');
+      await cust.locator('[data-testid="ticket-order"] option').nth(1).waitFor({ state: 'attached' });
+      await cust.getByTestId('ticket-order').selectOption({ index: 1 });
+      await cust.getByTestId('ticket-description').fill(`Smoke ${tag}: I was charged twice for this booking`);
+      await cust.getByTestId('ticket-submit').click();
+      await cust.getByTestId('ticket-detail').waitFor();
+      ticketNo = (await cust.locator('[data-testid="ticket-detail"] h1').first().innerText()).trim();
+      assert(ticketNo, 'The new ticket shows no number');
+    });
+
+    await step('staff acknowledge and answer the ticket on the help desk', async () => {
+      await staff.getByRole('link', { name: 'Help desk', exact: true }).click();
+      await staff.getByRole('heading', { name: 'Help desk' }).waitFor();
+      await staff.getByRole('link', { name: ticketNo, exact: true }).click();
+      await staff.waitForURL(/\/helpdesk\/[0-9a-f-]{36}$/);
+      await staff.getByTestId('ticket-ack').click();
+      await status(staff, 'ticket-status', 'ACKNOWLEDGED');
+      await staff.getByLabel('Reply to the customer').fill(`Smoke ${tag}: refund on its way`);
+      await staff.getByTestId('ticket-reply').click();
+      await expectText(staff.getByTestId('ticket-thread'), 'refund on its way', 'Help desk conversation');
+      await shot(staff, '22-helpdesk-ticket');
+    });
+
+    await step('customer sees the answer', async () => {
+      await cust.reload();
+      await expectText(cust.getByTestId('ticket-detail'), 'refund on its way', 'Customer ticket');
+    });
+
+    await step('customer signs out', async () => {
+      await cust.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Account', exact: true }).click();
+      await cust.getByTestId('book-sign-out').click();
+      await cust.getByTestId('book-phone').waitFor();
+    });
+    await custCtx.close();
+    pages.delete('customer');
 
     await step('staff logs out', async () => {
       await staff.getByRole('button', { name: 'Log out' }).click();

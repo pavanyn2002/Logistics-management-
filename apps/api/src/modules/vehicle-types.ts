@@ -15,9 +15,10 @@ const TYPE_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
 class VehicleTypeFields {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(80) name?: string;
   @IsOptional() @IsInt() @Min(1) @Max(80000) payloadKg?: number;
-  @IsOptional() @IsInt() @Min(100) @Max(25000) bodyLengthMm?: number;
-  @IsOptional() @IsInt() @Min(100) @Max(5000) bodyWidthMm?: number;
-  @IsOptional() @IsInt() @Min(100) @Max(5000) bodyHeightMm?: number;
+  /** null clears a size that was set (IsOptional lets null through). */
+  @IsOptional() @IsInt() @Min(100) @Max(25000) bodyLengthMm?: number | null;
+  @IsOptional() @IsInt() @Min(100) @Max(5000) bodyWidthMm?: number | null;
+  @IsOptional() @IsInt() @Min(100) @Max(5000) bodyHeightMm?: number | null;
   @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsEnum(ServiceType, { each: true }) serviceTypes?: ServiceType[];
   @IsOptional() @IsInt() @Min(0) @Max(100000) sortOrder?: number;
 }
@@ -80,13 +81,14 @@ export class VehicleTypesController {
       if (!file.mime.startsWith('image/')) throw new DomainError('BAD_FILE_TYPE', 'A vehicle photo must be an image', 415);
       // The photo is served publicly: only an image an admin uploaded for it, never a file that belongs to a trip,
       // a document or a proof of delivery (documents refuse a catalogue photo in turn).
-      const [uploader, documents, pods] = await Promise.all([
+      const [uploader, documents, pods, ticketFiles] = await Promise.all([
         this.prisma.user.findUnique({ where: { id: file.uploadedById }, select: { role: true } }),
         this.prisma.document.count({ where: { fileId: file.id } }),
         this.prisma.pod.count({ where: { fileIds: { has: file.id } } }),
+        this.prisma.ticketMessage.count({ where: { fileIds: { has: file.id } } }),
       ]);
-      if (file.tripId || documents > 0 || pods > 0 || uploader?.role !== Role.ADMIN) {
-        throw conflict('FILE_IN_USE', 'Upload the photo on its own, as an admin: that file belongs to a trip or a document, or someone else uploaded it');
+      if (file.tripId || documents > 0 || pods > 0 || ticketFiles > 0 || uploader?.role !== Role.ADMIN) {
+        throw conflict('FILE_IN_USE', 'Upload the photo on its own, as an admin: that file belongs to a trip, a document or a help ticket, or someone else uploaded it');
       }
     }
     return this.prisma.vehicleType.update({ where: { code }, data: { ...dto, name: dto.name?.trim() } });

@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { AnyUser, AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
 import { DomainError, conflict, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { LOGO_KEY } from './branding';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 
@@ -145,6 +146,9 @@ export class DocumentsController {
     // A vehicle type's photo is served publicly: a document's scan must never be one.
     if (dto.fileId && (await this.prisma.vehicleType.count({ where: { photoFileId: dto.fileId } })) > 0) {
       throw conflict('FILE_IN_USE', 'That file is a vehicle catalogue photo; upload the document scan on its own');
+    }
+    if (dto.fileId && (await this.prisma.setting.count({ where: { key: LOGO_KEY, value: { path: ['fileId'], equals: dto.fileId } } })) > 0) {
+      throw conflict('FILE_IN_USE', 'That file is the booking app logo; upload the document scan on its own');
     }
     return this.prisma.document.create({
       data: {

@@ -238,7 +238,8 @@ describe('driver presence', () => {
     expect((await d.api.get('/presence/me').expect(200)).body.online).toBe(false);
 
     await d.api.post('/presence/online', { vehicleId: d.vehicle.id, ...PEENYA }).expect(200);
-    await A().post(`/parties/${d.owner.id}/status`, { status: 'SUSPENDED' }).expect(201);
+    // A driver is suspended only by a deactivation; at once only for harm to people (L24).
+    const first = (await A().post(`/parties/${d.owner.id}/deactivations`, { ground: 'HARM_TO_PEOPLE', reasons: 'Assaulted a loader at the pickup on 3 Dec; seen on the site camera.' }).expect(201)).body;
     expect((await A().get('/presence/drivers').expect(200)).body.map((x: { driverId: string }) => x.driverId)).not.toContain(d.owner.id);
     expect(await liveState(d.owner.id, 'TATA_ACE')).toEqual({ hash: 0, online: 0, inGeo: false });
     const reasons = (await ctx.prisma.driverPresence.findMany({ where: { driverId: d.owner.id }, orderBy: { onlineAt: 'asc' } })).map((p) => p.offlineReason);
@@ -250,10 +251,10 @@ describe('driver presence', () => {
     expect((await suspendedApi.post('/presence/online', { vehicleId: d.vehicle.id, ...PEENYA }).expect(403)).body.code).toBe('DRIVER_INACTIVE');
 
     // Suspension racing the app going online never leaves the driver online.
-    await A().post(`/parties/${d.owner.id}/status`, { status: 'ACTIVE' }).expect(201);
+    await A().post(`/deactivations/${first.id}/withdraw`, { note: 'Camera showed someone else' }).expect(201);
     await Promise.all([
       d.api.post('/presence/online', { vehicleId: d.vehicle.id, ...PEENYA }),
-      A().post(`/parties/${d.owner.id}/status`, { status: 'SUSPENDED' }).expect(201),
+      A().post(`/parties/${d.owner.id}/deactivations`, { ground: 'HARM_TO_PEOPLE', reasons: 'Assaulted a loader at the pickup on 3 Dec; seen on the site camera.' }).expect(201),
     ]);
     expect(await liveState(d.owner.id, 'TATA_ACE')).toEqual({ hash: 0, online: 0, inGeo: false });
     expect(await ctx.prisma.driverPresence.count({ where: { driverId: d.owner.id, offlineAt: null } })).toBe(0);

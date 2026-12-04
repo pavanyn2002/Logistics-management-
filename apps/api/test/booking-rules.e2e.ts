@@ -217,6 +217,14 @@ describe('booking rules', () => {
       // A retry costs nothing more.
       expect((await C(c.token).post(`/booking/orders/${order.id}/cancel`, {}).expect(200)).body.cancellationFeePaise).toBe(0);
       expect(await balance(c.token)).toBe(50_00);
+      // Staff see the same balance and where it came from (the console's customer page); a customer token does not.
+      const partyId = (await C(c.token).get('/booking/me').expect(200)).body.account.id as string;
+      expect((await A().get(`/parties/${partyId}/booking-account`).expect(200)).body).toEqual({
+        balancePaise: 50_00,
+        items: [expect.objectContaining({ kind: 'CANCELLATION_FEE', amountPaise: 50_00, stage: 'ASSIGNED', order: { id: order.id, orderNo: order.orderNo }, appliedOrder: null, appliedAt: null })],
+      });
+      await C(c.token).get(`/parties/${partyId}/booking-account`).expect(403);
+      await A().get('/parties/00000000-0000-4000-8000-000000000000/booking-account').expect(404);
 
       // The quote shows the whole price before booking, and a booking on a price that changed is refused.
       const q = (await C(c.token).post('/booking/quotes', quoteBody()).expect(200)).body;
@@ -231,6 +239,8 @@ describe('booking rules', () => {
       expect(next.order.fareLines.at(-1)).toMatchObject({ code: 'CANCELLATION_FEE', amountPaise: 50_00 });
       expect(await balance(c.token)).toBe(0);
       expect(await ctx.prisma.accountAdjustment.findFirstOrThrow({ where: { orderId: order.id } })).toMatchObject({ kind: 'CANCELLATION_FEE', stage: 'ASSIGNED', appliedOrderId: next.order.id });
+      const settled = (await A().get(`/parties/${partyId}/booking-account`).expect(200)).body;
+      expect(settled).toMatchObject({ balancePaise: 0, items: [{ appliedOrder: { id: next.order.id, orderNo: next.order.orderNo } }] });
 
       // The driver earns on the fare, not on another booking's fee.
       const owner = await world.ownerDriver();

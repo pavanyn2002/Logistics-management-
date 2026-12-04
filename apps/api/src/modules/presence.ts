@@ -163,9 +163,20 @@ export class PresenceService {
   /** The driver party behind a driver or owner-driver login. */
   private async driverOf(user: AuthUser) {
     if (!user.partyId) throw forbidden('Only drivers go online');
-    const party = await this.prisma.party.findUnique({ where: { id: user.partyId }, select: { id: true, roles: true } });
+    const party = await this.prisma.party.findUnique({ where: { id: user.partyId }, select: { id: true, roles: true, parentId: true } });
     if (!party || !party.roles.includes('DRIVER')) throw forbidden('Only drivers go online');
     return party;
+  }
+
+  /** The vehicles a driver may go online in: their own and their agency's active ones (the driver app's picker). */
+  async myVehicles(user: AuthUser) {
+    const driver = await this.driverOf(user);
+    return this.prisma.vehicle.findMany({
+      where: { ownerId: { in: [driver.id, ...(driver.parentId ? [driver.parentId] : [])] }, status: 'ACTIVE', owner: { status: 'ACTIVE' } },
+      select: { id: true, regNo: true, vehicleType: true },
+      orderBy: { regNo: 'asc' },
+      take: 500,
+    });
   }
 
   async live(driverId: string): Promise<LivePresence | null> {
@@ -453,6 +464,12 @@ export class PresenceController {
   @Roles(Role.DRIVER, Role.SUPPLIER)
   me(@CurrentUser() user: AuthUser) {
     return this.presence.me(user);
+  }
+
+  @Get('vehicles')
+  @Roles(Role.DRIVER, Role.SUPPLIER)
+  vehicles(@CurrentUser() user: AuthUser) {
+    return this.presence.myVehicles(user);
   }
 
   @Get('drivers')

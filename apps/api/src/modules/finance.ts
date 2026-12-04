@@ -7,11 +7,22 @@ import { MAX_PAISE, PageQuery, paging } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { financialYear, financialYearBounds, seriesNumber } from '../domain/eway';
+import { deductionNeedsNote } from '../domain/gig';
 import { TdsReason, computeSettlement } from '../domain/money';
+import { refundDue, refundedSoFar } from '../domain/payments';
 import type { AppSettings } from '../domain/settings';
 import { invoiceTaxFor } from '../domain/tax';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
+
+/**
+ * What the customer paid online for an order and has not had back (PRD PAY-2). It counts against the invoice like cash
+ * the driver collected: a refund still with the aggregator is already taken off, so it is never asked for twice.
+ */
+export async function onlineReceivedPaise(tx: Prisma.TransactionClient, orderId: string): Promise<number> {
+  const paid = await tx.payment.findMany({ where: { orderId, status: 'PAID' }, select: { amountPaise: true, refunds: { select: { amountPaise: true, status: true } } } });
+  return paid.reduce((sum, p) => sum + refundDue(p.amountPaise, refundedSoFar(p.refunds)), 0);
+}
 
 type Tx = Prisma.TransactionClient;
 type ChargeInput = (ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: string })) & { fileId?: string };
@@ -140,6 +151,9 @@ export class FinanceService {
   /** The same, inside the caller's transaction (a failed delivery adds its return charge with the status change). */
   async addChargeIn(tx: Tx, tripId: string, dto: ChargeInput, user: AuthUser, opts: { once?: boolean } = {}) {
     if (dto.side === 'CUSTOMER' && dto.effect !== 'ADD') throw new DomainError('BAD_CHARGE', 'Customer charges can only be added; issue a credit separately', 400);
+    if (dto.side === 'SUPPLIER' && dto.effect === 'DEDUCT' && deductionNeedsNote(dto.kind, dto.note)) {
+      throw new DomainError('REASON_REQUIRED', 'Say why this is deducted; the driver sees it on their statement', 422);
+    }
     await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
     const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true, invoice: true } });
     if (!trip) throw notFound('Trip');
@@ -295,13 +309,22 @@ export class FinanceService {
       const { chargesPaise, taxablePaise, gst } = await this.invoiceFigures(tx, trip);
       const fy = financialYear(new Date());
       const invoiceNo = seriesNumber('INV', fy, await this.prisma.nextCounter(tx, `INV/${fy}`));
-      // Cash the driver collected was received against this invoice already (PRD PAY-1).
-      const paidInCash = (trip.cashCollection?.amountPaise ?? 0) >= gst.totalPaise;
+      // Cash the driver collected (PRD PAY-1) and what was paid online (PAY-2) were received against this invoice already.
+      const online = await onlineReceivedPaise(tx, trip.orderId);
+      const received = (trip.cashCollection?.amountPaise ?? 0) + online;
+      const paidAlready = received >= gst.totalPaise;
+      if (online > 0 && received > gst.totalPaise) {
+        // Paid online more than the invoice (the price was lowered after paying): the rest is the customer's.
+        await tx.alert.createMany({
+          data: [{ type: 'ORDER_OVERPAID', severity: 'HIGH', subjectType: 'ORDER', subjectId: trip.orderId, dedupeKey: `ORDER_OVERPAID:${trip.orderId}`, message: `Paid ${received - gst.totalPaise} paise more than invoice ${invoiceNo}; refund the difference from the order's online payment.` }],
+          skipDuplicates: true,
+        });
+      }
       const invoice = await tx.invoice.create({
         data: {
           invoiceNo, tripId, customerId: customer.id, freightPaise: trip.customerPricePaise, chargesPaise, taxablePaise,
           taxMode: trip.order.taxMode, gstMode: gst.gstMode, gstRateBps: gst.rateBps, cgstPaise: gst.cgstPaise, sgstPaise: gst.sgstPaise, igstPaise: gst.igstPaise, totalPaise: gst.totalPaise, createdById: user.id,
-          ...(paidInCash ? { status: 'PAID' as const, paidAt: new Date() } : {}),
+          ...(paidAlready ? { status: 'PAID' as const, paidAt: new Date() } : {}),
         },
       });
       await this.post(tx, tripId, `Invoice ${invoiceNo}`, [
@@ -320,9 +343,10 @@ export class FinanceService {
       if (!inv) throw notFound('Invoice');
       const claimed = await tx.invoice.updateMany({ where: { id, status: 'ISSUED' }, data: { status: 'PAID', paidAt: new Date() } });
       if (claimed.count !== 1) throw new DomainError('NOT_ISSUED', `Invoice is ${inv.status}`, 409);
-      // Part paid in cash to the driver: only the rest comes in now.
+      // Part paid in cash to the driver or online: only the rest comes in now.
       const cash = await tx.cashCollection.findUnique({ where: { tripId: inv.tripId }, select: { amountPaise: true } });
-      const due = Math.max(0, inv.totalPaise - (cash?.amountPaise ?? 0));
+      const { orderId } = await tx.trip.findUniqueOrThrow({ where: { id: inv.tripId }, select: { orderId: true } });
+      const due = Math.max(0, inv.totalPaise - (cash?.amountPaise ?? 0) - (await onlineReceivedPaise(tx, orderId)));
       await this.post(tx, inv.tripId, `Receipt for ${inv.invoiceNo} (${dto.reference})`, [
         { account: 'BANK', debit: due },
         { account: 'CUSTOMER_RECEIVABLE', partyId: inv.customerId, credit: due },

@@ -12,6 +12,8 @@ import {
   errs, options, useAction, useForm, useListParams, useToast, type PickedParty,
 } from '../ui';
 import { DocumentsPanel } from './Documents';
+import { DriverDeactivations, WorkerIds } from './DriverRights';
+import { BookingAccountCard } from './OrderExtras';
 
 const ROLE_TABS: { role: PartyRole | ''; text: string }[] = [
   { role: '', text: 'All' },
@@ -475,7 +477,8 @@ export function PartyDetail() {
                       Activate
                     </ActionButton>
                   )}
-                  {canStatus && p.status !== 'SUSPENDED' && (
+                  {/* A platform driver is stopped only by a deactivation notice (PRD GIG-2): the API refuses a plain suspension. */}
+                  {canStatus && p.status !== 'SUSPENDED' && !p.roles.includes('DRIVER') && (
                     <ConfirmButton label="Suspend" title={`Suspend ${p.name}?`} message="They are logged out, cannot log in, and cannot be given new work until activated again." confirmLabel="Suspend" danger className="btn btn-danger" action={() => api.post(`/parties/${p.id}/status`, { status: 'SUSPENDED' })} success={`${p.name} suspended`} />
                   )}
                 </>
@@ -530,6 +533,9 @@ export function PartyDetail() {
                 </Card>
               )}
               <DocumentsPanel documents={p.documents} subject={{ partyId: p.id }} isDriver={p.roles.includes('DRIVER')} />
+              {p.roles.includes('DRIVER') && <WorkerIds key={`${p.eshramUan ?? ''}:${p.stateWorkerId ?? ''}`} party={p} />}
+              {p.roles.includes('DRIVER') && can(user.role, 'deactivation.list') && <DriverDeactivations party={p} />}
+              {p.roles.includes('CUSTOMER') && <BookingAccountCard partyId={p.id} />}
               <Consents party={p} />
               {can(user.role, 'party.privacy') && <Privacy party={p} />}
             </div>

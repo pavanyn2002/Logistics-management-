@@ -5,17 +5,19 @@ import { IsBoolean, IsObject, IsOptional, IsString, Length, Matches } from 'clas
 import type { Request } from 'express';
 import { BorzoCarrier } from '../carriers/borzo';
 import { MockCarrier } from '../carriers/mock';
+import { PorterCarrier } from '../carriers/porter';
 import { CarrierAdapter, CarrierConfig, CarrierError, CarrierJob, CarrierState, CarrierUpdate } from '../carriers/types';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { decryptField, encryptField, randomToken } from '../common/crypto';
 import { DomainError, notFound } from '../common/errors';
-import { maskCredentials } from '../common/mask';
+import { keepStoredCredentials, maskCredentials } from '../common/mask';
 import { lockOrder } from '../common/order-lock';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { RealtimeService } from '../common/realtime.service';
 import { AppConfig, CONFIG } from '../config';
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
+import { stateName } from '../domain/states';
 import { SettingsService } from './settings';
 import { SourcingService } from './sourcing';
 import { TripsService } from './trips';
@@ -56,7 +58,7 @@ class CancelCarrierDto {
 }
 
 /** The adapters this build carries (PRD CAR-1, CAR-2). */
-export const CARRIER_ADAPTERS: CarrierAdapter[] = [new MockCarrier(), new BorzoCarrier()];
+export const CARRIER_ADAPTERS: CarrierAdapter[] = [new MockCarrier(), new BorzoCarrier(), new PorterCarrier()];
 
 /**
  * Third-party carriers (PRD CAR-1 to CAR-4; TRD 16.7). Booking holds the order (ASSIGNED, so no driver or staff
@@ -116,9 +118,12 @@ export class CarriersService {
   /** Switches a carrier on or off and stores its settings. Its first setup creates the party it is paid as. */
   async configure(code: string, dto: ConfigureCarrierDto) {
     const adapter = this.adapter(code);
+    const current = await this.prisma.carrierAccount.findUnique({ where: { code } });
+    const kept = keepStoredCredentials(current ? (this.configOf(current) as Record<string, unknown>) : {}, dto.config);
+    if ('maskedKey' in kept) throw new DomainError('MASKED_VALUE', `Type the real value of "${kept.maskedKey}": a masked value cannot be saved`, 400);
     let config: CarrierConfig;
     try {
-      config = adapter.checkConfig(dto.config);
+      config = adapter.checkConfig(kept.config);
     } catch (err) {
       if (err instanceof CarrierError) throw new DomainError('BAD_CARRIER_CONFIG', err.message, 400);
       throw err;
@@ -146,8 +151,8 @@ export class CarriersService {
   private job(order: OrderWithContact): CarrierJob {
     return {
       reference: order.orderNo, vehicleType: order.vehicleType, weightKg: order.weightKg, material: order.material, packages: order.packages,
-      pickup: { name: order.pickupName, phone: order.customer.phone, address: order.pickupAddress, pincode: order.pickupPincode, lat: order.pickupLat, lng: order.pickupLng },
-      drop: { name: order.dropName, phone: order.consigneePhone ?? null, address: order.dropAddress, pincode: order.dropPincode, lat: order.dropLat, lng: order.dropLng },
+      pickup: { name: order.pickupName, phone: order.customer.phone, address: order.pickupAddress, city: order.pickupCity, state: stateName(order.pickupState), pincode: order.pickupPincode, lat: order.pickupLat, lng: order.pickupLng },
+      drop: { name: order.dropName, phone: order.consigneePhone ?? null, address: order.dropAddress, city: order.dropCity, state: stateName(order.dropState), pincode: order.dropPincode, lat: order.dropLat, lng: order.dropLng },
       pickupAt: order.reportingAt,
     };
   }
@@ -155,6 +160,7 @@ export class CarriersService {
   /** Orders a carrier may not take, whoever the carrier. */
   private async refuseIneligible(order: Order) {
     if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
+    if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first', 409);
     if (order.paymentMode === 'CASH') throw new DomainError('CASH_NOT_FOR_CARRIERS', 'Cash orders go to our own drivers: a carrier cannot collect for us', 422);
     const { eway } = await this.settings.get();
     if (ewayRequired(order.declaredValueRupees, eway.thresholdRupees)) {
@@ -213,7 +219,8 @@ export class CarriersService {
       placed = await adapter.book(this.job(held.order), config);
     } catch (err) {
       if (!(err instanceof CarrierError)) {
-        await this.release(held.booking, `${(err as Error).message}`, false);
+        // Something unforeseen broke mid-booking: the carrier may hold the job, so staff are asked to check.
+        await this.release(held.booking, `${(err as Error).message}`, true);
         throw err;
       }
       await this.release(held.booking, err.message, !err.refused);
@@ -315,7 +322,7 @@ export class CarriersService {
     // Unknown, switched off or unsigned all answer alike, so the endpoint does not say which carriers are set up.
     if (!account?.enabled || !account.webhookSecretEnc || !rawBody || !this.adapters.has(code)) throw new DomainError('BAD_SIGNATURE', 'The callback signature does not match', 401);
     const adapter = this.adapter(code);
-    if (!adapter.verifyWebhook(rawBody, headers, decryptField(account.webhookSecretEnc, this.config.dataKey))) {
+    if (!adapter.verifyWebhook(rawBody, headers, decryptField(account.webhookSecretEnc, this.config.dataKey), this.configOf(account))) {
       throw new DomainError('BAD_SIGNATURE', 'The callback signature does not match', 401);
     }
     let updates: CarrierUpdate[];

@@ -446,12 +446,13 @@ export class TripsService {
 
   // ---- proof of delivery ----
 
-  async requestPodOtp(id: string, user: AuthUser) {
+  /** `reveal` is for demo mode's simulated driver only (see `OtpService.issue`); the HTTP route never sets it. */
+  async requestPodOtp(id: string, user: AuthUser, opts: { reveal?: boolean } = {}) {
     const trip = await this.load(id, user);
     if (trip.status !== 'AT_DROP' && trip.status !== 'UNLOADED' && trip.status !== 'RETURNED') throw new DomainError('NOT_AT_DROP', 'The vehicle must be at the drop point first', 409);
     const to = await this.podPhone(trip);
     if (!to) throw new DomainError('NO_CONSIGNEE_PHONE', 'No mobile number for the receiver on the order; upload a photo of the signed POD instead');
-    const devCode = await this.otp.issue(to, 'POD', id, 'DELIVERY_CODE', { tripNo: trip.tripNo });
+    const devCode = await this.otp.issue(to, 'POD', id, 'DELIVERY_CODE', { tripNo: trip.tripNo }, undefined, { reveal: opts.reveal });
     return { sent: true, to: `******${to.slice(-4)}`, ...(devCode ? { devCode } : {}) };
   }
 

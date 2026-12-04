@@ -1,4 +1,5 @@
 import { LANGUAGES } from './languages';
+import { DEACTIVATION_NOTICE_DAYS, MAX_PAYOUT_DAYS } from './gig';
 import { MAX_ACK_HOURS, MAX_RESOLVE_DAYS } from './helpdesk';
 import { TAX_MODES, type TaxModeCode } from './tax';
 
@@ -122,6 +123,28 @@ export interface AppSettings {
    * resolved ticket can be reopened for `reopenDays`; a damage or loss claim is made within `claimDays` of delivery.
    */
   helpdesk: { ackHours: number; resolveDays: number; reopenDays: number; claimDays: number };
+  /**
+   * Platform drivers (PRD GIG-2; Karnataka gig-worker Act 2025). The person drivers can reach and the dispute committee
+   * (ss.17, 18, 22), the Board for an answer the committee did not settle, payouts within `payoutDays` of delivery (at
+   * most 7, s.15), and `noticeDays` before a deactivation takes effect (at least 14, s.14). ⚠ verify with the lawyer.
+   */
+  gig: { supportName: string; supportPhone: string; supportEmail: string; disputeCommittee: string; boardContact: string; payoutDays: number; noticeDays: number };
+  /**
+   * The booking app as customers see it (PRD BKG-7): its name (blank: the company name) and main colour. The logo is
+   * set with `PUT /branding/logo`.
+   */
+  branding: { appName: string; primaryColor: string };
+  /**
+   * Online payments (PRD PAY-2, task L16). The booking app offers paying online when `onlineBooking` is on and a
+   * payment gateway is switched on (Admin → Payments). An online booking not paid within `payWithinMinutes` is
+   * cancelled; a vehicle is looked for only once it is paid.
+   */
+  payments: { onlineBooking: boolean; payWithinMinutes: number };
+  /**
+   * The console's live map (PRD CTL-1, task L17): the tile address (https, with {z}/{x}/{y}) and the credit the tile
+   * provider requires. Blank: the live view lists trips without a map.
+   */
+  maps: { tileUrl: string; tileAttribution: string };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -166,6 +189,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
     duplicateWindowHours: 24, passThroughMaxPaise: 1000_00,
   },
   helpdesk: { ackHours: 48, resolveDays: 30, reopenDays: 14, claimDays: 30 },
+  gig: { supportName: '', supportPhone: '', supportEmail: '', disputeCommittee: '', boardContact: '', payoutDays: 7, noticeDays: 14 },
+  branding: { appName: '', primaryColor: '#0b62c4' },
+  payments: { onlineBooking: false, payWithinMinutes: 15 },
+  maps: { tileUrl: '', tileAttribution: '' },
 };
 
 /** Settings that are lists of words; every other list setting is a list of numbers. */
@@ -175,6 +202,9 @@ interface ValueRule {
   choices?: readonly (string | number)[];
   min?: number;
   max?: number;
+  maxLength?: number;
+  /** The form a text must have (an empty text is allowed when the pattern says so). */
+  pattern?: RegExp;
 }
 
 /** Settings whose type alone is not enough: a GST rate that was withdrawn, a tax mode that does not exist. */
@@ -219,6 +249,18 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'helpdesk.resolveDays': { min: 1, max: MAX_RESOLVE_DAYS },
   'helpdesk.reopenDays': { min: 0, max: 90 },
   'helpdesk.claimDays': { min: 1, max: 180 },
+  'gig.payoutDays': { min: 1, max: MAX_PAYOUT_DAYS },
+  'gig.noticeDays': { min: DEACTIVATION_NOTICE_DAYS, max: 90 },
+  'gig.supportName': { maxLength: 200 },
+  'gig.supportPhone': { pattern: /^(|\+?[0-9][0-9 -]{5,18})$/ },
+  'gig.supportEmail': { pattern: /^(|[^\s@]{1,64}@[^\s@]{1,180}\.[A-Za-z]{2,24})$/ },
+  'gig.disputeCommittee': { maxLength: 500 },
+  'gig.boardContact': { maxLength: 500 },
+  'branding.appName': { maxLength: 60 },
+  'branding.primaryColor': { pattern: /^#[0-9a-fA-F]{6}$/ },
+  'payments.payWithinMinutes': { min: 5, max: 120 },
+  'maps.tileUrl': { pattern: /^(|https:\/\/[^\s"'<>]{4,290}\{z\}[^\s"'<>]*\{x\}[^\s"'<>]*\{y\}[^\s"'<>]*)$/ },
+  'maps.tileAttribution': { maxLength: 200 },
   'cash.dailyCapPaise': { min: 0 },
   'cash.driverCashLimitPaise': { min: 0 },
 };
@@ -264,5 +306,7 @@ export function settingValueProblem(group: string, key: string, value: unknown):
   if (rule.choices && !rule.choices.includes(value as string | number)) return `must be one of ${rule.choices.join(', ')}`;
   if (typeof value === 'number' && rule.min != null && value < rule.min) return `must be at least ${rule.min}`;
   if (typeof value === 'number' && rule.max != null && value > rule.max) return `must be at most ${rule.max}`;
+  if (typeof value === 'string' && rule.maxLength != null && value.length > rule.maxLength) return `must be at most ${rule.maxLength} characters`;
+  if (typeof value === 'string' && rule.pattern && !rule.pattern.test(value)) return 'is not in the expected form';
   return null;
 }

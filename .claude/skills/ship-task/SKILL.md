@@ -67,7 +67,7 @@ real-world loss; each has a test that will catch you, but do not rely on that.
 
 **Frontend**
 - All API calls go through the shared client (token refresh, error display). No inline styles or scripts that
-  would violate the Content-Security-Policy in `deploy/nginx/headers.conf`.
+  would violate the Content-Security-Policy in `deploy/nginx/headers.conf.template`.
 - Every form disables its submit button while pending and shows the server's error message.
 
 **Tests come with the change**

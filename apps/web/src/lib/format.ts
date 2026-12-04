@@ -26,7 +26,8 @@ export const fmtTime = (value: string | null | undefined): string => {
 /** A date and time in a screen language (`en`, `hi`, `kn`), Indian style. */
 export function fmtDateTimeIn(value: string | null | undefined, lang: string): string {
   const d = parse(value);
-  return d ? new Intl.DateTimeFormat(`${lang}-IN`, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).format(d) : '—';
+  // India time on every device, so the hour shown is the hour the driver and the office see.
+  return d ? new Intl.DateTimeFormat(`${lang}-IN`, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).format(d) : '—';
 }
 
 /** "3 min ago", "2 h ago", then the date; in another screen language through the browser's own wording. */
@@ -131,6 +132,8 @@ const TONES: Record<string, Tone> = {
   SUSPENDED: 'red', REJECTED: 'red', CANCELLED: 'red', BLOCK: 'red', DECLINED: 'red', HIGH: 'red', CRITICAL: 'critical',
   OPEN: 'blue', ASSIGNED: 'blue', AT_PICKUP: 'blue', LOADED: 'blue', IN_TRANSIT: 'blue', AT_DROP: 'blue', UNLOADED: 'blue', IN_PROGRESS: 'blue', APPROVED: 'blue',
   WITHDRAWN: 'grey', LOW: 'grey',
+  // L16 payments and refunds
+  PROCESSED: 'green', CREATED: 'amber', AWAITING: 'amber', FAILED: 'red', EXPIRED: 'grey',
 };
 
 export const toneFor = (code: string | null | undefined): Tone => (code ? (TONES[code] ?? 'grey') : 'grey');

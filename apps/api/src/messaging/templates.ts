@@ -56,6 +56,11 @@ export const TEMPLATES = {
   TICKET_REPLY: t(['ticketNo'], 'Reply to your complaint', (p) => `There is a reply to your complaint ${p.ticketNo}. Open the app to read it.`),
   TICKET_RESOLVED: t(['ticketNo'], 'Complaint resolved',
     (p) => `Your complaint ${p.ticketNo} is resolved. Open the app to see what was done; reopen it there if you are not satisfied.`),
+  TERMS_CHANGED: t(['version', 'date'], 'Your terms are changing',
+    (p) => `Your partner terms change on ${p.date} (version ${p.version}). Open the app to read what changes.`),
+  DEACTIVATION_NOTICE: t(['date', 'contact'], 'Notice about your account',
+    (p) => `There is a notice about your partner account, taking effect on ${p.date}. Open the app to read the reasons and to appeal${p.contact ? `; if you cannot sign in, call ${p.contact}` : ''}.`),
+  APPEAL_DECIDED: t([], 'Your appeal is decided', () => 'Your appeal has been decided. Open the app to read the decision.'),
 } as const satisfies Record<string, MessageTemplate>;
 
 export type MessageKind = keyof typeof TEMPLATES;

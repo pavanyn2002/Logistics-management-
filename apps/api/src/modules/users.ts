@@ -3,8 +3,11 @@ import { Role } from '@prisma/client';
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles, STAFF_ROLES } from '../common/auth';
 import { hashPassword } from '../common/crypto';
-import { DomainError } from '../common/errors';
+import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { PushService } from './push';
+
+const PARTNER_ROLES: Role[] = [Role.DRIVER, Role.SUPPLIER];
 
 class CreateUserDto {
   @IsEmail() @MaxLength(200) email: string;
@@ -41,6 +44,12 @@ export class UsersController {
 
   @Patch(':id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto, @CurrentUser() me: AuthUser) {
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { role: true } });
+    if (!target) throw notFound('User');
+    // A driver's or supplier's login follows their party: a driver is deactivated by notice (L24), not here.
+    if (PARTNER_ROLES.includes(target.role)) {
+      throw new DomainError('PARTNER_LOGIN', "Change a driver's or supplier's access through their party: its status, or a deactivation notice for a driver", 422);
+    }
     if (id === me.id && (dto.active === false || (dto.role && dto.role !== Role.ADMIN))) {
       throw new DomainError('SELF_LOCKOUT', 'You cannot deactivate or demote your own account');
     }
@@ -51,6 +60,7 @@ export class UsersController {
     });
     if (dto.active === false || dto.password || dto.role) {
       await this.prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await PushService.forgetDevices(this.prisma, [id]);
     }
     return user;
   }

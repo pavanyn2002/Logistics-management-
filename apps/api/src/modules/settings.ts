@@ -32,9 +32,10 @@ export class SettingsService {
       if (!(k in defaults)) throw new DomainError('UNKNOWN_SETTING', `Unknown setting "${key}.${k}"`);
       const expected = defaults[k];
       const okType = Array.isArray(expected)
-        ? Array.isArray(v) && (STRING_LIST_SETTINGS.has(`${key}.${k}`) ? v.every((x) => typeof x === 'string') : v.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0))
-        : typeof v === typeof expected && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0));
-      if (!okType) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" has the wrong type or a negative value`);
+        ? Array.isArray(v) && (STRING_LIST_SETTINGS.has(`${key}.${k}`) ? v.every((x) => typeof x === 'string') : v.every((x) => typeof x === 'number' && Number.isInteger(x) && x >= 0))
+        : typeof v === typeof expected && (typeof v !== 'number' || (Number.isInteger(v) && v >= 0));
+      // Every number setting is a whole count: paise, basis points, days, minutes, metres.
+      if (!okType) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" has the wrong type, a fraction or a negative value`);
       const problem = settingValueProblem(key, k, v);
       if (problem) throw new DomainError('BAD_SETTING', `Setting "${key}.${k}" ${problem}`);
     }

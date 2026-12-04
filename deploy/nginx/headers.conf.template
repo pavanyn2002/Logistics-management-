@@ -1,8 +1,10 @@
 # Browser security headers for pages and static files. (API responses get theirs from the API itself.)
+# A template: 40-select-site.sh writes headers.conf from it at start, filling in MAP_TILE_ORIGIN (the live map's tile
+# server, docs/MAPS.md), or nothing.
 add_header X-Content-Type-Options "nosniff" always;
 add_header X-Frame-Options "DENY" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header Permissions-Policy "geolocation=(self), camera=(self), microphone=(), payment=()" always;
-add_header Content-Security-Policy "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header Content-Security-Policy "default-src 'self'; img-src 'self' blob: data: ${MAP_TILE_ORIGIN}; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 # Empty on plain HTTP, in which case nginx sends no header.
 add_header Strict-Transport-Security $hsts always;

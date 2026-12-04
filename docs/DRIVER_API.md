@@ -25,6 +25,7 @@ the saved language at sign-in.
 | `POST /presence/ping` | `{lat, lng, speedKmph?}` | `{online: true, cityId, inServiceArea, tripId}` |
 | `POST /presence/offline` | | `{online: false}` |
 | `GET /presence/me` | | `{online: false}`, or `{online: true, vehicleId, vehicleType, cityId, lat, lng, at}` |
+| `GET /presence/vehicles` | | The vehicles the driver may go online in, their own and their agency's active ones: `[{id, regNo, vehicleType}]` (task L12) |
 
 - **Going online** needs an active driver account, a vehicle the driver owns or that belongs to their agency, an
   active vehicle and owner, and a position inside a served city. Refusals: `403 DRIVER_INACTIVE`,
@@ -124,6 +125,43 @@ New offers, withdrawn offers and trip changes are pushed, so the app need not po
 - A comment line (`: keep-alive`) arrives every 20 s. At most five streams per login (`429 TOO_MANY_STREAMS`).
 - Agencies (supplier logins) get the trips of their vehicles the same way.
 
+## The driver app's phone (task L12)
+
+The native driver app (`apps/driver`) registers the phone for push once the driver signs in, and removes it on
+signing out. Driver and supplier logins.
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /me/device-tokens` | `{token, platform}`: the Expo push token (`ExponentPushToken[…]`) and `ANDROID` or `IOS` | `{registered: true, enabled}`; `enabled` is false while native push is off on the server. 20 an hour. |
+| `DELETE /me/device-tokens` | `{token}` | `{removed}`: only the caller's own phone. |
+
+One phone, one login: a token another login registered moves to the new one. A login keeps its five newest phones.
+Every push a driver gets on the web (offers, trips, messages, their grievances and notices) also goes to their
+phones, in their language, with `data: {url, kind}`; offers and new trips ring on the app's `offers` channel. A phone
+the push service reports as gone (the app was uninstalled) is forgotten.
+
+## Your rights as a platform driver (PRD GIG-2; task L24)
+
+Duties under the Karnataka Platform-based Gig Workers (Social Security and Welfare) Act 2025. ⚠ The wording, grounds
+and periods are placeholders until the client's lawyer confirms them; the Hindi and Kannada need a native speaker.
+Driver and supplier logins; `lang` is `en`, `hi` or `kn` (default English).
+
+| Call | What |
+|---|---|
+| `GET /public/partner-explainer?lang=` | No login. How the automated systems decide (s.13): `{language, version, sections: [{topic, text}], contact}` with topics `DISPATCH`, `REFUSING`, `FARES`, `EARNINGS`, `RATINGS`, `PAYOUTS`, built from the install's own settings and earning rules so it stays true when they change. `contact` is `{support: {name, phone, email} \| null, disputeCommittee, board}`. |
+| `GET /partner/terms?lang=` | The terms in force and the next version if published: `{current, upcoming, acceptedVersions}`; each version `{version, effectiveFrom, changeSummary, text, accepted}`. |
+| `POST /partner/terms/accept` | `{version, language}`: accept the version in force or the next one (`422 UNKNOWN_TERMS` otherwise). Accepting twice keeps one record. |
+| `GET /partner/deactivations?lang=` | Your notices: `{items: [{id, ground, groundText, reasons, status, noticeAt, effectiveAt, immediate, appealText, appealAt, appealDecision, appealNote, appealDecidedAt, canAppeal}], contact}`. Status `NOTICE` (you keep working until `effectiveAt`), `IN_EFFECT`, `WITHDRAWN` or `REVERSED`. |
+| `POST /partner/deactivations/:id/appeal` | `{text}` (10–3,000 characters), once per notice while it is open (`409 APPEAL_MADE`, `409 NOT_OPEN`). A notice waiting for its appeal's decision does not take effect. |
+| `GET /partner/payouts` | Each delivered trip (latest 100): `{tripNo, deliveredAt, dueBy, late, hirePaise, additions, deductions, tdsPaise, tdsSection, advancesPaise, cashNettedPaise, netPayablePaise, status, paidAt, paymentReference}`, with `payoutDays`. Every addition and deduction is `{kind, amountPaise, reason}`. |
+| `POST /partner/tickets` | A grievance for the dispute committee: `{category, description, fileIds?}` with category `PAYMENT`, `DEACTIVATION`, `ALLOCATION`, `CONDUCT`, `SAFETY` or `OTHER` (`422 WRONG_CATEGORY`; `422 NOT_FOR_DRIVERS` with a booking or claim amount). The written action report is due within 14 days (`resolveDueAt`). |
+| `GET /partner/tickets`, `GET /partner/tickets/:id` | Your grievances with `contact` (the committee, then the Board), the messages and the resolution. Replies, reopening and closing work as for customers (`/partner/tickets/:id/messages`, `/reopen`, `/close`). |
+
+Deactivation is only on a listed ground (`HARM_TO_PEOPLE`, `FRAUD`, `GOODS_THEFT`, `INVALID_DOCUMENTS`,
+`REPEATED_MISCONDUCT`, `LEGAL_ORDER`) with written reasons, and takes effect after the notice period (14 days or the
+install's longer `noticeDays`); only harm to people suspends at once. A suspended driver cannot sign in: the notice
+SMS gives the support number, and staff write the appeal down for them.
+
 ## For staff
 
 | Call | Who | What |
@@ -139,6 +177,27 @@ sends `driver-position` `{driverId, vehicleType, cityId, lat, lng, at, tripId}` 
 
 Suspending a driver takes them offline; suspending an agency takes its drivers offline and keeps them out of its
 vehicles; erasing a driver removes their live position. The online history (times only) is in the party export.
+
+A platform driver is suspended only by a deactivation notice (L24): `POST /parties/:id/status` answers
+`422 DEACTIVATION_NEEDED` for `SUSPENDED` (or `PENDING` for an active driver) and `409 DEACTIVATION_IN_EFFECT` for
+reinstating while one is in effect (`409 ERASED` for any erased record), and `PATCH /users/:id` refuses partner
+logins (`422 PARTNER_LOGIN`).
+
+| Call | Who | What |
+|---|---|---|
+| `POST /parties/:id/deactivations` | admin, compliance | `{ground, reasons}` (20–3,000 characters). Only an active, unerased driver (`409 DRIVER_NOT_ACTIVE`, `422 NOT_A_DRIVER`), one open notice at a time (`409 DEACTIVATION_OPEN`). The driver gets `DEACTIVATION_NOTICE`. |
+| `GET /deactivations?status=&partyId=&appealPending=true` | admin, compliance, operations | Notices, newest first, with the driver's name and status. |
+| `POST /deactivations/:id/appeal` | admin, compliance | Writes down an appeal the driver made by phone or in person (`appealCapturedById`). |
+| `POST /deactivations/:id/appeal-decision` | admin, compliance | `{reverse, note}`. Someone other than the person who issued the notice (`409 SAME_PERSON`); once (`409 APPEAL_DECIDED`); only an open notice. Reversing reinstates the driver; upholding lets the notice take effect on its date. |
+| `POST /deactivations/:id/withdraw` | admin, compliance | `{note}`: closes an open notice and reinstates the driver if it was in effect. |
+| `POST /deactivations/run` | admin | Applies the notices that are due (also every 10 minutes) and puts right a driver whose status drifted from their notices. |
+| `GET /driver-terms`, `POST /driver-terms` | admin, compliance (list); admin (publish) | Versions with how many drivers accepted each; publish `{version, effectiveFrom, changeSummary, text: {en, hi, kn}}`, at least 14 days ahead after the first (`422 NOTICE_TOO_SHORT`, `409 TERMS_ORDER`). Active drivers get `TERMS_CHANGED`. |
+| `GET /gig/transactions?from=&to=&format=csv` | admin, finance, compliance | The State transaction report (s.21): each paid driver payout with the e-Shram UAN and State worker ID, totals per worker and `missingIds`; up to 366 days and 20,000 payouts (`422 REPORT_TOO_LARGE`). |
+
+Settings (`PUT /settings/gig`): `supportName`, `supportPhone`, `supportEmail`, `disputeCommittee`, `boardContact`,
+`payoutDays` (1–7, default 7) and `noticeDays` (14–90). A driver's party takes `eshramUan` (12 digits) and
+`stateWorkerId`. A deduction from a supplier of a kind with no standard reason needs a note (`422 REASON_REQUIRED`).
+The alert scan raises `PAYOUT_LATE` for a driver not paid within `payoutDays` of delivery.
 
 Auto-dispatch:
 

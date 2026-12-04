@@ -11,6 +11,7 @@ import { CONSENT_PURPOSES, consentProblem } from '../domain/consent-texts';
 import { LANGUAGES } from '../domain/languages';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { PresenceService } from './presence';
+import { PushService } from './push';
 
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -34,6 +35,10 @@ class PartyFields {
   @IsOptional() @Matches(IFSC_RE, { message: 'bankIfsc is not a valid IFSC' }) bankIfsc?: string;
   @IsOptional() @IsString() @MaxLength(80) upiId?: string;
   @IsOptional() @Matches(/^[0-9]{4}$/, { message: 'aadhaarLast4 must be the last 4 digits only' }) aadhaarLast4?: string;
+  /** The e-Shram Universal Account Number (PRD GIG-1). */
+  @IsOptional() @Matches(/^[0-9]{12}$/, { message: 'eshramUan must be the 12-digit UAN' }) eshramUan?: string;
+  /** The ID the State gives a platform worker (Karnataka: from the Board's registration). */
+  @IsOptional() @Matches(/^[A-Za-z0-9/-]{3,40}$/, { message: 'stateWorkerId is 3 to 40 letters, digits, / or -' }) stateWorkerId?: string;
   /** null: the install's default language. */
   @IsOptional() @IsIn([...LANGUAGES]) preferredLanguage?: string | null;
   @IsOptional() @IsUUID() parentId?: string;
@@ -101,6 +106,8 @@ export class PartiesService {
       bankIfsc: dto.bankIfsc,
       upiId: dto.upiId,
       aadhaarLast4: dto.aadhaarLast4,
+      eshramUan: dto.eshramUan,
+      stateWorkerId: dto.stateWorkerId,
       preferredLanguage: dto.preferredLanguage,
       parentId: dto.parentId,
       ...(dto.bankAccount
@@ -181,6 +188,26 @@ export class PartiesService {
     return presentParty(party);
   }
 
+  /**
+   * A status set by staff by hand. A platform driver is deactivated by a notice on a listed ground and reinstated by
+   * closing it (PRD GIG-2; Karnataka gig-worker Act 2025, s.14; src/modules/gig.ts).
+   */
+  async setStatusByStaff(id: string, status: RecordStatus) {
+    const party = await this.prisma.party.findUnique({ where: { id }, select: { roles: true, status: true, erasedAt: true } });
+    if (!party) throw notFound('Party');
+    if (party.erasedAt && status !== 'SUSPENDED') throw new DomainError('ERASED', 'This record was erased and cannot be made active again', 409);
+    if (party.roles.includes('DRIVER')) {
+      // Moving an active driver back to pending would stop their work as surely as a suspension.
+      if (status === 'SUSPENDED' || (status === 'PENDING' && party.status === 'ACTIVE')) {
+        throw new DomainError('DEACTIVATION_NEEDED', 'Deactivate a driver with a notice on a listed ground (at once only for harm to people)', 422);
+      }
+      if (await this.prisma.deactivation.count({ where: { partyId: id, status: 'IN_EFFECT' } })) {
+        throw new DomainError('DEACTIVATION_IN_EFFECT', 'Withdraw the deactivation or decide the appeal to reinstate this driver', 409);
+      }
+    }
+    return this.setStatus(id, status);
+  }
+
   async addConsent(id: string, dto: ConsentDto, userId: string) {
     const problem = consentProblem(dto.purpose, dto.textVersion);
     if (problem) throw new DomainError('UNKNOWN_CONSENT_TEXT', problem);
@@ -231,6 +258,8 @@ export class PartiesService {
     const erased = await this.prisma.$transaction(async (tx) => {
       const users = await tx.user.findMany({ where: { partyId: id }, select: { id: true } });
       await tx.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
+      // Erased: nothing that identifies the person's phones or browsers is kept.
+      await PushService.forgetDevices(tx, users.map((u) => u.id));
       await tx.user.updateMany({ where: { partyId: id }, data: { active: false, phone: null, email: null, name: 'Erased' } });
       await tx.consent.updateMany({ where: { partyId: id, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
       // A platform that booked on this customer's account stops working too.
@@ -243,7 +272,7 @@ export class PartiesService {
         where: { id },
         data: {
           name: 'Erased', phone: null, email: null, addressLine: null, aadhaarLast4: null, upiId: null,
-          bankAccountEnc: null, bankAccountLast4: null, bankIfsc: null, status: 'SUSPENDED',
+          bankAccountEnc: null, bankAccountLast4: null, bankIfsc: null, status: 'SUSPENDED', erasedAt: new Date(),
         },
       });
       return presentParty(party);
@@ -285,7 +314,7 @@ export class PartiesController {
   @Post(':id/status')
   @Roles(Role.ADMIN, Role.SUPPLY, Role.COMPLIANCE)
   setStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: StatusDto) {
-    return this.parties.setStatus(id, dto.status);
+    return this.parties.setStatusByStaff(id, dto.status);
   }
 
   @Post(':id/consents')

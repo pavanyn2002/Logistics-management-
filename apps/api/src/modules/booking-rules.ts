@@ -11,7 +11,6 @@ import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import {
   CancellationStage, DUPLICATE_RADIUS_M, RESTRICTED_GOODS_VERSION, cancellationFee, cancellationStage, liability, restrictedGoodsList, restrictedGoodsWord, settleAdjustments,
-  settledOnBooking,
 } from '../domain/booking-rules';
 import type { FareLine } from '../domain/fares';
 import { haversineKm } from '../domain/eway';
@@ -19,6 +18,8 @@ import { LANGUAGES, Language, isLanguage } from '../domain/languages';
 import { actorFor } from '../domain/trip-state';
 import { bookingAccount } from './booking-account';
 import { FinanceService } from './finance';
+import { closeOpenOrder } from './order-close';
+import { PaymentsService } from './payments';
 import { PushService } from './push';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
@@ -79,6 +80,7 @@ export class BookingRulesService {
     private readonly trips: TripsService,
     private readonly finance: FinanceService,
     private readonly push: PushService,
+    private readonly payments: PaymentsService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -185,6 +187,26 @@ export class BookingRulesService {
     return open.reduce((sum, a) => sum + (a.kind === 'CANCELLATION_FEE' ? a.amountPaise : -a.amountPaise), 0);
   }
 
+  /** A customer's cancellation fees and credits for staff (FARE-5): what is still owed or due, and what was settled where. */
+  async staffAccount(partyId: string) {
+    if (!(await this.prisma.party.count({ where: { id: partyId } }))) throw notFound('Party');
+    const [balancePaise, rows] = await Promise.all([
+      this.balance(partyId),
+      this.prisma.accountAdjustment.findMany({
+        where: { partyId },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { order: { select: { id: true, orderNo: true } }, appliedOrder: { select: { id: true, orderNo: true } } },
+      }),
+    ]);
+    return {
+      balancePaise,
+      items: rows.map((a) => ({
+        id: a.id, kind: a.kind, amountPaise: a.amountPaise, stage: a.stage, note: a.note, order: a.order, appliedOrder: a.appliedOrder, appliedAt: a.appliedAt, createdAt: a.createdAt,
+      })),
+    };
+  }
+
   // ---- cancellation (FARE-5, BKG-6) ----
 
   private async liveTrip(db: Tx | PrismaService, orderId: string) {
@@ -226,7 +248,7 @@ export class BookingRulesService {
     const result = await this.prisma.$transaction(async (tx) => {
       await lockOrder(tx, id);
       const now = await tx.order.findUniqueOrThrow({ where: { id } });
-      if (now.status === 'CANCELLED') return { feePaise: 0, stage: 'FREE' as const, trip: null };
+      if (now.status === 'CANCELLED') return { feePaise: 0, stage: 'FREE' as const, trip: null, refunds: [] as string[] };
       const trip = await this.liveTrip(tx, id);
       const stage = this.stageOf(now, trip, bookingRules.cancelGraceMinutes);
       if (stage === 'CARRIER') throw conflict('NOT_CANCELLABLE', 'A courier partner has this booking. Call us to cancel it.');
@@ -236,13 +258,17 @@ export class BookingRulesService {
         throw new DomainError('FEE_NOT_CONFIRMED', `Cancelling now costs ${rupees(feePaise)}. Confirm the fee to cancel.`, 409, { feePaise, stage });
       }
       if (trip && CANCELLABLE_TRIP.includes(trip.status)) await this.trips.step(tx, trip, 'CANCELLED', user.id, { note: 'Cancelled by the customer' });
-      await this.closeOrder(tx, id, user.id);
+      await closeOpenOrder(tx, id, user.id);
       if (feePaise > 0) {
         await tx.accountAdjustment.create({ data: { partyId: now.customerId, kind: 'CANCELLATION_FEE', amountPaise: feePaise, orderId: id, stage, note: 'Cancelled by the customer', createdById: user.id } });
       }
-      return { feePaise, stage, trip };
+      // Paid online: refunded in full, recorded with the cancellation; a fee is carried to the next booking like a
+      // cash booking's (task L16).
+      const refunds = await this.payments.recordCancelledRefunds(tx, id, user.id);
+      return { feePaise, stage, trip, refunds };
     });
     if (result.trip?.driverId) await this.tellDriver(result.trip);
+    await this.payments.sendRefunds(result.refunds);
     return { orderId: id, status: 'CANCELLED', feePaise: result.feePaise, stage: result.stage };
   }
 
@@ -253,11 +279,13 @@ export class BookingRulesService {
    */
   async cancelByStaff(id: string, dto: StaffCancelDto, user: AuthUser) {
     const { bookingRules } = await this.settings.get();
+    let refunds: string[] = [];
     const out = await this.prisma.$transaction(async (tx) => {
       await lockOrder(tx, id);
       const order = await tx.order.findUnique({ where: { id } });
       if (!order) throw notFound('Order');
-      await this.closeOrder(tx, id, user.id, 'Only an open order with no vehicle assigned can be cancelled. Cancel the trip first.');
+      await closeOpenOrder(tx, id, user.id, 'Only an open order with no vehicle assigned can be cancelled. Cancel the trip first.');
+      refunds = await this.payments.recordCancelledRefunds(tx, id, user.id);
       if (order.channel !== OrderChannel.BOOKING) return null;
       const last = await tx.trip.findFirst({ where: { orderId: id, status: 'CANCELLED' }, orderBy: { createdAt: 'desc' }, include: { events: { where: { type: 'STATE_CHANGE' }, select: { toStatus: true, createdAt: true } } } });
       if (!last) return null;
@@ -274,29 +302,8 @@ export class BookingRulesService {
       });
       return { kind, amountPaise, stage };
     });
+    await this.payments.sendRefunds(refunds);
     return out;
-  }
-
-  /**
-   * Closes an open order and withdraws everything still looking for a vehicle for it. Earlier cancellation fees or
-   * credits the booking had settled go back on the account, for the next booking.
-   */
-  private async closeOrder(tx: Tx, id: string, userId: string, refused = 'This booking changed meanwhile. Refresh and try again.') {
-    const done = await tx.order.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CANCELLED' } });
-    if (done.count !== 1) throw conflict('NOT_CANCELLABLE', refused);
-    const order = await tx.order.findUniqueOrThrow({ where: { id }, select: { customerId: true, fareLines: true } });
-    const settled = settledOnBooking(order.fareLines);
-    if (settled !== 0) {
-      await tx.accountAdjustment.create({
-        data: {
-          partyId: order.customerId, kind: settled > 0 ? 'CANCELLATION_FEE' : 'CANCELLATION_CREDIT', amountPaise: Math.abs(settled), orderId: id, stage: 'RESTORED',
-          note: 'Carried again: the booking it was settled on was cancelled', createdById: userId,
-        },
-      });
-    }
-    await tx.offer.updateMany({ where: { orderId: id, status: { in: ['SENT', 'ACCEPTED'] } }, data: { status: 'WITHDRAWN' } });
-    await tx.driverOffer.updateMany({ where: { orderId: id, status: 'OFFERED' }, data: { status: 'WITHDRAWN', note: 'ORDER_CLOSED', respondedAt: new Date() } });
-    await tx.dispatch.updateMany({ where: { orderId: id, status: { in: ['SEARCHING', 'OFFERED'] } }, data: { status: 'STOPPED', outcome: 'ORDER_CLOSED', endedAt: new Date() } });
   }
 
   private async tellDriver(trip: Trip) {
@@ -364,6 +371,12 @@ export class BookingRulesController {
   @RateLimit({ name: 'public-terms', limit: 60, windowSec: 60 })
   terms(@Query() q: LangQuery) {
     return this.rules.terms(q);
+  }
+
+  @Get('parties/:id/booking-account')
+  @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
+  staffAccount(@Param('id', ParseUUIDPipe) id: string) {
+    return this.rules.staffAccount(id);
   }
 
   @Get('booking/orders/:id/cancellation')

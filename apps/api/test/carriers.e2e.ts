@@ -59,6 +59,11 @@ describe('carriers', () => {
       await A().put('/carriers/borzo', { enabled: false, config: { authToken: 'x' } }).expect(400);
       const borzo = (await A().put('/carriers/borzo', { enabled: false, config: { authToken: 'secret-token-1234' } }).expect(200)).body;
       expect(borzo.config.authToken).toBe('…1234');
+      // Switching it off, or saving its other settings, keeps the stored token: the console never has it to send back.
+      expect((await A().put('/carriers/borzo', { enabled: false, config: {} }).expect(200)).body.config.authToken).toBe('…1234');
+      expect((await A().put('/carriers/borzo', { enabled: false, config: { authToken: '…1234' } }).expect(200)).body.config.authToken).toBe('…1234');
+      // A masked value with nothing stored behind it is refused rather than saved as the credential.
+      expect((await A().put('/carriers/mock', { enabled: false, config: { ratePaise: RATE, apiKey: '…abcd' } }).expect(400)).body.code).toBe('MASKED_VALUE');
       // A carrier is a supplier paid with TDS: without its PAN it cannot be switched on.
       expect((await A().put('/carriers/borzo', { enabled: true, config: { authToken: 'secret-token-1234' } }).expect(400)).body.code).toBe('PAN_REQUIRED');
       await A().put('/carriers/borzo', { enabled: true, pan: 'bad', config: { authToken: 'secret-token-1234' } }).expect(400);
@@ -69,7 +74,7 @@ describe('carriers', () => {
       // Its PAN is kept: switching it on again needs no PAN.
       await A().put('/carriers/mock', { enabled: true, config: { ratePaise: RATE } }).expect(200);
       const list = (await ctx.api(ops.token).get('/carriers').expect(200)).body;
-      expect(list.map((c: { code: string }) => c.code).sort()).toEqual(['borzo', 'mock']);
+      expect(list.map((c: { code: string }) => c.code).sort()).toEqual(['borzo', 'mock', 'porter']);
       expect(JSON.stringify(list)).not.toContain('secret-token-1234');
       const audit = (await A().get('/audit-logs?pageSize=200').expect(200)).body;
       expect(JSON.stringify(audit)).not.toContain('secret-token-1234');

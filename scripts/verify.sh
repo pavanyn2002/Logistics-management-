@@ -63,7 +63,7 @@ migrations_match_schema() {
 }
 
 no_focused_or_skipped_tests() {
-  ! grep -rnE "\b(it|describe|test)\.(only|skip)\(|\bx(it|describe)\(|\bfit\(" apps/api/src apps/api/test apps/web/src apps/web/e2e 2>/dev/null
+  ! grep -rnE "\b(it|describe|test)\.(only|skip)\(|\bx(it|describe)\(|\bfit\(" apps/api/src apps/api/test apps/web/src apps/web/e2e apps/driver/src apps/driver/App.tsx 2>/dev/null
 }
 
 no_secrets_committed() {
@@ -123,6 +123,13 @@ if [ -f apps/web/package.json ]; then
   if [ "$FAST" = 1 ]; then skip "web: browser smoke test" "--fast"; else step "web: browser smoke test" smoke; fi
 else
   skip "web: all steps" "apps/web not present"
+fi
+# The native driver app lives outside the workspaces (own lock file); its checks run once its packages are installed.
+if [ -d apps/driver/node_modules ]; then
+  step "driver app: typecheck"       bash -c "cd apps/driver && npm run typecheck"
+  step "driver app: unit tests"      bash -c "cd apps/driver && npx jest --ci"
+else
+  skip "driver app: all steps" "run npm install in apps/driver"
 fi
 if [ "$FAST" = 1 ]; then skip "dependency audit" "--fast"; else step "dependency audit (high+)" npm audit --omit=dev --audit-level=high; fi
 if command -v docker >/dev/null 2>&1; then

@@ -12,3 +12,6 @@ test-results/
 .DS_Store
 deploy/backups/
 .sandbox-ca.crt
+# Install profiles may hold carrier credentials (docs/INSTALL.md).
+deploy/install*.json
+!deploy/install.example.json

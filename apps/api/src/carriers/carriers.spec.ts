@@ -6,8 +6,8 @@ import { CarrierError, CarrierJob, indianPhone, rupeesToPaise } from './types';
 
 const job: CarrierJob = {
   reference: 'ORD/2026-27/000123', vehicleType: 'TWO_WHEELER', weightKg: 4.5, material: 'Documents', packages: 1,
-  pickup: { name: 'Plant A', phone: '98450 12345', address: 'Peenya Phase 2', pincode: '560058', lat: 13.03, lng: 77.52 },
-  drop: { name: 'Depot B', phone: '+91 9900011122', address: 'Malleswaram 8th Cross', pincode: '560003', lat: null, lng: null },
+  pickup: { name: 'Plant A', phone: '98450 12345', address: 'Peenya Phase 2', city: 'Bengaluru', state: 'Karnataka', pincode: '560058', lat: 13.03, lng: 77.52 },
+  drop: { name: 'Depot B', phone: '+91 9900011122', address: 'Malleswaram 8th Cross', city: 'Bengaluru', state: 'Karnataka', pincode: '560003', lat: null, lng: null },
   pickupAt: new Date('2026-12-04T10:00:00.000Z'),
 };
 

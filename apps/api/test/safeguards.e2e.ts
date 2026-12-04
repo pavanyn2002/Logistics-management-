@@ -444,6 +444,14 @@ describe('trip safeguards', () => {
       await toDropAt(t, JAYANAGAR);
     });
 
+    it('keeps a hire price set by hand after the new drop was priced', async () => {
+      const t = await cityTrip({ hirePricePaise: null });
+      const proposal = (await C(t.c.token).post(`/booking/orders/${t.order.id}/drop-change`, JAYANAGAR_DROP).expect(201)).body;
+      await ctx.prisma.trip.update({ where: { id: t.tripId }, data: { hirePricePaise: 123_45 } });
+      await C(t.c.token).post(`/booking/orders/${t.order.id}/drop-change/${proposal.id}/accept`).expect(201);
+      expect(await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t.tripId } })).toMatchObject({ customerPricePaise: proposal.newPricePaise, hirePricePaise: 123_45 });
+    });
+
     async function toDropAt(t: Awaited<ReturnType<typeof cityTrip>>, drop: { lat: number; lng: number }) {
       await t.D.post(`/trips/${t.tripId}/transition`, { to: 'AT_PICKUP', ...fix(near(PEENYA)) }).expect(201);
       await t.D.post(`/trips/${t.tripId}/transition`, { to: 'LOADED', code: await code(t.tripId) }).expect(201);

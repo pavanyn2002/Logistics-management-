@@ -34,24 +34,30 @@ import { SettingsController, SettingsService } from './modules/settings';
 import { SourcingController, SourcingService } from './modules/sourcing';
 import { TripSafeguardsController, TripSafeguardsService } from './modules/trip-safeguards';
 import { BookingRulesController, BookingRulesService } from './modules/booking-rules';
+import { GigController, GigService } from './modules/gig';
 import { HelpdeskController, HelpdeskService } from './modules/helpdesk';
 import { BookingFilesController } from './modules/documents';
 import { TripsController, TripsService } from './modules/trips';
 import { UsersController } from './modules/users';
 import { VehicleTypesController } from './modules/vehicle-types';
+import { BrandingController } from './modules/branding';
 import { VehiclesController } from './modules/vehicles';
+import { MapsController, MapsService } from './modules/maps';
+import { DemoController, DemoService } from './modules/demo';
+import { PaymentsController, PaymentsService } from './modules/payments';
 
 @Module({
   imports: [ScheduleModule.forRoot()],
   controllers: [
     AuthController, UsersController, PartiesController, VehiclesController, FilesController, DocumentsController,
-    OrdersController, SourcingController, TripsController, FinanceController, ComplianceController, AlertsController,
-    ReportsController, SettingsController, ApiClientsController, PlatformOrdersController, CitiesController, VehicleTypesController,
+    OrdersController, SourcingController, MapsController, TripsController, FinanceController, ComplianceController, AlertsController,
+    ReportsController, SettingsController, ApiClientsController, PlatformOrdersController, CitiesController, VehicleTypesController, BrandingController,
     FareRulesController, EarningRulesController, FaresController, BookingController, BookingUsersController, CashController,
     PresenceController,
     DispatchController,
     StreamController,
     CarriersController,
+    DemoController,
     MessagingController,
     PushController,
     VoiceController,
@@ -59,13 +65,15 @@ import { VehiclesController } from './modules/vehicles';
     TripSafeguardsController,
     BookingRulesController,
     HelpdeskController,
+    GigController,
     BookingFilesController,
+    PaymentsController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
