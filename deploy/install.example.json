@@ -1,0 +1,60 @@
+{
+  "_readme": "A new client's install profile (docs/INSTALL.md step 6). Copy to install.json, replace every example value, then apply it with deploy/configure.sh. Keys starting with _ are notes and are never sent. Each run compares the file with what is stored and changes only what differs: the file wins for the values it lists (a console edit to one of them is put back), values it leaves out are not touched, and fare or earning rules that already exist with the same start are left alone. Money is in paise (100 paise = 1 rupee); rates in basis points (100 = 1%).",
+  "version": 1,
+  "settings": {
+    "company": {
+      "name": "Example Transport",
+      "legalName": "Example Transport Private Limited",
+      "stateCode": "29",
+      "address": "1, Example Road, Bengaluru 560001",
+      "controlRoomPhone": "08040000000",
+      "carePhone": "08040000001",
+      "careEmail": "care@example.com",
+      "grievanceOfficerName": "Grievance Officer",
+      "grievanceOfficerPhone": "08040000002",
+      "grievanceOfficerEmail": "grievance@example.com"
+    },
+    "branding": { "appName": "Example Move", "primaryColor": "#0b62c4" },
+    "serviceTypes": { "intercityFtl": true, "cityOnDemand": true, "cityScheduled": true },
+    "messaging": { "defaultLanguage": "kn" },
+    "_channels": "The booking app stays off until the client has checked the city, fares and terms: then switch it on in Admin → Settings → Order channels. A channels group here would be applied last, after the cities and fares."
+  },
+  "cities": [
+    {
+      "code": "bengaluru",
+      "name": "Bengaluru",
+      "stateCode": "29",
+      "timezone": "Asia/Kolkata",
+      "centreLat": 12.9716,
+      "centreLng": 77.5946,
+      "zones": [{ "_note": "Every PIN code starting 560. Add a shape (GeoJSON) or exclusions as needed.", "name": "Bengaluru urban", "pincodes": ["560"] }],
+      "fareRules": [
+        {
+          "vehicleType": "THREE_WHEELER", "serviceType": "CITY_ON_DEMAND",
+          "baseFarePaise": 15000, "includedKm": 2, "perKmPaise": 1800, "perMinPaise": 150, "minFarePaise": 20000,
+          "helperPaise": 20000, "waitingFreeMin": 20, "waitingPerMinPaise": 300, "returnChargeBps": 5000,
+          "validFrom": "2026-12-10T00:00:00+05:30"
+        },
+        {
+          "vehicleType": "TATA_ACE", "serviceType": "CITY_ON_DEMAND",
+          "baseFarePaise": 25000, "includedKm": 2, "perKmPaise": 2500, "perMinPaise": 200, "minFarePaise": 30000,
+          "helperPaise": 20000, "waitingFreeMin": 20, "waitingPerMinPaise": 300,
+          "nightStartMin": 1320, "nightEndMin": 360, "nightSurchargeBps": 1000, "returnChargeBps": 5000,
+          "validFrom": "2026-12-10T00:00:00+05:30"
+        },
+        {
+          "vehicleType": "TATA_ACE", "serviceType": "CITY_SCHEDULED",
+          "baseFarePaise": 22500, "includedKm": 2, "perKmPaise": 2300, "perMinPaise": 150, "minFarePaise": 28000,
+          "helperPaise": 20000, "waitingFreeMin": 30, "waitingPerMinPaise": 300, "returnChargeBps": 5000,
+          "validFrom": "2026-12-10T00:00:00+05:30"
+        }
+      ]
+    }
+  ],
+  "earningRules": [
+    { "_note": "The driver's share of the fare (80%).", "vehicleType": "THREE_WHEELER", "kind": "SHARE", "shareBps": 8000, "validFrom": "2026-12-10T00:00:00+05:30" },
+    { "vehicleType": "TATA_ACE", "kind": "SHARE", "shareBps": 8000, "validFrom": "2026-12-10T00:00:00+05:30" }
+  ],
+  "_carriers": "Carriers hold credentials: add them here only in your own copy, apply, then delete the copy. Example: {\"code\": \"borzo\", \"enabled\": true, \"config\": {\"authToken\": \"...\", \"environment\": \"test\"}, \"pan\": \"AAACB1234C\"}",
+  "carriers": []
+}
