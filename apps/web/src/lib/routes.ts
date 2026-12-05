@@ -15,6 +15,8 @@ export interface RouteStop {
   kind: StopKind;
   status: StopStatus;
   plannedAt: string | null;
+  /** Locked by a planner: re-planning keeps it in its place among the fixed stops. */
+  locked: boolean;
   order: { id: string; orderNo: string; status: string; parcels: number | null; weightKg: number; consigneePhone?: string | null };
   trip: { id: string; tripNo: string; status: TripStatus } | null;
   place: { name: string; address: string; city: string; pincode: string | null; lat: number | null; lng: number | null };

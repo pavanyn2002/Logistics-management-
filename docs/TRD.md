@@ -557,6 +557,31 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   trip's hire out over the unsettled trips left (`shareOutPaise`), each keeping its own, with a guarded update, the
   earning rule cleared, and a trip note without amounts. Reordering an assigned route checks the payload. Cancelling a
   route's trip takes the route's advisory lock (`lockRoute`) before the trip moves, like every route change.
+- **Route planning (task L30, 5 Dec 2026; PRD RTS-4, RTS-5, RTS-7).** The problem is pure (`src/domain/route-plan.ts`):
+  times in seconds from the shift start, point 0 the hub, a travel matrix estimated from straight-line distance ×
+  `routing.roadFactorBp` (13,000 = 1.3) at `fares.citySpeedKmph`, each stop taking `routing.serviceMinutes`. Orders
+  from the hub are loaded at the start; an order's drop must fall in its window (its slot, else the shift) and a
+  vehicle's load (weight, and parcels when it has a limit) is checked over the whole sequence. Solvers sit behind
+  `RouteSolver` (`src/modules/route-planner.ts`): **VROOM** (vroom-express, BSD licence, image
+  `ghcr.io/vroom-project/vroom-docker:v1.14.0`, given our own `matrices.car` so it needs no road engine) when
+  `ROUTE_PLANNER_URL` is set, as shipments with capacity `[kg, parcels]` and time windows; otherwise the **built-in**
+  cheapest-insertion planner (orders by latest drop window, ties within 0.5 % or 50 m broken by earlier drops; an order
+  away from the hub tries the 4 pickup places with the least detour; a route is driven only from where the new stops go
+  in, and places whose distance cannot win are skipped). Each vehicle carries at most 80 orders (VROOM `max_tasks`); a
+  shift under way is planned from now. A VROOM
+  error, refusal or timeout (30 s) falls back to the built-in planner with a note on the plan. Orders no vehicle of the
+  fleet could carry are left out first with `TOO_HEAVY` or `TOO_MANY_PARCELS`; others the solver could not fit are
+  `NO_FIT`. `POST /route-planning/plan` (ADMIN, OPS; at most 200 orders and 30 vehicles) saves nothing and answers the
+  routes with planned arrivals, distance and peak load, the orders left out with a reason (`NOT_AVAILABLE`,
+  `NO_LOCATION`, `OUTSIDE_SHIFT` too) and the hub for the map. `POST /route-planning/apply` (at most 200 orders) creates the planned
+  routes in one transaction, each order under `lockOrder` in sorted order and claimed with the same guarded update as adding
+  an order by hand, so an order taken since refuses the whole apply. `POST /routes/:id/replan` re-orders a route's
+  stops: stops already reached stay first with their planned times, locked stops (`RouteStop.locked`,
+  `PUT /routes/:id/stops/:stopId/lock`) keep their order, the rest are inserted around them and timed from the last stop
+  reached (from now, on a route under way); an assigned route keeps its payload check. Every step of a route's trip takes
+  the route's lock first, so a driver reaching a stop waits for a re-plan or reorder in progress. `POST /routes/:id/move-order` moves an order between two planned routes of one hub, both under
+  `lockRoute` in id order. `GET /route-planning/board` (staff) gives each route's drops, delivered, failed, late stops
+  (past `plannedAt` plus `routing.lateGraceMinutes`), minutes behind, next stop and the driver's last position time.
 
 ### 16.6 Fares
 

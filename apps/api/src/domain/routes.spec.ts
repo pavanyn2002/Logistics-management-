@@ -1,6 +1,6 @@
 import type { TripStatus } from '@prisma/client';
 import { shareOutPaise, splitPaise } from './money';
-import { OrderedStop, peakLoadKg, routeStatus, shiftOf, stopOrderProblem, stopStatus } from './routes';
+import { OrderedStop, minutesLate, peakLoadKg, routeStatus, shiftOf, stopDoneAt, stopOrderProblem, stopStatus } from './routes';
 
 const trip = (status: TripStatus, returnToSender = false) => ({ status, returnToSender });
 
@@ -121,5 +121,26 @@ describe('keeping a fixed route hire whole', () => {
   it('gives nothing out when no trip is left, and leaves amounts as they are for a zero share', () => {
     expect(shareOutPaise(500, [])).toEqual([]);
     expect(shareOutPaise(0, [100, 200])).toEqual([100, 200]);
+  });
+});
+
+describe('the route board', () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 8, 4, 0) + min * 60_000);
+  const ev = (toStatus: TripStatus, min: number) => ({ toStatus, createdAt: at(min) });
+
+  it('reads when a stop was finished from its trip', () => {
+    const events = [ev('ASSIGNED', 0), ev('AT_PICKUP', 10), ev('LOADED', 20), ev('IN_TRANSIT', 21), ev('AT_DROP', 50), ev('UNLOADED', 55), ev('POD_SUBMITTED', 56)];
+    expect(stopDoneAt('PICKUP', events)).toEqual(at(20));
+    expect(stopDoneAt('DROP', events)).toEqual(at(55));
+    expect(stopDoneAt('DROP', [ev('ASSIGNED', 0), ev('LOADED', 20), ev('HELD', 70)])).toEqual(at(70));
+    expect(stopDoneAt('DROP', events.slice(0, 4))).toBeNull();
+  });
+
+  it('calls a stop late past its planned time and the grace, finished or not', () => {
+    expect(minutesLate(at(60), at(70), at(200), 15)).toBe(0);
+    expect(minutesLate(at(60), at(80), at(200), 15)).toBe(20);
+    expect(minutesLate(at(60), null, at(75), 15)).toBe(0);
+    expect(minutesLate(at(60), null, at(100), 15)).toBe(40);
+    expect(minutesLate(null, null, at(500), 15)).toBe(0);
   });
 });

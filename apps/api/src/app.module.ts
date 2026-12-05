@@ -22,6 +22,8 @@ import { RealtimeService } from './common/realtime.service';
 import { CitiesController, CitiesService } from './modules/cities';
 import { HubsController, HubsService, PlatformHubsController } from './modules/hubs';
 import { RoutesController, RoutesService } from './modules/routes';
+import { RoutePlannerService } from './modules/route-planner';
+import { RoutePlanningController, RoutePlanningService } from './modules/route-planning';
 import { PlatformSlotsController, SlotsController, SlotsService } from './modules/slots';
 import { ConsentTextsController } from './modules/consent-texts';
 import { DocumentsController, FilesController } from './modules/documents';
@@ -76,12 +78,13 @@ import { PaymentsController, PaymentsService } from './modules/payments';
     SlotsController,
     PlatformSlotsController,
     RoutesController,
+    RoutePlanningController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService, HubsService, SlotsService, RoutesService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService, HubsService, SlotsService, RoutesService, RoutePlannerService, RoutePlanningService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

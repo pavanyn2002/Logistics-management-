@@ -74,6 +74,8 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       NATIVE_PUSH: ${NATIVE_PUSH:-}
       EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      # The VROOM route planner below (http://vroom:3000), when started; blank plans with the built-in planner.
+      ROUTE_PLANNER_URL: ${ROUTE_PLANNER_URL:-}
       NO_COLOR: "1"
       TZ: Asia/Kolkata
     volumes:
@@ -103,6 +105,17 @@ services:
     volumes:
       - certs:/etc/letsencrypt:ro
       - acme:/var/www/certbot:ro
+    networks: [internal]
+    logging: *logging
+
+  # The VROOM route planner (BSD licence; docs/DEPLOY.md, "Route planning"). Optional: start it with
+  # `--profile planner` and set ROUTE_PLANNER_URL=http://vroom:3000. The API sends its own travel matrix, so no
+  # road engine (OSRM) is needed. Reachable only from inside the network.
+  vroom:
+    image: ghcr.io/vroom-project/vroom-docker:v1.14.0
+    profiles: ["planner"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     networks: [internal]
     logging: *logging
 

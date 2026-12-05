@@ -420,6 +420,11 @@ export class TripsService {
    */
   async step(tx: Tx, trip: Pick<Trip, 'id' | 'status' | 'orderId'>, to: TripStatus, actorId: string | null, ev: { lat?: number; lng?: number; note?: string | null } = {}) {
     const data: Prisma.TripUncheckedUpdateManyInput = {};
+    // Every step of a route's trip takes the route's lock first, before the trip moves: a cancel changes the route's
+    // stops and hire, and a driver reaching a stop must not land in the middle of a re-plan or reorder that read the
+    // stops as not reached (bug 251). A planner adding orders or another step on the route waits rather than deadlocks.
+    const onRoute = await tx.trip.findUniqueOrThrow({ where: { id: trip.id }, select: { routeId: true, hirePricePaise: true } });
+    if (onRoute.routeId) await lockRoute(tx, onRoute.routeId);
     // Only a goods transport agency issues a consignment note; an order taxed as a delivery service or as exempt
     // vehicle hire must not get one, or the operator would be a GTA for it in law (PRD TAX-1, Compliance §0.3).
     const issuesLr = to === 'LOADED' && (await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { taxMode: true } })).taxMode === 'GTA';
@@ -428,14 +433,10 @@ export class TripsService {
       data.lrNumber = seriesNumber('LR', fy, await this.prisma.nextCounter(tx, `LR/${fy}`));
       data.lrIssuedAt = new Date();
     }
-    // A route trip's cancel changes the route's stops and hire: take the route's lock first, before the trip moves, so a
-    // planner adding orders or another cancel on the route waits rather than deadlocks or works on what is changing.
-    const onRoute = to === 'CANCELLED' ? (await tx.trip.findUniqueOrThrow({ where: { id: trip.id }, select: { routeId: true, hirePricePaise: true } })) : null;
-    if (onRoute?.routeId) await lockRoute(tx, onRoute.routeId);
     if (to === 'CANCELLED') data.trackingExpiresAt = new Date();
     await this.move(tx, trip, to, actorId, ev, data);
     if (to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
-    if (onRoute) await this.reopenOrder(tx, trip, onRoute, actorId);
+    if (to === 'CANCELLED') await this.reopenOrder(tx, trip, onRoute, actorId);
   }
 
   /** A cancelled trip's order is open again, and off the route it was a stop of (PRD RTS-6: then it can go elsewhere). */

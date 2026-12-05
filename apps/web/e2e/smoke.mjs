@@ -524,6 +524,12 @@ async function main() {
       await expectText(staff.getByTestId('route-load'), 'kg on board', 'Route load');
       await staff.goto(orderUrl);
       await expectText(staff.getByTestId('order-route'), 'RUT/', 'Order route');
+      // The day's board lists the route; the planner page opens with the fleet form.
+      await staff.goto(`${BASE}/routes/board?date=${routeDay}`);
+      await expectText(staff.getByTestId('board-route').first(), 'RUT/', 'Route board');
+      await expectText(staff.getByTestId('board-punctuality').first(), 'Not assigned', 'Route board punctuality');
+      await staff.goto(`${BASE}/routes/plan`);
+      await staff.getByTestId('plan-fleet').getByLabel('Payload (kg)').first().waitFor();
     });
 
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.

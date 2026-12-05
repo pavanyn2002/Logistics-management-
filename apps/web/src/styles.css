@@ -2286,3 +2286,15 @@ a.tile:hover {
   border-radius: var(--radius);
   background: var(--grey-bg);
 }
+
+/* Route planning (task L30): each planned route's colour, matching its line on the map. */
+.route-swatch { display: inline-block; width: 0.9em; height: 0.9em; border-radius: 50%; vertical-align: -0.1em; border: 1px solid var(--line); }
+.route-colour-0 { background: #0b62c4; }
+.route-colour-1 { background: #b3261e; }
+.route-colour-2 { background: #17734a; }
+.route-colour-3 { background: #8a5200; }
+.route-colour-4 { background: #6b3fa0; }
+.route-colour-5 { background: #00796b; }
+.route-colour-6 { background: #c2185b; }
+.route-colour-7 { background: #455a64; }
+progress { width: 100%; max-width: 9rem; height: 0.6rem; accent-color: var(--accent); }

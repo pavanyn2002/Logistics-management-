@@ -21,6 +21,8 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/dispatch', text: 'Dispatch board', needs: 'dispatch.view' },
       { to: '/live', text: 'Live map', needs: 'trips.live' },
       { to: '/routes', text: 'Routes' },
+      { to: '/routes/board', text: 'Route board' },
+      { to: '/routes/plan', text: 'Plan routes', needs: 'route.manage' },
       { to: '/trips', text: 'Trips' },
       { to: '/alerts', text: 'Alerts' },
       { to: '/helpdesk', text: 'Help desk', needs: 'ticket.list' },

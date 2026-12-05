@@ -138,6 +138,7 @@ function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
           <th>Order</th>
           <th>Place</th>
           <th>Window</th>
+          <th>Planned</th>
           <th className="num">Parcels</th>
           <th>Status</th>
           <th>Trip</th>
@@ -163,6 +164,10 @@ function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
                 </div>
               </td>
               <td className="small">{windowText(s)}</td>
+              <td className="mono" data-testid="stop-planned">
+                {s.plannedAt ? fmtTime(s.plannedAt) : '—'}
+                {s.locked && <span className="muted small"> · locked</span>}
+              </td>
               <td className="num">{s.order.parcels ?? '—'}</td>
               <td>
                 <Badge code={s.status} text={STOP_STATUS_TEXT[s.status]} testId="stop-status" />
@@ -177,6 +182,9 @@ function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
                     <button type="button" className="btn btn-small" aria-label={`Move stop ${s.seq} down`} disabled={!down || move.pending} onClick={() => down && move.run(down)}>
                       ↓
                     </button>
+                    <ActionButton action={() => api.put(`/routes/${route.id}/stops/${s.id}/lock`, { locked: !s.locked })} testId="stop-lock">
+                      {s.locked ? 'Unlock' : 'Lock'}
+                    </ActionButton>
                     {s.kind === 'DROP' && (!assigned || s.trip?.status === 'ASSIGNED') && (
                       <ConfirmButton
                         label="Take off"
@@ -336,6 +344,37 @@ function AssignRoute({ route }: { route: RouteView }) {
   );
 }
 
+/** Moves one order of a planned route to another planned route of the same hub and day (PRD RTS-5). */
+function MoveOrder({ route }: { route: RouteView }) {
+  const [orderId, setOrderId] = useState('');
+  const [toRouteId, setToRouteId] = useState('');
+  const others = useQuery({
+    queryKey: ['routes', route.hub.id, route.date, 'PLANNED'],
+    queryFn: () => api.get<{ items: RouteView[] }>('/routes', { hubId: route.hub.id, date: route.date, status: 'PLANNED' }),
+  });
+  const targets = (others.data?.items ?? []).filter((x) => x.id !== route.id);
+  const orders = [...new Map(route.stops.map((s) => [s.order.id, s.order.orderNo])).entries()];
+  const moving = useAction(() => api.post(`/routes/${route.id}/move-order`, { orderId, toRouteId }), {
+    success: 'Order moved',
+    onSuccess: () => setOrderId(''),
+  });
+  if (targets.length === 0) return null;
+  return (
+    <Card title="Move an order to another route" testId="route-move-order">
+      <div className="form-grid form-grid-3">
+        <SelectField label="Order" placeholder="Choose the order" options={orders.map(([value, label]) => ({ value, label }))} value={orderId} onChange={(e) => setOrderId(e.target.value)} />
+        <SelectField label="To route" placeholder="Choose the route" options={targets.map((x) => ({ value: x.id, label: `${x.routeNo} · ${x.from}–${x.to} · ${x.orders} orders` }))} value={toRouteId} onChange={(e) => setToRouteId(e.target.value)} />
+      </div>
+      <ErrorBanner error={moving.error ?? others.error} />
+      <div className="form-actions">
+        <Button className="btn" pending={moving.pending} disabled={!orderId || !toRouteId} onClick={() => moving.run()}>
+          Move
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
 /** One route: its stops in order, adding and moving them, assigning and cancelling (PRD RTS-1, RTS-2, RTS-6). */
 export function RouteDetail() {
   const { id = '' } = useParams();
@@ -377,9 +416,20 @@ export function RouteDetail() {
                 {r.cancelNote && <Info label="Cancelled because">{r.cancelNote}</Info>}
               </div>
             </Card>
-            <Card title="Stops" testId="route-stops">
+            <Card
+              title="Stops" testId="route-stops"
+              actions={
+                canEdit && editable(r.status) && r.stops.length > 2 ? (
+                  <ActionButton action={() => api.post(`/routes/${r.id}/replan`)} success="Stops planned again" testId="route-replan">
+                    Re-plan the stops
+                  </ActionButton>
+                ) : null
+              }
+            >
+              <p className="hint">Re-planning puts the stops in the cheapest order within their windows and the vehicle's load; stops the driver has reached stay first, and locked stops keep their place among them.</p>
               <Stops route={r} canEdit={canEdit} />
             </Card>
+            {canEdit && r.status === 'PLANNED' && r.stops.length > 0 && <MoveOrder route={r} />}
             {canEdit && takesOrders(r, new Date()) && <AddOrders route={r} />}
             {r.status === 'PLANNED' && r.stops.length > 0 && can(user.role, 'order.assign') && <AssignRoute route={r} />}
             {r.status === 'ASSIGNED' && canEdit && (

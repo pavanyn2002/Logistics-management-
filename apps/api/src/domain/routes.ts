@@ -119,3 +119,23 @@ export function peakLoadKg(stops: readonly { kind: StopKind; orderId: string; we
   }
   return peak;
 }
+
+/** Trip statuses that mean the drop is behind it: handed over, or failed and held or going back. */
+const DROP_DONE: ReadonlySet<TripStatus> = new Set(['UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED']);
+
+/** When a stop was finished, from its trip's status changes (oldest first): a pickup once loaded, a drop once handed over or failed. */
+export function stopDoneAt(kind: StopKind, events: readonly { toStatus: TripStatus | null; createdAt: Date }[]): Date | null {
+  const marks = kind === 'PICKUP' ? PICKUP_DONE : DROP_DONE;
+  return events.find((e) => e.toStatus != null && marks.has(e.toStatus))?.createdAt ?? null;
+}
+
+/**
+ * Minutes a stop is late against its planned time (PRD RTS-7): finished after it, or not finished and the time has
+ * passed. Within the grace it is not late (0); a stop with no planned time never is.
+ */
+export function minutesLate(plannedAt: Date | null, doneAt: Date | null, now: Date, graceMin: number): number {
+  if (!plannedAt) return 0;
+  const at = doneAt ?? now;
+  const late = Math.floor((at.getTime() - plannedAt.getTime()) / 60_000);
+  return late > graceMin ? late : 0;
+}

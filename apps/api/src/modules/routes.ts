@@ -114,7 +114,7 @@ function routeView(r: LoadedRoute, staff: boolean) {
     const trip = tripOf.get(s.orderId) ?? null;
     const slot = s.order.slotBookings[0];
     return {
-      id: s.id, seq: s.seq, kind: s.kind, status: stopStatus(s.kind, trip), plannedAt: s.plannedAt,
+      id: s.id, seq: s.seq, kind: s.kind, status: stopStatus(s.kind, trip), plannedAt: s.plannedAt, locked: s.locked,
       order: { id: s.order.id, orderNo: s.order.orderNo, status: s.order.status, parcels: s.order.packages, weightKg: s.order.weightKg, ...(staff ? { consigneePhone: s.order.consigneePhone } : {}) },
       trip: trip ? { id: trip.id, tripNo: trip.tripNo, status: trip.status } : null,
       place: placeOf(s.kind, s.order), window: windowOf(s.kind, s.order), slot: slot ? bookedSlotView(slot) : null,
@@ -129,6 +129,21 @@ function routeView(r: LoadedRoute, staff: boolean) {
     ...(staff ? { hirePricePaise: r.hirePricePaise } : {}),
     stops,
   };
+}
+
+/** A route's shift as instants: a local day today or later, within the planning horizon, one day long. */
+export function shiftWindow(date: string, from: string, to: string): { startsAt: Date; endsAt: Date } {
+  const shift = shiftOf(from, to);
+  if (!shift.ok) throw new DomainError('BAD_REQUEST', shift.message, 400);
+  let startsAt: Date;
+  try {
+    startsAt = localInstant(date, shift.startMin);
+  } catch {
+    throw new DomainError('BAD_REQUEST', `${date} is not a date`, 400);
+  }
+  if (date < localDate(new Date())) throw new DomainError('BAD_REQUEST', 'A route is planned for today or a later day', 400);
+  if (startsAt.getTime() - Date.now() > MAX_ROUTE_DAYS_AHEAD * 86_400_000) throw new DomainError('BAD_REQUEST', `A route is planned at most ${MAX_ROUTE_DAYS_AHEAD} days ahead`, 400);
+  return { startsAt, endsAt: localInstant(date, shift.endMin) };
 }
 
 /** Prefixes an order's refusal with its number, so a refused route says which order stopped it. */
@@ -154,28 +169,19 @@ export class RoutesService {
   }
 
   async create(dto: CreateRouteDto, user: AuthUser) {
-    const shift = shiftOf(dto.from, dto.to);
-    if (!shift.ok) throw new DomainError('BAD_REQUEST', shift.message, 400);
-    let startsAt: Date;
-    try {
-      startsAt = localInstant(dto.date, shift.startMin);
-    } catch {
-      throw new DomainError('BAD_REQUEST', `${dto.date} is not a date`, 400);
-    }
-    const today = localDate(new Date());
-    if (dto.date < today) throw new DomainError('BAD_REQUEST', 'A route is planned for today or a later day', 400);
-    if (startsAt.getTime() - Date.now() > MAX_ROUTE_DAYS_AHEAD * 86_400_000) throw new DomainError('BAD_REQUEST', `A route is planned at most ${MAX_ROUTE_DAYS_AHEAD} days ahead`, 400);
+    const { startsAt, endsAt } = shiftWindow(dto.date, dto.from, dto.to);
     const hub = await this.prisma.hub.findUnique({ where: { id: dto.hubId } });
     if (!hub) throw notFound('Hub');
     if (!hub.active) throw new DomainError('HUB_CLOSED', `${hub.name} is closed`, 409);
-    const route = await this.prisma.$transaction(async (tx) => {
-      const fy = financialYear(new Date());
-      const routeNo = seriesNumber('RUT', fy, await this.prisma.nextCounter(tx, `RUT/${fy}`));
-      return tx.route.create({
-        data: { routeNo, hubId: hub.id, date: dto.date, startsAt, endsAt: localInstant(dto.date, shift.endMin), note: dto.note?.trim() || null, createdById: user.id },
-      });
-    });
+    const route = await this.prisma.$transaction((tx) => this.newRoute(tx, { hubId: hub.id, date: dto.date, startsAt, endsAt, note: dto.note }, user));
     return this.get(route.id, user);
+  }
+
+  /** A new planned route, numbered in the transaction. */
+  async newRoute(tx: Tx, r: { hubId: string; date: string; startsAt: Date; endsAt: Date; note?: string }, user: AuthUser) {
+    const fy = financialYear(new Date());
+    const routeNo = seriesNumber('RUT', fy, await this.prisma.nextCounter(tx, `RUT/${fy}`));
+    return tx.route.create({ data: { routeNo, hubId: r.hubId, date: r.date, startsAt: r.startsAt, endsAt: r.endsAt, note: r.note?.trim() || null, createdById: user.id } });
   }
 
   async list(q: RouteQuery, user: AuthUser) {
@@ -290,7 +296,7 @@ export class RoutesService {
    * the start (its pickup joins the pickups the route begins with) and dropped at the end, as a hub's van runs; any
    * other order, and every order added once the route is assigned, is picked up and dropped at the end.
    */
-  private async placeStops(tx: Tx, routeId: string, orderIds: string[], loadAtStart: Set<string>) {
+  async placeStops(tx: Tx, routeId: string, orderIds: string[], loadAtStart: Set<string>) {
     const current = await tx.routeStop.findMany({ where: { routeId }, orderBy: { seq: 'asc' }, select: { id: true, kind: true } });
     const leading = current.findIndex((s) => s.kind !== 'PICKUP');
     const cut = leading === -1 ? current.length : leading;
@@ -308,7 +314,7 @@ export class RoutesService {
   }
 
   /** The most the route's vehicle would carry at once must be within its payload. */
-  private async checkLoad(tx: Tx, routeId: string, payloadKg: number) {
+  async checkLoad(tx: Tx, routeId: string, payloadKg: number) {
     const stops = await tx.routeStop.findMany({ where: { routeId }, orderBy: { seq: 'asc' }, select: { kind: true, orderId: true, order: { select: { weightKg: true } } } });
     const peak = peakLoadKg(stops.map((s) => ({ kind: s.kind, orderId: s.orderId, weightKg: s.order.weightKg })));
     if (peak > payloadKg) throw new DomainError('OVER_CAPACITY', `The route carries up to ${peak} kg at once; this vehicle takes ${payloadKg} kg`, 422, { peakKg: peak, payloadKg });
@@ -336,7 +342,7 @@ export class RoutesService {
   }
 
   /** Puts an order on the route: only an open, paid-for order that nothing else is finding a vehicle for. */
-  private async claimOrder(tx: Tx, route: { id: string; hubId: string }, orderId: string): Promise<{ orderNo: string; fromHub: boolean }> {
+  async claimOrder(tx: Tx, route: { id: string; hubId: string }, orderId: string): Promise<{ orderNo: string; fromHub: boolean }> {
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: { dispatch: { select: { status: true } }, offers: { where: { status: { in: ['SENT', 'ACCEPTED'] } }, select: { id: true } } },
@@ -456,7 +462,7 @@ export class RoutesService {
     return this.get(id, user);
   }
 
-  private async lockedRoute(tx: Tx, id: string) {
+  async lockedRoute(tx: Tx, id: string) {
     await lockRoute(tx, id);
     const route = await tx.route.findUnique({ where: { id } });
     if (!route) throw notFound('Route');

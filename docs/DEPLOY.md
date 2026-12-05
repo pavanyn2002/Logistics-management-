@@ -178,6 +178,20 @@ the rules releases follow; `docs/INSTALL.md` is the procedure for a new client.
 | Who did what | Admin → Audit log in the app |
 | Disk | `df -h` and `docker system df`; logs are capped at 100 MB per service |
 
+## 8a. Route planning (optional)
+
+The console plans routes with its built-in planner, which is enough for tens of orders a hub a day. For more, run
+VROOM (BSD licence) beside the API; it is pinned and needs no map data, as the API sends it the travel times:
+
+```bash
+# in deploy/.env
+ROUTE_PLANNER_URL=http://vroom:3000
+docker compose --profile planner up -d
+```
+
+The plan page then shows "Planned by: VROOM route planner". If VROOM stops answering, plans are made by the built-in planner and the
+page says so; nothing else depends on it. Leave `ROUTE_PLANNER_URL` empty to turn it off.
+
 ## 9. Testing the stack locally
 
 ```bash

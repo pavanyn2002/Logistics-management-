@@ -64,6 +64,10 @@ RATE_LIMIT_OTP_PER_IP=30
 NOTIFY_WEBHOOK_URL=
 NOTIFY_WEBHOOK_TOKEN=
 
+# The VROOM route planner (docs/DEPLOY.md, "Route planning"): start the stack with --profile planner and set
+# http://vroom:3000. Blank: routes are planned by the built-in planner.
+ROUTE_PLANNER_URL=
+
 # Push notifications: all three, or none. Generate with: npx web-push generate-vapid-keys
 VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=

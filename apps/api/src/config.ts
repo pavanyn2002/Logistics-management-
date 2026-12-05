@@ -21,6 +21,8 @@ export interface AppConfig {
   nativePush: { url: string; accessToken: string | null } | null;
   /** Web Push keys (VAPID); without them push is off. Generate once per install: `npx web-push generate-vapid-keys`. */
   vapid: { publicKey: string; privateKey: string; subject: string } | null;
+  /** The VROOM route planner (vroom-express), e.g. http://vroom:3000; the built-in planner when unset (PRD RTS-4). */
+  routePlannerUrl: string | null;
 }
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
@@ -51,6 +53,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (vapidSet === 2 && !/^(mailto:|https:\/\/)/.test(env.VAPID_SUBJECT ?? '')) {
     throw new Error('VAPID_SUBJECT must be a mailto: or https:// address when push is set up');
   }
+  const routePlannerUrl = env.ROUTE_PLANNER_URL?.trim() || null;
+  if (routePlannerUrl && !/^https?:\/\/[^\s]+$/.test(routePlannerUrl)) throw new Error('ROUTE_PLANNER_URL must be an http:// or https:// address');
   return {
     env: nodeEnv,
     port: Number(env.PORT ?? 3000),
@@ -74,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     nativePush: env.NATIVE_PUSH === 'expo' ? { url: 'https://exp.host/--/api/v2/push/send', accessToken: env.EXPO_ACCESS_TOKEN || null } : null,
     vapid: vapidSet === 2 ? { publicKey: env.VAPID_PUBLIC_KEY!, privateKey: env.VAPID_PRIVATE_KEY!, subject: env.VAPID_SUBJECT! } : null,
+    routePlannerUrl: routePlannerUrl?.replace(/\/+$/, '') ?? null,
   };
 }
 

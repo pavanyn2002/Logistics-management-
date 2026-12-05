@@ -18,7 +18,7 @@ describe('the new route form', () => {
 });
 
 describe('moving stops', () => {
-  const stop = (id: string, orderId: string, kind: RouteStop['kind'], status: RouteStop['status'] = 'PENDING') => ({ id, kind, status, order: { id: orderId, orderNo: orderId, status: 'OPEN', parcels: null, weightKg: 10 } });
+  const stop = (id: string, orderId: string, kind: RouteStop['kind'], status: RouteStop['status'] = 'PENDING') => ({ id, kind, status, locked: false, order: { id: orderId, orderNo: orderId, status: 'OPEN', parcels: null, weightKg: 10 } });
   const stops = [stop('p1', 'o1', 'PICKUP'), stop('p2', 'o2', 'PICKUP'), stop('d1', 'o1', 'DROP'), stop('d2', 'o2', 'DROP')];
 
   it('swaps a stop with its neighbour', () => {
