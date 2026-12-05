@@ -1,4 +1,4 @@
-import { arrivalBody, arrivalProblem, canAddPassThrough, canReportFailedDelivery, isLive, needsPickupCode, nextStep, statusReached } from './tripFlow';
+import { arrivalBody, arrivalProblem, canAddPassThrough, canReportFailedDelivery, FAIL_REASONS, failNeedsNote, failNeedsWait, failReasonKey, isLive, needsPickupCode, nextStep, statusReached, waitMinutesLeft } from './tripFlow';
 
 describe('trip steps', () => {
   it('walks a delivery from assignment to proof of delivery', () => {
@@ -60,5 +60,26 @@ describe('trip steps', () => {
     expect(statusReached('HELD', 'UNLOADED')).toBe(false);
     expect(statusReached('RETURNING', 'IN_TRANSIT')).toBe(true);
     expect(statusReached('CANCELLED', 'LOADED')).toBe(false);
+  });
+
+  it('asks the waiting time only for nobody there or a shut place, and a note for something else', () => {
+    expect(FAIL_REASONS).toHaveLength(6);
+    expect(FAIL_REASONS.filter(failNeedsWait)).toEqual(['RECEIVER_ABSENT', 'PREMISES_CLOSED']);
+    expect(failNeedsNote('OTHER', '  ')).toBe(true);
+    expect(failNeedsNote('OTHER', 'Gate locked by society')).toBe(false);
+    expect(failNeedsNote('REFUSED', '')).toBe(true);
+    expect(failNeedsNote('WRONG_ADDRESS', 'x')).toBe(true);
+    expect(failNeedsNote('REFUSED', 'Said the order was cancelled')).toBe(false);
+    expect(failNeedsNote('RECEIVER_ABSENT', '')).toBe(false);
+  });
+
+  it('names failure reasons and reads the minutes still to wait', () => {
+    expect(failReasonKey('WRONG_ADDRESS')).toBe('fail.WRONG_ADDRESS');
+    expect(failReasonKey('SOMETHING_NEW')).toBeNull();
+    expect(failReasonKey(null)).toBeNull();
+    expect(waitMinutesLeft({ minutesLeft: 4 })).toBe(4);
+    expect(waitMinutesLeft({ minutesLeft: 2.2 })).toBe(3);
+    expect(waitMinutesLeft({ minutesLeft: 'x' })).toBeNull();
+    expect(waitMinutesLeft(undefined)).toBeNull();
   });
 });

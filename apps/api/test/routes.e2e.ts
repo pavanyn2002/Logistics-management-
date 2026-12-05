@@ -71,7 +71,7 @@ describe('routes and stops', () => {
     startsAt: string;
     endsAt: string;
     orders: number;
-    stops: { id: string; seq: number; kind: string; status: string; order: { id: string; orderNo: string; parcels: number | null; consigneePhone?: string }; trip: { id: string; tripNo: string; status: string } | null; place: { lat: number } }[];
+    stops: { id: string; seq: number; kind: string; status: string; order: { id: string; orderNo: string; parcels: number | null; consigneePhone?: string }; trip: { id: string; tripNo: string; status: string; failReason?: string | null } | null; place: { lat: number }; parcels?: { of: number; loaded: number; dropped: number } | null }[];
   }
 
   beforeAll(async () => {
@@ -368,6 +368,122 @@ describe('routes and stops', () => {
       const other = await world.ownerDriver();
       await ctx.api(await ctx.tokenForParty(other.id)).get(`/routes/${r.id}`).expect(404);
       expect(owner.id).toBeDefined();
+    });
+  });
+
+  describe("the driver's route: parcels, proof and failed stops (L31)", () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 3)]);
+    interface Scan { code: string; already: boolean; missing: string[]; progress: { of: number; loaded: number; dropped: number } }
+
+    it('labels each parcel once, and the driver scans them on at the hub and off at the drop, flagging what is missing', async () => {
+      const [o1, o2] = [await hubOrder(BTM), await hubOrder(KORAMANGALA, { packages: 1 })];
+      const { route: r, driver: D } = await assignedRoute([o1, o2]);
+      const [t1, t2] = [tripOf(r, o1.id), tripOf(r, o2.id)];
+      // Staff make the labels; drivers neither make nor list them.
+      await D.post(`/orders/${o1.id}/labels`).expect(403);
+      await D.get(`/orders/${o1.id}/labels`).expect(403);
+      const labels = (await A().post(`/orders/${o1.id}/labels`).expect(201)).body as { order: { orderNo: string; consigneePhone?: string }; items: { seq: number; code: string }[] };
+      const code = (o: { orderNo: string }, seq: number) => `${o.orderNo.toUpperCase().replace(/[^A-Z0-9-]/g, '-')}-${seq}`;
+      expect(labels.items.map((p) => p.code)).toEqual([code(o1, 1), code(o1, 2)]);
+      expect(labels.order.consigneePhone).toBeUndefined();
+      // Asked twice at once, still one label per package.
+      await Promise.all([A().post(`/orders/${o1.id}/labels`).expect(201), A().post(`/orders/${o1.id}/labels`).expect(201)]);
+      expect(await ctx.prisma.parcel.count({ where: { orderId: o1.id } })).toBe(2);
+      await A().post(`/orders/${o2.id}/labels`).expect(201);
+
+      // Scanned on only at the pickup.
+      expect((await D.post(`/trips/${t1}/scans`, { code: code(o1, 1), stage: 'LOAD' }).expect(409)).body.code).toBe('NOT_HERE');
+      for (const t of [t1, t2]) await D.post(`/trips/${t}/transition`, { to: 'AT_PICKUP', ...fix(near(JAYANAGAR)) }).expect(201);
+      // Another stop's parcel is named; a code no label has, refused; another driver cannot scan.
+      expect((await D.post(`/trips/${t1}/scans`, { code: code(o2, 1), stage: 'LOAD' }).expect(422)).body).toMatchObject({ code: 'WRONG_PARCEL', details: { orderNo: o2.orderNo } });
+      expect((await D.post(`/trips/${t1}/scans`, { code: 'NOPE-1', stage: 'LOAD' }).expect(422)).body.code).toBe('WRONG_PARCEL');
+      const other = await world.ownerDriver();
+      await ctx.api(await ctx.tokenForParty(other.id)).post(`/trips/${t1}/scans`, { code: code(o1, 1), stage: 'LOAD' }).expect(404);
+      const first = (await D.post(`/trips/${t1}/scans`, { code: ` ${code(o1, 1).toLowerCase()}\n`, stage: 'LOAD' }).expect(201)).body as Scan;
+      expect(first).toMatchObject({ code: code(o1, 1), already: false, missing: [code(o1, 2)], progress: { of: 2, loaded: 1, dropped: 0 } });
+      // The same parcel scanned twice at once is recorded once.
+      const twice = (await Promise.all([1, 2].map(() => D.post(`/trips/${t1}/scans`, { code: code(o1, 2), stage: 'LOAD' }).expect(201)))).map((x) => (x.body as Scan).already);
+      expect(twice.sort()).toEqual([false, true]);
+      expect((await D.get(`/trips/${t1}/parcels`).expect(200)).body.progress).toEqual({ of: 2, loaded: 2, dropped: 0 });
+      await D.post(`/trips/${t1}/transition`, { to: 'LOADED' }).expect(201);
+      // Loading with a parcel not scanned needs a note, which raises an alert for staff.
+      expect((await D.post(`/trips/${t2}/transition`, { to: 'LOADED' }).expect(422)).body).toMatchObject({ code: 'PARCELS_MISSING', details: { missing: [code(o2, 1)] } });
+      await D.post(`/trips/${t2}/transition`, { to: 'LOADED', note: 'Parcel not at the dock' }).expect(201);
+      expect(await ctx.prisma.alert.count({ where: { type: 'PARCELS_MISSING', subjectId: t2 } })).toBe(1);
+      expect(await ctx.prisma.tripEvent.count({ where: { tripId: t2, type: 'PARCELS_MISSING' } })).toBe(1);
+
+      // At the drop: proof waits for every parcel, or the shortage said.
+      await D.post(`/trips/${t1}/transition`, { to: 'IN_TRANSIT' }).expect(201);
+      await D.post(`/trips/${t1}/transition`, { to: 'AT_DROP', ...fix(near(BTM)) }).expect(201);
+      await D.post(`/trips/${t1}/scans`, { code: code(o1, 1), stage: 'DROP' }).expect(201);
+      await D.post(`/trips/${t1}/transition`, { to: 'UNLOADED' }).expect(201);
+      const otp = (await D.post(`/trips/${t1}/pod/otp`).expect(201)).body;
+      expect((await D.post(`/trips/${t1}/pod`, { receiverName: 'Ravi', otp: otp.devCode }).expect(422)).body).toMatchObject({ code: 'PARCELS_MISSING', details: { missing: [code(o1, 2)] } });
+      await D.post(`/trips/${t1}/scans`, { code: code(o1, 2), stage: 'DROP' }).expect(201);
+      await D.post(`/trips/${t1}/pod`, { receiverName: 'Ravi', otp: otp.devCode }).expect(201);
+      const now = (await A().get(`/routes/${r.id}`).expect(200)).body as RouteView;
+      expect(now.stops.map((s) => s.parcels)).toEqual([{ of: 2, loaded: 2, dropped: 2 }, { of: 1, loaded: 0, dropped: 0 }, { of: 2, loaded: 2, dropped: 2 }, { of: 1, loaded: 0, dropped: 0 }]);
+    });
+
+    it('scans the parcels of a failed attempt off again, and of a cancelled trip from the start, keeping why it failed', async () => {
+      const [o1, o2] = [await hubOrder(BTM, { packages: 1 }), await hubOrder(KORAMANGALA, { packages: 1 })];
+      const { route: r, driver: D } = await assignedRoute([o1, o2]);
+      const [t1, t2] = [tripOf(r, o1.id), tripOf(r, o2.id)];
+      for (const o of [o1, o2]) await A().post(`/orders/${o.id}/labels`).expect(201);
+      const codeOf = async (orderId: string) => (await ctx.prisma.parcel.findFirstOrThrow({ where: { orderId } })).code;
+      for (const t of [t1, t2]) await D.post(`/trips/${t}/transition`, { to: 'AT_PICKUP', ...fix(near(JAYANAGAR)) }).expect(201);
+      await D.post(`/trips/${t2}/scans`, { code: await codeOf(o2.id), stage: 'LOAD' }).expect(201);
+      // Cancelled at the pickup: the order's next trip loads its parcels again (review of L31).
+      await A().post(`/trips/${t2}/transition`, { to: 'CANCELLED', note: 'Customer called to cancel' }).expect(201);
+      expect(await ctx.prisma.parcel.findFirstOrThrow({ where: { orderId: o2.id } })).toMatchObject({ loadedAt: null, droppedAt: null });
+
+      await D.post(`/trips/${t1}/scans`, { code: await codeOf(o1.id), stage: 'LOAD' }).expect(201);
+      await D.post(`/trips/${t1}/transition`, { to: 'LOADED' }).expect(201);
+      await D.post(`/trips/${t1}/transition`, { to: 'IN_TRANSIT' }).expect(201);
+      await D.post(`/trips/${t1}/transition`, { to: 'AT_DROP', ...fix(near(BTM)) }).expect(201);
+      await D.post(`/trips/${t1}/scans`, { code: await codeOf(o1.id), stage: 'DROP' }).expect(201);
+      // Scanned off, then refused: the parcel is back on the vehicle and the stop shows nothing dropped.
+      await D.post(`/trips/${t1}/delivery-failed`, { action: 'HOLD', reason: 'REFUSED', note: 'Receiver refused the parcel' }).expect(201);
+      expect((await ctx.prisma.parcel.findFirstOrThrow({ where: { orderId: o1.id } })).droppedAt).toBeNull();
+      expect(((await A().get(`/routes/${r.id}`).expect(200)).body as RouteView).stops.find((s) => s.kind === 'DROP' && s.order.id === o1.id)?.parcels).toEqual({ of: 1, loaded: 1, dropped: 0 });
+      // Staff send the held goods back without a reason: the driver's reason stays.
+      await A().post(`/trips/${t1}/delivery-failed`, { action: 'RETURN', note: 'Customer asked for the goods back' }).expect(201);
+      expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t1 } })).failReason).toBe('REFUSED');
+    });
+
+    it('takes why a stop failed, at once when it cannot be helped, and a signature as proof', async () => {
+      const [o1, o2] = [await hubOrder(BTM), await hubOrder(KORAMANGALA)];
+      const { route: r, driver: D } = await assignedRoute([o1, o2]);
+      const [t1, t2] = [tripOf(r, o1.id), tripOf(r, o2.id)];
+      for (const [t, at] of [[t1, BTM], [t2, KORAMANGALA]] as const) {
+        await D.post(`/trips/${t}/transition`, { to: 'AT_PICKUP', ...fix(near(JAYANAGAR)) }).expect(201);
+        await D.post(`/trips/${t}/transition`, { to: 'LOADED' }).expect(201);
+        await D.post(`/trips/${t}/transition`, { to: 'IN_TRANSIT' }).expect(201);
+        await D.post(`/trips/${t}/transition`, { to: 'AT_DROP', ...fix(near(at)) }).expect(201);
+      }
+      // Nobody there: the driver waits first. "Other" says what happened.
+      expect((await D.post(`/trips/${t2}/delivery-failed`, { action: 'RETURN', reason: 'RECEIVER_ABSENT' }).expect(409)).body.code).toBe('WAIT_NOT_OVER');
+      expect((await D.post(`/trips/${t2}/delivery-failed`, { action: 'RETURN', reason: 'OTHER' }).expect(400)).body.code).toBe('REASON_REQUIRED');
+      await D.post(`/trips/${t2}/delivery-failed`, { action: 'RETURN', reason: 'LOST' }).expect(400);
+      // Refused at the door: reported at once with what happened, and shown on the route's stop.
+      expect((await D.post(`/trips/${t2}/delivery-failed`, { action: 'RETURN', reason: 'REFUSED' }).expect(400)).body.code).toBe('REASON_REQUIRED');
+      await D.post(`/trips/${t2}/delivery-failed`, { action: 'RETURN', reason: 'REFUSED', note: 'Receiver said the order was cancelled' }).expect(201);
+      expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t2 } })).failReason).toBe('REFUSED');
+      const failed = (await A().get(`/routes/${r.id}`).expect(200)).body as RouteView;
+      expect(failed.stops[3]).toMatchObject({ status: 'FAILED', trip: { failReason: 'REFUSED' } });
+      expect((await ctx.prisma.tripEvent.findFirstOrThrow({ where: { tripId: t2, type: 'DELIVERY_FAILED' } })).data).toMatchObject({ reason: 'REFUSED', action: 'RETURN' });
+
+      // The receiver signs on the driver's phone: the signature is proof, with their name.
+      await D.post(`/trips/${t1}/transition`, { to: 'UNLOADED' }).expect(201);
+      const sign = (await D.upload(`/files?tripId=${t1}`, png, 'signature.png').expect(201)).body as { id: string };
+      const someoneElses = (await A().upload('/files', png, 'other.png').expect(201)).body as { id: string };
+      expect((await D.post(`/trips/${t1}/pod`, { receiverName: 'Ravi', signatureFileId: someoneElses.id }).expect(422)).body.code).toBe('BAD_FILES');
+      // The driver's own signature from another trip is not proof here (review of L31).
+      const otherTrip = (await D.upload(`/files?tripId=${t2}`, png, 'signature.png').expect(201)).body as { id: string };
+      expect((await D.post(`/trips/${t1}/pod`, { receiverName: 'Ravi', signatureFileId: otherTrip.id }).expect(422)).body.code).toBe('BAD_FILES');
+      expect((await D.post(`/trips/${t1}/pod`, { receiverName: 'Ravi' }).expect(422)).body.code).toBe('POD_PROOF_REQUIRED');
+      await D.post(`/trips/${t1}/pod`, { receiverName: 'Ravi', signatureFileId: sign.id }).expect(201);
+      expect(await ctx.prisma.pod.findUniqueOrThrow({ where: { tripId: t1 } })).toMatchObject({ receiverName: 'Ravi', signatureFileId: sign.id, otpVerified: false });
     });
   });
 

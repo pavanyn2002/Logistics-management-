@@ -419,6 +419,13 @@ export function OrderDetail() {
                 <Info label="Consignee mobile">{o.consigneePhone ? <a href={`tel:${o.consigneePhone}`}>{o.consigneePhone}</a> : '—'}</Info>
                 <Info label="Load">
                   {o.material}, {o.weightKg.toLocaleString('en-IN')} kg{o.packages ? `, ${o.packages} packages` : ''}
+                  {o.status !== 'CANCELLED' && (
+                    <div className="small">
+                      <Link to={`/orders/${o.id}/labels`} data-testid="order-labels">
+                        Parcel labels
+                      </Link>
+                    </div>
+                  )}
                   <div className="row-badges">
                     {o.isHazmat && <Badge code="HIGH" text="Hazardous" />}
                     {o.isOdc && <Badge code="WARN" text="ODC" />}

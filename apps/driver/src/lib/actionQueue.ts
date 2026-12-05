@@ -4,10 +4,16 @@ import type { StorageLike } from './storage';
  * Trip steps and messages the driver makes with no signal (task L12). They are kept on the phone, in order, and sent
  * when the connection is back. A step the server refuses (the trip was cancelled, an arrival position is now too
  * old) is taken off with the reason, and the later steps of that trip with it, since they depended on it.
+ *
+ * Parcel scans (task L31) are queued too. Scanning a label twice is harmless, so a scan is safe to resend; a scan the
+ * server refuses (the wrong parcel, the trip not there yet) is taken off alone, since no later step depends on it.
  */
 export type QueuedAction =
   | { id: string; kind: 'transition'; tripId: string; body: { to: string; lat?: number; lng?: number; positionAt?: string; code?: string; note?: string }; createdAt: string }
-  | { id: string; kind: 'message'; tripId: string; body: { preset: string }; createdAt: string };
+  | { id: string; kind: 'message'; tripId: string; body: { preset: string }; createdAt: string }
+  | { id: string; kind: 'scan'; tripId: string; body: { code: string; stage: 'LOAD' | 'DROP' }; createdAt: string };
+
+const KINDS: ReadonlySet<unknown> = new Set(['transition', 'message', 'scan']);
 
 export interface SendError {
   /** HTTP status; 0 when the server could not be reached. */
@@ -19,7 +25,7 @@ export interface SendError {
 export interface Rejected {
   action: QueuedAction;
   error: SendError;
-  /** Later steps of the same trip dropped with it. */
+  /** Later steps of the same trip dropped with it (none for a refused scan). */
   dropped: QueuedAction[];
 }
 
@@ -35,12 +41,20 @@ export function isRetryable(status: number): boolean {
   return status === 0 || status === 401 || status === 408 || status === 429 || status >= 500;
 }
 
-export const MAX_ACTIONS = 200;
+/**
+ * Room for a whole pickup scanned offline: an order has up to 500 labelled parcels on the server, and each scan is a few
+ * dozen bytes (review of L31: 200 refused the steps after a big load).
+ */
+export const MAX_ACTIONS = 1200;
+
+/** The same parcel at the same stage already waiting: a second camera read adds nothing. */
+const sameScan = (a: QueuedAction, b: QueuedAction): boolean =>
+  a.kind === 'scan' && b.kind === 'scan' && a.tripId === b.tripId && a.body.code === b.body.code && a.body.stage === b.body.stage;
 
 function isAction(v: unknown): v is QueuedAction {
   if (typeof v !== 'object' || v === null) return false;
   const a = v as Record<string, unknown>;
-  return typeof a.id === 'string' && typeof a.tripId === 'string' && typeof a.createdAt === 'string' && (a.kind === 'transition' || a.kind === 'message') && typeof a.body === 'object' && a.body !== null;
+  return typeof a.id === 'string' && typeof a.tripId === 'string' && typeof a.createdAt === 'string' && KINDS.has(a.kind) && typeof a.body === 'object' && a.body !== null;
 }
 
 export class ActionQueue {
@@ -68,7 +82,7 @@ export class ActionQueue {
    */
   add(action: QueuedAction): boolean {
     if (!isAction(action)) return false;
-    if (this.actions.some((a) => a.id === action.id)) return true;
+    if (this.actions.some((a) => a.id === action.id || sameScan(a, action))) return true;
     let kept = this.actions;
     if (kept.length >= MAX_ACTIONS) {
       const i = kept.findIndex((a) => a.kind === 'message');
@@ -98,8 +112,10 @@ export class ActionQueue {
             outcome.stalled = true;
             break;
           }
-          const dropped = this.actions.slice(1).filter((a) => a.tripId === action.tripId);
-          this.actions = this.actions.slice(1).filter((a) => a.tripId !== action.tripId);
+          // A refused scan stands alone; a refused step takes the trip's later steps (and scans) with it.
+          const dependsOn = (a: QueuedAction) => action.kind !== 'scan' && a.tripId === action.tripId;
+          const dropped = this.actions.slice(1).filter(dependsOn);
+          this.actions = this.actions.slice(1).filter((a) => !dependsOn(a));
           outcome.rejected.push({ action, error, dropped });
         }
         this.save();

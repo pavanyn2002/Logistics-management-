@@ -524,6 +524,14 @@ async function main() {
       await expectText(staff.getByTestId('stop-status').first(), 'Planned', 'Stop status');
       await expectText(staff.getByTestId('route-load'), 'kg on board', 'Route load');
       await expectText(staff.getByTestId('route-load'), '800 litres', 'Route load in litres');
+      // One label per parcel, with its barcode, to print and stick on (L31).
+      const routeUrl = staff.url();
+      await staff.getByTestId('route-stop').nth(1).getByRole('link', { name: 'Labels' }).click();
+      await staff.getByTestId('labels-make').click();
+      await staff.getByTestId('parcel-label').first().waitFor();
+      assert((await staff.locator('[data-testid="parcel-label"] svg.barcode rect').count()) > 20, 'Parcel label has no barcode');
+      await staff.goto(routeUrl);
+      await expectText(staff.getByTestId('stop-parcels').first(), 'loaded', 'Stop parcels');
       await staff.goto(orderUrl);
       await expectText(staff.getByTestId('order-route'), 'RUT/', 'Order route');
       // The day's board lists the route; the planner page opens with the fleet form.
@@ -539,6 +547,12 @@ async function main() {
       await staff.getByTestId('entry-rules-pack').click();
       await expectText(staff.getByTestId('entry-rule').first(), 'Heavy goods vehicles', 'Entry rules');
       await expectText(staff.getByTestId('entry-rule').first(), 'to verify', 'Entry rule to verify');
+    });
+
+    await step("the driver's route tab shows today's route, or says there is none", async () => {
+      await driver.goto(`${BASE}/route`);
+      await driver.getByTestId('tab-route').waitFor();
+      await driver.getByTestId('no-route').or(driver.getByTestId('driver-route')).first().waitFor();
     });
 
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.

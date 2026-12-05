@@ -1,7 +1,8 @@
-import { ActionQueue, QueuedAction, isRetryable, toSendError } from './actionQueue';
+import { ActionQueue, MAX_ACTIONS, QueuedAction, isRetryable, toSendError } from './actionQueue';
 import { MemoryStorage } from './storage';
 
 const step = (id: string, tripId: string, to: string): QueuedAction => ({ id, kind: 'transition', tripId, body: { to }, createdAt: '2026-12-04T10:00:00.000Z' });
+const scan = (id: string, tripId: string, code: string, stage: 'LOAD' | 'DROP' = 'LOAD'): QueuedAction => ({ id, kind: 'scan', tripId, body: { code, stage }, createdAt: '2026-12-04T10:00:00.000Z' });
 
 describe('offline action queue', () => {
   it('keeps steps across restarts and sends them in order', async () => {
@@ -57,15 +58,15 @@ describe('offline action queue', () => {
     expect(toSendError({ status: 422 })).toEqual({ status: 422, code: 'HTTP_422', message: 'Request failed' });
   });
 
-  it('ignores a damaged store and holds at most 200 steps', () => {
+  it('ignores a damaged store and holds at most MAX_ACTIONS steps', () => {
     const storage = new MemoryStorage();
     storage.setItem('lms.driver.queue', '{not json');
     expect(new ActionQueue(storage).size).toBe(0);
     storage.setItem('lms.driver.queue', JSON.stringify([{ id: 1 }, step('ok', 'A', 'LOADED')]));
     expect(new ActionQueue(storage).size).toBe(1);
     const q = new ActionQueue(new MemoryStorage());
-    for (let i = 0; i < 200; i++) expect(q.add(step(String(i), 'A', 'LOADED'))).toBe(true);
-    expect(q.size).toBe(200);
+    for (let i = 0; i < MAX_ACTIONS; i++) expect(q.add(step(String(i), 'A', 'LOADED'))).toBe(true);
+    expect(q.size).toBe(MAX_ACTIONS);
   });
 
   it('makes room in a full queue by dropping the oldest message, never a step', () => {
@@ -74,12 +75,12 @@ describe('offline action queue', () => {
     q.add(step('s0', 'A', 'LOADED'));
     q.add(msg('m1'));
     q.add(msg('m2'));
-    for (let i = 3; i < 200; i++) q.add(step(`s${i}`, 'B', 'LOADED'));
+    for (let i = 3; i < MAX_ACTIONS; i++) q.add(step(`s${i}`, 'B', 'LOADED'));
     expect(q.add(step('new', 'C', 'LOADED'))).toBe(true);
     expect(q.pending().map((a) => a.id).slice(0, 3)).toEqual(['s0', 'm2', 's3']);
     expect(q.add(step('new2', 'C', 'IN_TRANSIT'))).toBe(true);
     expect(q.add(step('new3', 'C', 'AT_DROP'))).toBe(false);
-    expect(q.size).toBe(200);
+    expect(q.size).toBe(MAX_ACTIONS);
     expect(q.pending()[0].id).toBe('s0');
     expect(q.add(step('new2', 'C', 'IN_TRANSIT'))).toBe(true);
   });
@@ -94,5 +95,52 @@ describe('offline action queue', () => {
     release();
     await first;
     expect(sent).toEqual(['1']);
+  });
+  it('keeps a whole pickup of parcels scanned offline, each parcel once, and the step after it', () => {
+    const q = new ActionQueue(new MemoryStorage());
+    for (let i = 1; i <= 500; i++) expect(q.add(scan(`s${i}`, 'A', `ORD-1-${i}`))).toBe(true);
+    expect(q.add(scan('again', 'A', 'ORD-1-7'))).toBe(true);
+    expect(q.add(step('load', 'A', 'LOADED'))).toBe(true);
+    expect(q.size).toBe(501);
+  });
+
+  it('keeps parcel scans across restarts and sends them in order with the steps', async () => {
+    const storage = new MemoryStorage();
+    const q = new ActionQueue(storage);
+    q.add(scan('s1', 'A', 'ORD-1-1'));
+    q.add(scan('s2', 'A', 'ORD-1-2'));
+    q.add(step('1', 'A', 'LOADED'));
+    const again = new ActionQueue(storage);
+    expect(again.pending().map((a) => a.kind)).toEqual(['scan', 'scan', 'transition']);
+    const sent: string[] = [];
+    expect(await again.flush(async (a) => { sent.push(a.id); })).toEqual({ sent: 3, rejected: [], stalled: false });
+    expect(sent).toEqual(['s1', 's2', '1']);
+  });
+
+  it('takes off a wrong scan with its reason and keeps the trip\'s later steps', async () => {
+    const q = new ActionQueue(new MemoryStorage());
+    q.add(scan('s1', 'A', 'ORD-9-1'));
+    q.add(scan('s2', 'A', 'ORD-1-1'));
+    q.add(step('1', 'A', 'LOADED'));
+    const sent: string[] = [];
+    const out = await q.flush(async (a) => {
+      if (a.id === 's1') throw { status: 422, code: 'WRONG_PARCEL', message: 'Parcel ORD-9-1 belongs to order ORD-9 on this route' };
+      sent.push(a.id);
+    });
+    expect(sent).toEqual(['s2', '1']);
+    expect(out.rejected).toEqual([{ action: expect.objectContaining({ id: 's1' }), error: { status: 422, code: 'WRONG_PARCEL', message: 'Parcel ORD-9-1 belongs to order ORD-9 on this route' }, dropped: [] }]);
+    expect(q.size).toBe(0);
+  });
+
+  it('drops a trip\'s later scans with a refused step, since they depended on it', async () => {
+    const q = new ActionQueue(new MemoryStorage());
+    q.add(step('1', 'A', 'UNLOADED'));
+    q.add(scan('s1', 'A', 'ORD-1-1', 'DROP'));
+    q.add(scan('s2', 'B', 'ORD-2-1', 'DROP'));
+    const out = await q.flush(async (a) => {
+      if (a.id === '1') throw { status: 409, code: 'TRIP_CLOSED', message: 'Trip is CANCELLED' };
+    });
+    expect(out.rejected[0]).toMatchObject({ action: { id: '1' }, dropped: [{ id: 's1' }] });
+    expect(out.sent).toBe(1);
   });
 });

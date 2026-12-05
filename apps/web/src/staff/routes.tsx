@@ -26,6 +26,7 @@ import { Invoices, Ledger, Settlements, TrialBalance } from './Finance';
 import { GigReport } from './GigReport';
 import { LaneRates } from './LaneRates';
 import { StaffLayout } from './Layout';
+import { LabelsPrint } from './Labels';
 import { LrPrint } from './LrPrint';
 import { Alerts, DocsExpiring } from './Ops';
 import { OrderDetail } from './OrderDetail';
@@ -65,6 +66,7 @@ export default function StaffApp() {
   return (
     <Routes>
       <Route path="/trips/:id/lr" element={<LrPrint />} />
+      <Route path="/orders/:id/labels" element={<LabelsPrint />} />
       <Route element={<StaffLayout />}>
         <Route index element={<Dashboard />} />
         <Route path="orders" element={<OrdersList />} />

@@ -4,11 +4,14 @@ import { Linking, ScrollView, Text, View } from 'react-native';
 import { currentFix } from '../background';
 import type { StringKey } from '../i18n/strings';
 import { ApiClient, ApiError, errorMessage } from '../lib/api';
+import { missingCodes, missingFromError, ParcelList, ScanStage, scanStage } from '../lib/parcels';
 import { arrivalBody, arrivalProblem, canAddPassThrough, canReportFailedDelivery, needsPickupCode, nextStep, TripStatus } from '../lib/tripFlow';
 import { actionQueue } from '../services';
 import { useApp } from '../state';
 import { Button, Card, Field, Note, s, Screen } from '../ui';
+import { FailedDelivery } from './FailedDelivery';
 import { flushQueue, queuedStatus } from './queue';
+import { queuedScans, ScanPanel } from './ScanPanel';
 
 interface Trip {
   id: string;
@@ -44,6 +47,11 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; kind: 'info' | 'error' | 'ok' } | null>(null);
   const [pod, setPod] = useState({ open: false, receiver: '', otp: '', shortage: '', photos: [] as string[], codeSentTo: null as string | null });
+  /** The trip's labelled parcels while they are being scanned (task L31); null when there is nothing to scan. */
+  const [parcels, setParcels] = useState<ParcelList | null>(null);
+  /** Parcels the server (or the phone's list) says are not scanned, and the note the driver gives for them. */
+  const [missing, setMissing] = useState<{ stage: ScanStage; codes: string[] } | null>(null);
+  const [loadNote, setLoadNote] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -52,7 +60,11 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
         const refused = await flushQueue(api, t);
         if (refused) setNote({ text: refused, kind: 'error' });
       }
-      setTrip(await api.get<Trip>(`/trips/${tripId}`));
+      const loaded = await api.get<Trip>(`/trips/${tripId}`);
+      setTrip(loaded);
+      const stage = scanStage(loaded.status === 'CANCELLED' ? loaded.status : queuedStatus(loaded.id) ?? loaded.status);
+      // The parcel list failing must not cost the driver the trip.
+      setParcels(stage ? await api.get<ParcelList>(`/trips/${tripId}/parcels`).catch(() => null) : null);
       setPresets((await api.get<Presets>(`/trips/${tripId}/messages`, { lang })).presets);
     } catch (e) {
       setNote({ text: errorMessage(e), kind: 'error' });
@@ -83,9 +95,11 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
   // The trip as it will be once the waiting steps arrive; a cancellation wins over them.
   const status: TripStatus = trip.status === 'CANCELLED' ? trip.status : queuedStatus(trip.id) ?? trip.status;
   const step = nextStep(status);
+  const stage = scanStage(status);
+  const labelled = !!stage && !!parcels?.items.length;
 
   /** Keeps a step on the phone, behind any already waiting, to send when the connection is back. */
-  function keep(body: { to: string; code?: string }) {
+  function keep(body: { to: string; code?: string; note?: string }) {
     if (!actionQueue().add({ id: `${trip!.id}:${body.to}`, kind: 'transition', tripId: trip!.id, body, createdAt: new Date().toISOString() })) {
       throw new ApiError(0, 'QUEUE_FULL', 'Queue full');
     }
@@ -96,7 +110,14 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
     if (!trip || !step) return;
     if (step.kind === 'POD') { setPod((p) => ({ ...p, open: true })); return; }
     await run(async () => {
-      const body = { to: step.to!, ...(step.kind === 'LOAD' && code ? { code } : {}) };
+      const note = step.kind === 'LOAD' ? loadNote.trim() : '';
+      // Labelled parcels not scanned: say which, and ask what is missing before loading without them.
+      const notScanned = step.kind === 'LOAD' && labelled && parcels ? missingCodes(parcels.items, 'LOAD', queuedScans(trip.id, 'LOAD')) : [];
+      if (notScanned.length && !note) {
+        setMissing({ stage: 'LOAD', codes: notScanned });
+        return;
+      }
+      const body = { to: step.to!, ...(step.kind === 'LOAD' && code ? { code } : {}), ...(note ? { note } : {}) };
       if (actionQueue().pending(trip.id).length) {
         // Earlier steps first: the office must see them in order.
         const refused = await flushQueue(api, t);
@@ -119,6 +140,11 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
         try {
           await api.post(`/trips/${trip.id}/transition`, body);
         } catch (e) {
+          const codes = missingFromError(e);
+          if (codes) {
+            setMissing({ stage: 'LOAD', codes });
+            return;
+          }
           // No signal: keep the step on the phone and send it when the connection is back.
           if (e instanceof ApiError && e.code === 'NETWORK' && step.offline) {
             keep(body);
@@ -129,7 +155,20 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
         }
       }
       setCode('');
+      setLoadNote('');
+      setMissing(null);
       await load();
+    });
+  }
+
+  /** A scan went through: the list is the server's, and parcels now scanned are no longer missing. */
+  function handleScanned(next: ParcelList) {
+    setParcels(next);
+    setMissing((m) => {
+      if (!m) return m;
+      const still = new Set(missingCodes(next.items, m.stage));
+      const codes = m.codes.filter((c) => still.has(c));
+      return codes.length ? { ...m, codes } : null;
     });
   }
 
@@ -144,9 +183,20 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
 
   async function handleSubmitPod() {
     await run(async () => {
-      await api.post(`/trips/${trip!.id}/pod`, {
-        receiverName: pod.receiver.trim(), fileIds: pod.photos, ...(pod.otp ? { otp: pod.otp } : {}), ...(pod.shortage.trim() ? { shortageNote: pod.shortage.trim() } : {}),
-      });
+      try {
+        await api.post(`/trips/${trip!.id}/pod`, {
+          receiverName: pod.receiver.trim(), fileIds: pod.photos, ...(pod.otp ? { otp: pod.otp } : {}), ...(pod.shortage.trim() ? { shortageNote: pod.shortage.trim() } : {}),
+        });
+      } catch (e) {
+        // Parcels not scanned at the drop: say which; the shortage note below tells the office what is missing.
+        const codes = missingFromError(e);
+        if (codes) {
+          setMissing({ stage: 'DROP', codes });
+          return;
+        }
+        throw e;
+      }
+      setMissing(null);
       setPod({ open: false, receiver: '', otp: '', shortage: '', photos: [], codeSentTo: null });
       await load();
     });
@@ -172,7 +222,8 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
 
   const blocked = step ? needsPickupCode(status, trip.pickupCode, code) : true;
   // A receiver's name, and a photo or the receiver's six-digit code (the server applies the install's own rule).
-  const podReady = !!pod.receiver.trim() && (pod.photos.length > 0 || /^\d{6}$/.test(pod.otp));
+  const dropMissing = missing?.stage === 'DROP' ? missing.codes : null;
+  const podReady = !!pod.receiver.trim() && (pod.photos.length > 0 || /^\d{6}$/.test(pod.otp)) && !(dropMissing && !pod.shortage.trim());
   return (
     <Screen title={trip.tripNo} onBack={back}>
       <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 32 }}>
@@ -193,6 +244,15 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
         </Card>
         <Text style={s.muted}>{t('trip.material')}: {trip.order.material}, {trip.order.weightKg} kg{trip.order.packages ? `, ${trip.order.packages}` : ''}</Text>
 
+        {labelled && stage && parcels ? <ScanPanel api={api} tripId={trip.id} stage={stage} parcels={parcels} onChange={handleScanned} /> : null}
+        {missing?.stage === 'LOAD' && step?.kind === 'LOAD' ? (
+          <Card>
+            <Note text={t('missing.title', { codes: missing.codes.join(', ') })} kind="error" />
+            <Text style={s.muted}>{t('missing.load')}</Text>
+            <Field label={t('missing.note')} value={loadNote} onChangeText={setLoadNote} />
+            <Button label={t('missing.loadAnyway')} onPress={handleStep} busy={busy} disabled={!loadNote.trim() || needsPickupCode(status, trip.pickupCode, code)} />
+          </Card>
+        ) : null}
         {step && step.kind === 'LOAD' && trip.pickupCode?.required ? (
           <Field label={t('trip.pickupCode')} keyboardType="number-pad" maxLength={4} value={code} onChangeText={setCode} />
         ) : null}
@@ -209,20 +269,13 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
             })} disabled={busy} />
             {pod.codeSentTo ? <Note text={pod.codeSentTo} kind="ok" /> : null}
             <Field label={t('pod.code')} keyboardType="number-pad" maxLength={6} value={pod.otp} onChangeText={(v) => setPod((p) => ({ ...p, otp: v }))} />
+            {dropMissing ? <Note text={`${t('missing.title', { codes: dropMissing.join(', ') })}\n${t('missing.drop')}`} kind="error" /> : null}
             <Field label={t('pod.shortage')} value={pod.shortage} onChangeText={(v) => setPod((p) => ({ ...p, shortage: v }))} />
             <Button label={t('pod.submit')} onPress={handleSubmitPod} busy={busy} disabled={!podReady} />
           </Card>
         ) : null}
 
-        {canReportFailedDelivery(status) ? (
-          <Card>
-            <Text style={s.strong}>{t('trip.receiverMissing')}</Text>
-            <View style={s.row}>
-              <View style={{ flex: 1 }}><Button kind="secondary" label={t('trip.return')} onPress={() => run(async () => { await api.post(`/trips/${trip.id}/delivery-failed`, { action: 'RETURN' }); await load(); })} disabled={busy} /></View>
-              <View style={{ flex: 1 }}><Button kind="secondary" label={t('trip.hold')} onPress={() => run(async () => { await api.post(`/trips/${trip.id}/delivery-failed`, { action: 'HOLD' }); await load(); })} disabled={busy} /></View>
-            </View>
-          </Card>
-        ) : null}
+        {canReportFailedDelivery(status) ? <FailedDelivery api={api} tripId={trip.id} run={run} busy={busy} onDone={load} /> : null}
 
         {canAddPassThrough(status) ? <PassThrough api={api} tripId={trip.id} run={run} busy={busy} /> : null}
 

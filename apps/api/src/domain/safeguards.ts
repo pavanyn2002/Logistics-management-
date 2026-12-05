@@ -60,3 +60,24 @@ export const returnChargePaise = (farePaise: number, returnChargeBps: number): n
 /** What the driver earns for taking the goods back: the same share of the return charge as of the fare. */
 export const supplierReturnPaise = (chargePaise: number, hirePaise: number, customerPricePaise: number): number =>
   customerPricePaise > 0 ? Math.round((chargePaise * hirePaise) / customerPricePaise) : 0;
+
+// ---------- failed delivery reasons (PRD RTS-2; task L31) ----------
+
+export type FailReasonCode = 'RECEIVER_ABSENT' | 'PREMISES_CLOSED' | 'REFUSED' | 'WRONG_ADDRESS' | 'NO_ACCESS' | 'OTHER';
+export const FAIL_REASONS: readonly FailReasonCode[] = ['RECEIVER_ABSENT', 'PREMISES_CLOSED', 'REFUSED', 'WRONG_ADDRESS', 'NO_ACCESS', 'OTHER'];
+
+/**
+ * Whether a driver must wait out the waiting time before reporting this: someone may still come when nobody answered or
+ * the place was shut; a refusal, a wrong address or a place the vehicle cannot reach is known at once.
+ */
+export const failNeedsWait = (reason: FailReasonCode): boolean => reason === 'RECEIVER_ABSENT' || reason === 'PREMISES_CLOSED';
+
+/**
+ * Why a driver's report cannot be taken as given, or null. A reason reported without waiting (refused, wrong address,
+ * no way in, other) needs a note saying what happened: it skips the wait that guards against a driver giving up early,
+ * and a return charges the customer (review of L31).
+ */
+export function failReasonProblem(reason: FailReasonCode, note: string | undefined): string | null {
+  if (failNeedsWait(reason) || (note?.trim().length ?? 0) >= 2) return null;
+  return reason === 'OTHER' ? 'Say what happened at the drop' : 'Say what happened at the drop: who refused, what was wrong with the address, or what kept you out';
+}

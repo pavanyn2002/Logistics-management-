@@ -11,6 +11,7 @@ import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
 import { arrivalProblem } from '../domain/safeguards';
+import { ScanStage, missingAt } from '../domain/parcels';
 import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, nextStatuses } from '../domain/trip-state';
 import { renderMessage } from '../messaging/templates';
 import { lockRoute, shareLeavingHire } from './route-hire';
@@ -57,6 +58,8 @@ class PodDto {
   @IsOptional() @IsString() @MaxLength(500) remarks?: string;
   @IsOptional() @IsString() @MaxLength(500) shortageNote?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsUUID('all', { each: true }) fileIds?: string[];
+  /** The receiver's signature drawn on the phone and uploaded as an image (RTS-2). */
+  @IsOptional() @IsUUID() signatureFileId?: string;
 }
 class VerifyPodDto {
   @IsBoolean() approve: boolean;
@@ -297,7 +300,13 @@ export class TripsService {
     const safeguards = (await this.settings.get()).safeguards;
     const overrides: Array<{ type: string; note: string }> = [];
     if (dto.mock) await this.flagMock(trip, user.id, dto);
+    let shortAtLoad: string[] = [];
     if (dto.to === 'LOADED') {
+      // Every labelled parcel scanned onto the vehicle, or what is missing said (RTS-3). A return is not reloaded.
+      shortAtLoad = trip.returnToSender ? [] : missingAt(await this.prisma.parcel.findMany({ where: { orderId: trip.orderId } }), 'LOAD').map((x) => x.code);
+      if (shortAtLoad.length && !dto.note?.trim()) {
+        throw new DomainError('PARCELS_MISSING', `Scan every parcel onto the vehicle, or say what is missing: ${shortAtLoad.join(', ')} not scanned`, 422, { missing: shortAtLoad });
+      }
       const codeOverride = await this.checkPickupCode(trip, dto, actor, safeguards.codeAttempts, user.id);
       if (codeOverride) overrides.push(codeOverride);
     }
@@ -318,6 +327,7 @@ export class TripsService {
     }
     const result = await this.prisma.$transaction(async (tx) => {
       await this.step(tx, trip, dto.to, user.id, { lat: dto.lat, lng: dto.lng, note: dto.note });
+      if (shortAtLoad.length) await this.flagShortParcels(tx, trip, 'LOAD', shortAtLoad, dto.note!.trim(), user.id);
       for (const o of overrides) {
         await tx.tripEvent.create({ data: { tripId: id, type: o.type, note: o.note, actorId: user.id, data: { to: dto.to, lat: dto.lat ?? null, lng: dto.lng ?? null } } });
       }
@@ -442,6 +452,8 @@ export class TripsService {
   /** A cancelled trip's order is open again, and off the route it was a stop of (PRD RTS-6: then it can go elsewhere). */
   private async reopenOrder(tx: Tx, trip: Pick<Trip, 'id' | 'orderId'>, { routeId, hirePricePaise }: Pick<Trip, 'routeId' | 'hirePricePaise'>, actorId: string | null) {
     await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN', ...(routeId ? { routeId: null } : {}) } });
+    // The next trip scans the parcels again from the start (review of L31).
+    await tx.parcel.updateMany({ where: { orderId: trip.orderId }, data: { loadedAt: null, loadedById: null, droppedAt: null, droppedById: null } });
     if (!routeId) return;
     await tx.routeStop.deleteMany({ where: { routeId, orderId: trip.orderId } });
     // A route whose last order left has nothing more to do (bug 235).
@@ -454,6 +466,15 @@ export class TripsService {
   }
 
   /** Single place where a trip changes status. Fails if someone else moved it first. */
+  /** Records parcels not scanned at loading or the drop and raises an alert for staff to follow up (RTS-3). */
+  private async flagShortParcels(tx: Tx, trip: Pick<Trip, 'id' | 'tripNo'>, stage: ScanStage, codes: string[], note: string, actorId: string) {
+    await tx.tripEvent.create({ data: { tripId: trip.id, type: 'PARCELS_MISSING', actorId, note, data: { stage, codes } } });
+    await tx.alert.createMany({
+      data: [{ type: 'PARCELS_MISSING', severity: 'MEDIUM', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: ${codes.length} parcel(s) not scanned ${stage === 'LOAD' ? 'at loading' : 'at the drop'} (${note})`, dedupeKey: `parcels:${trip.id}:${stage}` }],
+      skipDuplicates: true,
+    });
+  }
+
   async move(tx: Tx, trip: Pick<Trip, 'id' | 'status'>, to: TripStatus, actorId: string | null, ev: { lat?: number; lng?: number; note?: string | null } = {}, extra: Prisma.TripUncheckedUpdateManyInput = {}) {
     const changed = await tx.trip.updateMany({ where: { id: trip.id, status: trip.status }, data: { ...extra, status: to } });
     if (changed.count !== 1) throw new DomainError('STALE_TRIP', 'This trip was changed by someone else. Refresh and try again.', 409);
@@ -505,9 +526,19 @@ export class TripsService {
     if (trip.status !== 'UNLOADED' && trip.status !== 'RETURNED') throw new DomainError('NOT_UNLOADED', 'Mark the vehicle unloaded before submitting the POD', 409);
     const podPhone = await this.podPhone(trip);
     const fileIds = [...new Set(dto.fileIds ?? [])];
-    if (fileIds.length) {
-      const found = await this.prisma.storedFile.count({ where: { id: { in: fileIds }, OR: [{ tripId: id }, { uploadedById: user.id }] } });
-      if (found !== fileIds.length) throw new DomainError('BAD_FILES', 'One or more POD files were not found for this trip');
+    const allFiles = dto.signatureFileId ? [...new Set([...fileIds, dto.signatureFileId])] : fileIds;
+    if (allFiles.length) {
+      const found = await this.prisma.storedFile.count({ where: { id: { in: allFiles }, OR: [{ tripId: id }, { uploadedById: user.id }] } });
+      if (found !== allFiles.length) throw new DomainError('BAD_FILES', 'One or more POD files were not found for this trip');
+    }
+    // A signature is proof on its own, so it must be an image drawn for this trip, not one from another (review of L31).
+    if (dto.signatureFileId && !(await this.prisma.storedFile.count({ where: { id: dto.signatureFileId, tripId: id, mime: { startsWith: 'image/' } } }))) {
+      throw new DomainError('BAD_FILES', "The signature must be an image taken on this trip's drop");
+    }
+    // Every labelled parcel scanned off at the drop, or the shortage said (RTS-3); a return is handed back whole.
+    const short = trip.returnToSender ? [] : missingAt(await this.prisma.parcel.findMany({ where: { orderId: trip.orderId } }), 'DROP');
+    if (short.length && !dto.shortageNote?.trim()) {
+      throw new DomainError('PARCELS_MISSING', `Scan every parcel at the drop, or say what is short: ${short.map((x) => x.code).join(', ')} not scanned`, 422, { missing: short.map((x) => x.code) });
     }
     let otpVerified = false;
     if (dto.otp) {
@@ -516,10 +547,11 @@ export class TripsService {
       }
       otpVerified = true;
     }
-    if (!otpVerified && fileIds.length === 0) throw new DomainError('POD_PROOF_REQUIRED', 'Give the consignee delivery code or a photo of the signed POD');
+    if (!otpVerified && fileIds.length === 0 && !dto.signatureFileId) throw new DomainError('POD_PROOF_REQUIRED', "Give the consignee delivery code, a photo of the signed POD or the receiver's signature");
     return this.prisma.$transaction(async (tx) => {
-      const pod = { receiverName: dto.receiverName, otpVerified, remarks: dto.remarks ?? null, shortageNote: dto.shortageNote ?? null, fileIds, submittedById: user.id, submittedAt: new Date(), verifiedById: null, verifiedAt: null, rejectedNote: null };
+      const pod = { receiverName: dto.receiverName, otpVerified, remarks: dto.remarks ?? null, shortageNote: dto.shortageNote ?? null, fileIds, signatureFileId: dto.signatureFileId ?? null, submittedById: user.id, submittedAt: new Date(), verifiedById: null, verifiedAt: null, rejectedNote: null };
       await tx.pod.upsert({ where: { tripId: id }, create: { tripId: id, ...pod }, update: pod });
+      if (short.length) await this.flagShortParcels(tx, trip, 'DROP', short.map((x) => x.code), dto.shortageNote!.trim(), user.id);
       const confirmedBy = trip.returnToSender ? 'Return confirmed by sender code' : 'Delivery confirmed by consignee code';
       await this.move(tx, trip, 'POD_SUBMITTED', user.id, { note: otpVerified ? confirmedBy : 'POD photo submitted' });
       return tx.trip.findUnique({ where: { id }, include: { pod: true } });

@@ -4,11 +4,13 @@ import { askLocationPermission, currentFix, isSharing, onPing, startSharing, sto
 import type { StringKey } from '../i18n/strings';
 import type { ApiClient } from '../lib/api';
 import { errorMessage } from '../lib/api';
+import { DriverRoute, routesToShow, todayInIndia } from '../lib/routeMode';
 import { isLive, TripStatus } from '../lib/tripFlow';
 import { actionQueue, PING_KEY, prefs, VEHICLE_KEY } from '../services';
 import { rupees, useApp } from '../state';
 import { Button, Card, Note, s, Screen } from '../ui';
 import { flushQueue } from './queue';
+import { RouteCard } from './RouteCard';
 
 interface Offer {
   id: string;
@@ -32,6 +34,7 @@ export function HomeScreen({ api, onSignOut }: { api: ApiClient; onSignOut: () =
   const [vehicleId, setVehicleId] = useState<string | null>(prefs.get(VEHICLE_KEY));
   const [offers, setOffers] = useState<Offer[]>([]);
   const [trips, setTrips] = useState<TripRow[]>([]);
+  const [routes, setRoutes] = useState<DriverRoute[]>([]);
   const [queued, setQueued] = useState(actionQueue().size);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; kind: 'info' | 'error' | 'ok' } | null>(null);
@@ -56,6 +59,10 @@ export function HomeScreen({ api, onSignOut }: { api: ApiClient; onSignOut: () =
     try {
       // The vehicle list failing must not cost the driver their online state and trips.
       api.get<Vehicle[]>('/presence/vehicles').then(setVehicles).catch(() => undefined);
+      // Today's route (task L31), by India's date; failing to load it leaves the trips list as it was.
+      api.get<{ items?: DriverRoute[] }>('/routes', { date: todayInIndia() })
+        .then((r) => setRoutes(routesToShow(Array.isArray(r?.items) ? r.items : [])))
+        .catch(() => undefined);
       const [me, list] = await Promise.all([
         api.get<{ online: boolean; vehicleId?: string }>('/presence/me'),
         api.get<{ items: TripRow[] }>('/trips', { pageSize: 20 }),
@@ -186,6 +193,7 @@ export function HomeScreen({ api, onSignOut }: { api: ApiClient; onSignOut: () =
             <Button kind="secondary" label={t('home.goOffline')} onPress={handleGoOffline} busy={busy} />
           </>
         )}
+        {routes.map((r) => <RouteCard key={r.id} route={r} />)}
         <Text style={s.strong}>{t('home.trips')}</Text>
         {trips.length === 0 ? <Note text={t('home.noTrips')} /> : null}
         {[...live, ...done].map((tr) => (

@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Linking, Text } from 'react-native';
 import type { ApiClient } from '../lib/api';
 import { ActionQueue } from '../lib/actionQueue';
 import { MemoryStorage } from '../lib/storage';
-import { AppProvider } from '../state';
+import { AppProvider, useApp } from '../state';
 import { HomeScreen } from './HomeScreen';
 
 const mockQueue = new ActionQueue(new MemoryStorage());
@@ -119,5 +120,80 @@ describe('home screen', () => {
     await show(api);
     await waitFor(() => expect(posts).toEqual(['/trips/t1/transition']));
     expect(await screen.findByText('server down')).toBeTruthy();
+  });
+});
+
+const place = (name: string, lat: number | null) => ({ name, address: `${name} Main Road`, city: 'Bengaluru', pincode: '560001', lat, lng: lat === null ? null : 77.59 });
+const stop = (id: string, seq: number, kind: 'PICKUP' | 'DROP', status: string, extra: object = {}) => ({
+  id, seq, kind, status, plannedAt: '2026-12-06T04:30:00.000Z', order: { id: `o${id}`, orderNo: `ORD-${id}`, parcels: 2, weightKg: 20, volumeL: 40 },
+  trip: { id: `trip-${id}`, tripNo: `TRP/${id}`, status: 'ASSIGNED', failReason: null }, place: place(`Place ${id}`, 12.97), window: null, parcels: null, ...extra,
+});
+const ROUTE = {
+  id: 'r1', routeNo: 'RTE/26-27/4', date: '2026-12-06', from: '08:00', to: '18:00', status: 'IN_PROGRESS',
+  hub: { id: 'h1', code: 'BLR1', name: 'Peenya hub', addressLine: 'Peenya', lat: 13.02, lng: 77.51 }, vehicle: { regNo: 'KA01AB1234' },
+  stops: [
+    stop('a', 1, 'PICKUP', 'DONE', { parcels: { of: 2, loaded: 2, dropped: 0 } }),
+    stop('b', 2, 'DROP', 'FAILED', { trip: { id: 'trip-b', tripNo: 'TRP/b', status: 'RETURNING', failReason: 'PREMISES_CLOSED' } }),
+    stop('c', 3, 'DROP', 'PENDING', { parcels: { of: 2, loaded: 2, dropped: 1 } }),
+    stop('d', 4, 'DROP', 'PLANNED', { place: place('Place d', null) }),
+  ],
+};
+
+function routeApi(routes: object[]) {
+  const asked: Array<Record<string, unknown> | undefined> = [];
+  const api = {
+    get: jest.fn(async (path: string, query?: Record<string, unknown>) => {
+      if (path === '/presence/me') return { online: false };
+      if (path === '/trips') return { items: [] };
+      if (path === '/routes') { asked.push(query); return { items: routes }; }
+      return [];
+    }),
+    post: jest.fn(async () => ({})),
+  } as unknown as ApiClient;
+  return { api, asked };
+}
+
+function Where() {
+  const { route } = useApp();
+  return <Text>{route.name === 'trip' ? `at ${route.tripId}` : `at ${route.name}`}</Text>;
+}
+
+describe('route mode on the home screen', () => {
+  it("shows today's route with its stops in order and the next one marked", async () => {
+    const { api, asked } = routeApi([ROUTE]);
+    await show(api);
+    expect(await screen.findByText('Route RTE/26-27/4')).toBeTruthy();
+    expect(asked[0]?.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(screen.getByText(/Shift 08:00 to 18:00/)).toBeTruthy();
+    expect(screen.getByText('Hub: Peenya hub')).toBeTruthy();
+    expect(screen.getAllByText(/^\d+\. /).map((n) => [n.props.children].flat().join(''))).toEqual(['1. Pickup · Place a', '2. Drop · Place b', '3. Drop · Place c', '4. Drop · Place d']);
+    // Only the third stop is the next one to work.
+    expect(screen.getAllByText('Next stop')).toHaveLength(1);
+    expect(screen.getByText(/^To do · Planned 10:00/)).toBeTruthy();
+    expect(screen.getByText('2 of 2 parcels loaded')).toBeTruthy();
+    expect(screen.getByText('1 of 2 parcels delivered')).toBeTruthy();
+    expect(screen.getByText('Not delivered: Shop or office closed')).toBeTruthy();
+  });
+
+  it("offers directions only to unfinished stops with a point, and opens a stop's trip", async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const { api } = routeApi([ROUTE]);
+    await render(<AppProvider initialLang="en" initialUser={null}><HomeScreen api={api} onSignOut={() => undefined} /><Where /></AppProvider>);
+    await screen.findByText('Route RTE/26-27/4');
+    // Stops a and b are finished; d has no point, so only c offers directions.
+    expect(screen.getAllByText('Directions')).toHaveLength(1);
+    expect(screen.getByText('No map point; use the address.')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Directions'));
+    expect(open).toHaveBeenCalledWith('https://www.google.com/maps/dir/?api=1&destination=12.97,77.59&travelmode=driving');
+    await fireEvent.press(screen.getByText('3. Drop · Place c'));
+    expect(await screen.findByText('at trip-c')).toBeTruthy();
+    open.mockRestore();
+  });
+
+  it('shows no route when today has none or it was cancelled', async () => {
+    const { api } = routeApi([{ ...ROUTE, status: 'CANCELLED' }]);
+    await show(api);
+    expect(await screen.findByText('Your trips')).toBeTruthy();
+    expect(screen.queryByText('Route RTE/26-27/4')).toBeNull();
   });
 });

@@ -5,11 +5,12 @@ import { fileError, shrinkImage } from '../files';
 import { ApiError, api, errorMessage } from '../lib/api';
 import { RE, fmtDateTime, label, localInputToIso, mapsUrl } from '../lib/format';
 import { useLang, type Key } from '../lib/i18n';
-import { en } from '../lib/i18n/en';
 import { bpsToPercent, formatPaise, parseRupees } from '../lib/money';
 import { ACTIVE_TRIP_STATUSES, ARRIVAL_STATUSES, type TripDetail, type TripMessages, type TripStatus } from '../lib/types';
 import { Button, ErrorBanner, Modal, SelectField, TextAreaField, TextField, useAction } from '../ui';
 import { currentPosition } from './geo';
+import { DriverError } from './errors';
+import { FailedDelivery, ParcelScan, SignaturePad } from './StopTools';
 import { StatusPill } from './Trips';
 
 const GO_KEY: Partial<Record<TripStatus, Key>> = {
@@ -20,29 +21,6 @@ const GO_KEY: Partial<Record<TripStatus, Key>> = {
   UNLOADED: 'go_UNLOADED',
   RETURNED: 'go_RETURNED',
 };
-
-/** The driver's own words for a refusal the server explains in English (L21); null for anything else. */
-function useDriverError() {
-  const { t } = useLang();
-  return (err: unknown): string | null => {
-    if (!(err instanceof ApiError)) return null;
-    const key = `err_${err.code}`;
-    if (!Object.hasOwn(en, key)) return null;
-    const left = (err.details as { attemptsLeft?: number } | undefined)?.attemptsLeft;
-    return `${t(key as Key)}${typeof left === 'number' ? ` ${t('attemptsLeft').replace('{n}', String(left))}` : ''}`;
-  };
-}
-
-function DriverError({ error }: { error: unknown }) {
-  const own = useDriverError()(error);
-  if (!error) return null;
-  if (!own) return <ErrorBanner error={error} />;
-  return (
-    <div className="banner banner-error" role="alert" data-testid="driver-error">
-      <div>{own}</div>
-    </div>
-  );
-}
 
 function Place({ title, name, address, city, phone, lat, lng }: { title: string; name: string; address: string; city: string; phone?: string | null; lat?: number | null; lng?: number | null }) {
   const { t } = useLang();
@@ -71,6 +49,7 @@ function NextStep({ trip }: { trip: TripDetail }) {
   const { t } = useLang();
   const next = trip.allowedTransitions.find((s) => s !== 'CANCELLED');
   const [code, setCode] = useState('');
+  const [shortNote, setShortNote] = useState('');
   const [tried, setTried] = useState(false);
   const needsCode = next === 'LOADED' && !!trip.pickupCode?.required;
   const locked = needsCode && trip.pickupCode?.attemptsLeft === 0;
@@ -82,10 +61,13 @@ function NextStep({ trip }: { trip: TripDetail }) {
         to,
         ...(pos ? { lat: pos.lat, lng: pos.lng, positionAt: new Date(pos.at).toISOString() } : {}),
         ...(needsCode ? { code } : {}),
+        // Loading with labelled parcels not scanned says what is missing (L31).
+        ...(to === 'LOADED' && shortNote.trim().length >= 2 ? { note: shortNote.trim() } : {}),
       });
     },
-    { success: t('statusUpdated'), onSuccess: () => setCode('') },
+    { success: t('statusUpdated'), onSuccess: () => { setCode(''); setShortNote(''); } },
   );
+  const parcelsShort = go.error instanceof ApiError && go.error.code === 'PARCELS_MISSING';
   if (!next) return null;
   const needsEway = next === 'LOADED' && trip.ewayRequired && !trip.ewayBillNo;
   const key = GO_KEY[next];
@@ -110,6 +92,9 @@ function NextStep({ trip }: { trip: TripDetail }) {
       )}
       {locked && <p className="text-error" data-testid="pickup-locked">{t('pickupCodeLocked')}</p>}
       <DriverError error={go.error} />
+      {parcelsShort && (
+        <TextAreaField label={t('parcelsMissingNote')} value={shortNote} onChange={(e) => setShortNote(e.target.value)} maxLength={500} data-testid="parcels-short-note" />
+      )}
       <Button className="btn btn-primary btn-huge btn-block" pending={go.pending} disabled={needsEway || locked} onClick={run} data-testid="next-step" data-next={next}>
         {key ? t(key) : label(next)}
       </Button>
@@ -161,6 +146,7 @@ function PodSection({ trip }: { trip: TripDetail }) {
   const [shortage, setShortage] = useState('');
   const [remarks, setRemarks] = useState('');
   const [photos, setPhotos] = useState<Photo[]>([]);
+  const [signatureId, setSignatureId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
@@ -173,6 +159,7 @@ function PodSection({ trip }: { trip: TripDetail }) {
         receiverName: receiver.trim(),
         ...(code ? { otp: code } : {}),
         ...(photos.length ? { fileIds: photos.map((p) => p.id) } : {}),
+        ...(signatureId ? { signatureFileId: signatureId } : {}),
         ...(shortage.trim() ? { shortageNote: shortage.trim() } : {}),
         ...(remarks.trim() ? { remarks: remarks.trim() } : {}),
       }),
@@ -201,7 +188,7 @@ function PodSection({ trip }: { trip: TripDetail }) {
 
   const nameError = receiver.trim().length < 2 ? t('podNameNeeded') : undefined;
   const codeError = code && !RE.otp.test(code) ? t('podCodeInvalid') : undefined;
-  const proofError = !code && photos.length === 0 ? t('podNeedProof') : undefined;
+  const proofError = !code && photos.length === 0 && !signatureId ? t('podNeedProof') : undefined;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -253,6 +240,7 @@ function PodSection({ trip }: { trip: TripDetail }) {
         <form onSubmit={submit} noValidate className="dstack">
           <TextField label={t('podReceiver')} value={receiver} onChange={(e) => setReceiver(e.target.value)} error={tried ? nameError : undefined} maxLength={120} autoComplete="off" />
           {hasPhone && <TextField label={t('podCode')} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} error={tried ? codeError : undefined} />}
+          {!trip.returnToSender && <SignaturePad tripId={trip.id} saved={!!signatureId} onSaved={setSignatureId} />}
           <div className="field">
             <input ref={fileInput} id="pod-photo" className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} disabled={uploading} />
             <label htmlFor="pod-photo" className={uploading ? 'btn btn-big btn-block btn-disabled' : 'btn btn-big btn-block'}>
@@ -282,39 +270,6 @@ function PodSection({ trip }: { trip: TripDetail }) {
             {t('podSubmit')}
           </Button>
         </form>
-      )}
-    </section>
-  );
-}
-
-/** At the drop with nobody to take the goods (L21): after the wait, the driver says what happens to them. */
-function FailedDelivery({ trip }: { trip: TripDetail }) {
-  const { t } = useLang();
-  const [choice, setChoice] = useState<'RETURN' | 'HOLD' | null>(null);
-  const report = useAction((action: 'RETURN' | 'HOLD') => api.post(`/trips/${trip.id}/delivery-failed`, { action }), { success: t('failedDone'), onSuccess: () => setChoice(null) });
-  return (
-    <section className="dcard" data-testid="failed-delivery">
-      <h2 className="dh2">{t('failedTitle')}</h2>
-      <p className="muted small">{t('failedHint')}</p>
-      <DriverError error={report.error} />
-      {choice ? (
-        <div className="dstack">
-          <Button className="btn btn-danger btn-big btn-block" pending={report.pending} onClick={() => report.run(choice)} data-testid="failed-confirm">
-            {t('failedConfirm')}
-          </Button>
-          <button type="button" className="btn btn-big btn-block" onClick={() => setChoice(null)} disabled={report.pending}>
-            {t('cancel')}
-          </button>
-        </div>
-      ) : (
-        <div className="dstack">
-          <button type="button" className="btn btn-big btn-block" onClick={() => setChoice('RETURN')} data-testid="failed-return">
-            {t('failedReturn')}
-          </button>
-          <button type="button" className="btn btn-big btn-block" onClick={() => setChoice('HOLD')} data-testid="failed-hold">
-            {t('failedHold')}
-          </button>
-        </div>
       )}
     </section>
   );
@@ -666,6 +621,7 @@ export function TripScreen() {
         </dl>
       </section>
       {showEway && <Eway trip={trip} />}
+      <ParcelScan trip={trip} />
       <NextStep trip={trip} />
       {trip.status === 'AT_DROP' && <FailedDelivery trip={trip} />}
       {showPod && <PodSection trip={trip} />}

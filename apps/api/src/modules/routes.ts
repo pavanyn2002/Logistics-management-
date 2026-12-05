@@ -10,6 +10,7 @@ import { financialYear, seriesNumber } from '../domain/eway';
 import { localMinuteOfDay } from '../domain/fares';
 import { splitPaise, sumPaise } from '../domain/money';
 import { EntryRuleRef, breachAt } from '../domain/entry';
+import { parcelProgress } from '../domain/parcels';
 import { MAX_ROUTE_DAYS_AHEAD, MAX_ROUTE_ORDERS, StopKind, bodyVolumeL, peakLoad, peakLoadKg, routeStatus, shiftOf, stopOrderProblem, stopStatus } from '../domain/routes';
 import { EntryRulesService } from './entry-rules';
 import { localDate, localInstant, timeOf } from '../domain/slots';
@@ -82,6 +83,7 @@ const ORDER_OF_STOP = {
     pickupName: true, pickupAddress: true, pickupCity: true, pickupPincode: true, pickupLat: true, pickupLng: true,
     dropName: true, dropAddress: true, dropCity: true, dropPincode: true, dropLat: true, dropLng: true,
     slotBookings: CURRENT_SLOT,
+    parcels: { select: { loadedAt: true, droppedAt: true } },
   },
 } satisfies Prisma.OrderDefaultArgs;
 
@@ -90,7 +92,7 @@ const ROUTE_INCLUDE = {
   vehicle: { select: { id: true, regNo: true, vehicleType: true, payloadKg: true, gvwKg: true } },
   driver: { select: { id: true, name: true } },
   stops: { orderBy: { seq: 'asc' }, include: { order: ORDER_OF_STOP } },
-  trips: { select: { id: true, tripNo: true, orderId: true, status: true, returnToSender: true } },
+  trips: { select: { id: true, tripNo: true, orderId: true, status: true, returnToSender: true, failReason: true } },
 } satisfies Prisma.RouteInclude;
 
 type LoadedRoute = Prisma.RouteGetPayload<{ include: typeof ROUTE_INCLUDE }>;
@@ -136,7 +138,9 @@ function routeView(r: LoadedRoute, staff: boolean, check: EntryCheck = { rules: 
     return {
       id: s.id, seq: s.seq, kind: s.kind, status, plannedAt: s.plannedAt, locked: s.locked,
       order: { id: s.order.id, orderNo: s.order.orderNo, status: s.order.status, parcels: s.order.packages, weightKg: s.order.weightKg, volumeL: s.order.volumeL, ...(staff ? { consigneePhone: s.order.consigneePhone } : {}) },
-      trip: trip ? { id: trip.id, tripNo: trip.tripNo, status: trip.status } : null,
+      trip: trip ? { id: trip.id, tripNo: trip.tripNo, status: trip.status, failReason: trip.failReason } : null,
+      // Labelled parcels loaded and dropped (RTS-3); null for an order without labels.
+      parcels: parcelProgress(s.order.parcels),
       place: placeOf(s.kind, s.order), window: windowOf(s.kind, s.order), slot: slot ? bookedSlotView(slot) : null,
       // For staff, and only for stops still to come: a stop already made cannot be moved out of a ban.
       ...(staff ? { entryBan: status === 'PLANNED' || status === 'PENDING' ? entryBan(r, s, check) : null } : {}),

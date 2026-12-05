@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { ApiClient, ApiError } from '../lib/api';
 import { ActionQueue } from '../lib/actionQueue';
 import { MemoryStorage } from '../lib/storage';
@@ -13,6 +13,14 @@ jest.mock('expo-image-picker', () => ({
   requestCameraPermissionsAsync: jest.fn(async () => mockCamera),
   launchCameraAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
 }));
+const mockScanner = { granted: true, onBarcodeScanned: null as null | ((r: { type: string; data: string }) => void) };
+jest.mock('expo-camera', () => ({
+  CameraView: (props: { onBarcodeScanned?: (r: { type: string; data: string }) => void }) => {
+    mockScanner.onBarcodeScanned = props.onBarcodeScanned ?? null;
+    return null;
+  },
+  useCameraPermissions: () => [{ granted: mockScanner.granted }, jest.fn(async () => ({ granted: mockScanner.granted }))],
+}));
 
 const trip = (status: string, extra: object = {}) => ({
   id: 't1', tripNo: 'TRP/26-27/9', status, pickupCode: { required: false, attemptsLeft: 3 },
@@ -20,11 +28,17 @@ const trip = (status: string, extra: object = {}) => ({
   ...extra,
 });
 
-function fakeApi(states: object[], post: (path: string, body: unknown) => Promise<unknown>) {
+const NO_PARCELS = { items: [], progress: null };
+
+function fakeApi(states: object[], post: (path: string, body: unknown) => Promise<unknown>, parcels: object = NO_PARCELS) {
   const posts: Array<[string, unknown]> = [];
   let i = 0;
   const api = {
-    get: jest.fn(async (path: string) => (path.endsWith('/messages') ? { presets: [{ code: 'ON_THE_WAY', text: 'On the way' }] } : states[Math.min(i++, states.length - 1)])),
+    get: jest.fn(async (path: string) => {
+      if (path.endsWith('/messages')) return { presets: [{ code: 'ON_THE_WAY', text: 'On the way' }] };
+      if (path.endsWith('/parcels')) return parcels;
+      return states[Math.min(i++, states.length - 1)];
+    }),
     post: jest.fn(async (path: string, body: unknown) => { posts.push([path, body]); return post(path, body); }),
   } as unknown as ApiClient;
   return { api, posts };
@@ -136,5 +150,117 @@ describe('trip screen', () => {
     await fireEvent.press(screen.getByText('Take a photo (0)'));
     expect(await screen.findByText('Allow the camera to take photos of the goods and receipts.')).toBeTruthy();
     mockCamera.granted = true;
+  });
+});
+
+const parcel = (seq: number, loadedAt: string | null = null, droppedAt: string | null = null) => ({ id: `p${seq}`, seq, code: `ORD-1-${seq}`, loadedAt, droppedAt });
+const list = (...items: ReturnType<typeof parcel>[]) => ({ items, progress: { of: items.length, loaded: items.filter((p) => p.loadedAt).length, dropped: items.filter((p) => p.droppedAt).length } });
+const AT = '2026-12-06T05:00:00.000Z';
+
+describe('parcel scanning on the trip screen', () => {
+  it('scans a label with the camera once, however often the camera sees it, and ticks it', async () => {
+    const after = list(parcel(1, AT), parcel(2));
+    const { api, posts } = fakeApi([trip('AT_PICKUP')], async () => ({ code: 'ORD-1-1', seq: 1, stage: 'LOAD', already: false, missing: ['ORD-1-2'], ...after }), list(parcel(1), parcel(2)));
+    await show(api);
+    expect(await screen.findByText('Scan each parcel as you load it')).toBeTruthy();
+    expect(screen.getByText('0 of 2 scanned')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Scan with camera'));
+    await waitFor(() => expect(mockScanner.onBarcodeScanned).not.toBeNull());
+    await act(async () => {
+      mockScanner.onBarcodeScanned!({ type: 'code128', data: 'ord-1-1' });
+      mockScanner.onBarcodeScanned!({ type: 'code128', data: 'ORD-1-1' });
+    });
+    expect(await screen.findByText('Scanned ORD-1-1')).toBeTruthy();
+    expect(posts).toEqual([['/trips/t1/scans', { code: 'ORD-1-1', stage: 'LOAD' }]]);
+    expect(screen.getByText('1 of 2 scanned')).toBeTruthy();
+  });
+
+  it("shows the server's reason for a wrong parcel typed in", async () => {
+    const { api, posts } = fakeApi([trip('AT_DROP')], async () => { throw new ApiError(422, 'WRONG_PARCEL', 'Parcel ORD-9-1 is for order ORD-9, stop 5 of this route'); }, list(parcel(1, AT), parcel(2, AT)));
+    await show(api);
+    await fireEvent.changeText(await screen.findByLabelText('Or type the label code'), ' ord-9-1 ');
+    await fireEvent.press(screen.getByText('Add'));
+    expect(await screen.findByText('Parcel ORD-9-1 is for order ORD-9, stop 5 of this route')).toBeTruthy();
+    expect(posts).toEqual([['/trips/t1/scans', { code: 'ORD-9-1', stage: 'DROP' }]]);
+  });
+
+  it('keeps a scan on the phone when there is no signal', async () => {
+    const { api } = fakeApi([trip('AT_PICKUP')], async () => { throw new ApiError(0, 'NETWORK', 'offline'); }, list(parcel(1), parcel(2)));
+    await show(api);
+    await fireEvent.changeText(await screen.findByLabelText('Or type the label code'), 'ORD-1-2');
+    await fireEvent.press(screen.getByText('Add'));
+    expect(await screen.findByText('No signal. ORD-1-2 saved; it will be sent when you are back online.')).toBeTruthy();
+    expect(mockQueue.pending('t1').map((a) => a.body)).toEqual([{ code: 'ORD-1-2', stage: 'LOAD' }]);
+    expect(screen.getByText(/ORD-1-2 \(waiting for signal\)/)).toBeTruthy();
+  });
+
+  it('asks what is missing before loading with parcels not scanned, and sends it as a note', async () => {
+    const { api, posts } = fakeApi([trip('AT_PICKUP'), trip('LOADED')], async () => ({}), list(parcel(1, AT), parcel(2)));
+    await show(api);
+    await fireEvent.press(await screen.findByText('Goods loaded'));
+    expect(await screen.findByText('Not scanned: ORD-1-2')).toBeTruthy();
+    expect(posts).toEqual([]);
+    await fireEvent.changeText(screen.getByLabelText('What is missing?'), 'One carton left with the sender');
+    await fireEvent.press(screen.getByText('Loaded, with this note'));
+    await waitFor(() => expect(posts).toEqual([['/trips/t1/transition', { to: 'LOADED', note: 'One carton left with the sender' }]]));
+  });
+
+  it('shows the codes the server says are missing when loading', async () => {
+    const { api } = fakeApi([trip('AT_PICKUP')], async () => { throw new ApiError(422, 'PARCELS_MISSING', 'Parcels not loaded', { missing: ['ORD-1-3'] }); }, list(parcel(1, AT)));
+    await show(api);
+    await fireEvent.press(await screen.findByText('Goods loaded'));
+    expect(await screen.findByText('Not scanned: ORD-1-3')).toBeTruthy();
+  });
+
+  it('needs a shortage note for a proof of delivery with parcels not scanned at the drop', async () => {
+    let first = true;
+    const { api, posts } = fakeApi([trip('UNLOADED'), trip('POD_SUBMITTED')], async (path) => {
+      if (path.endsWith('/pod') && first) { first = false; throw new ApiError(422, 'PARCELS_MISSING', 'Parcels not dropped', { missing: ['ORD-1-2'] }); }
+      return {};
+    }, list(parcel(1, AT, AT), parcel(2, AT)));
+    await show(api);
+    await fireEvent.press(await screen.findByText('Proof of delivery'));
+    await fireEvent.changeText(screen.getByLabelText("Receiver's name"), 'Ravi');
+    await fireEvent.changeText(screen.getByLabelText("Receiver's code"), '482193');
+    await fireEvent.press(screen.getByText('Submit'));
+    expect(await screen.findByText(/Not scanned: ORD-1-2/)).toBeTruthy();
+    await fireEvent.press(screen.getByText('Submit'));
+    expect(posts).toHaveLength(1);
+    await fireEvent.changeText(screen.getByLabelText('Anything short or damaged?'), 'One box missing');
+    await fireEvent.press(screen.getByText('Submit'));
+    await waitFor(() => expect(posts[1]).toEqual(['/trips/t1/pod', { receiverName: 'Ravi', fileIds: [], otp: '482193', shortageNote: 'One box missing' }]));
+  });
+});
+
+describe('a drop that cannot be made', () => {
+  it('sends the reason picked, with no wait but a note for a wrong address', async () => {
+    const { api, posts } = fakeApi([trip('AT_DROP'), trip('RETURNING')], async () => ({}));
+    await show(api);
+    expect(await screen.findByText('Wait at the address for the set time and call the receiver before you report this.')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Wrong address'));
+    expect(screen.queryByText('Wait at the address for the set time and call the receiver before you report this.')).toBeNull();
+    await fireEvent.press(screen.getByText('Take the goods back'));
+    expect(posts).toEqual([]);
+    await fireEvent.changeText(screen.getByLabelText('What happened?'), 'No such house number on the street');
+    await fireEvent.press(screen.getByText('Take the goods back'));
+    await waitFor(() => expect(posts).toEqual([['/trips/t1/delivery-failed', { action: 'RETURN', reason: 'WRONG_ADDRESS', note: 'No such house number on the street' }]]));
+  });
+
+  it('needs a note for something else', async () => {
+    const { api, posts } = fakeApi([trip('AT_DROP')], async () => ({}));
+    await show(api);
+    await fireEvent.press(await screen.findByText('Something else'));
+    await fireEvent.press(screen.getByText('Hold at the depot'));
+    expect(posts).toEqual([]);
+    await fireEvent.changeText(screen.getByLabelText('What happened?'), 'Road closed for a festival');
+    await fireEvent.press(screen.getByText('Hold at the depot'));
+    await waitFor(() => expect(posts).toEqual([['/trips/t1/delivery-failed', { action: 'HOLD', reason: 'OTHER', note: 'Road closed for a festival' }]]));
+  });
+
+  it('says how long to wait when the receiver is not there yet', async () => {
+    const { api } = fakeApi([trip('AT_DROP')], async () => { throw new ApiError(409, 'WAIT_NOT_OVER', 'Wait 4 more minute(s)', { minutesLeft: 4 }); });
+    await show(api);
+    await fireEvent.press(await screen.findByText('Take the goods back'));
+    expect(await screen.findByText('Wait 4 more minute(s) and call the receiver, then try again.')).toBeTruthy();
   });
 });

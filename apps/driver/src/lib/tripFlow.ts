@@ -95,3 +95,28 @@ export function arrivalProblem(code: string): string | null {
     default: return null;
   }
 }
+
+/** Why a drop failed (PRD RTS-3; task L31), as the server takes it on POST /trips/:id/delivery-failed. */
+export type FailReason = 'RECEIVER_ABSENT' | 'PREMISES_CLOSED' | 'REFUSED' | 'WRONG_ADDRESS' | 'NO_ACCESS' | 'OTHER';
+export const FAIL_REASONS: readonly FailReason[] = ['RECEIVER_ABSENT', 'PREMISES_CLOSED', 'REFUSED', 'WRONG_ADDRESS', 'NO_ACCESS', 'OTHER'];
+
+/** Nobody there or the place shut: the driver waits the set time first. The other reasons are taken at once. */
+export function failNeedsWait(reason: FailReason): boolean {
+  return reason === 'RECEIVER_ABSENT' || reason === 'PREMISES_CLOSED';
+}
+
+/** A reason reported without waiting must say what happened, as the server asks (at least two characters). */
+export function failNeedsNote(reason: FailReason, note: string): boolean {
+  return !failNeedsWait(reason) && note.trim().length < 2;
+}
+
+/** The string key of a failure reason the server sent, or null for one this build does not know. */
+export function failReasonKey(reason: string | null | undefined): `fail.${FailReason}` | null {
+  return reason && (FAIL_REASONS as readonly string[]).includes(reason) ? (`fail.${reason}` as `fail.${FailReason}`) : null;
+}
+
+/** The minutes still to wait from a WAIT_NOT_OVER refusal's details, or null when they are not there. */
+export function waitMinutesLeft(details: unknown): number | null {
+  const m = typeof details === 'object' && details !== null ? (details as { minutesLeft?: unknown }).minutesLeft : undefined;
+  return typeof m === 'number' && Number.isFinite(m) ? Math.max(0, Math.ceil(m)) : null;
+}

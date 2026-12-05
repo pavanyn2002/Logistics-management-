@@ -11,6 +11,7 @@ import {
   ROUTE_STATUS_TEXT, STOP_KIND_TEXT, STOP_STATUS_TEXT, blankRoute, editable, moveStop, moveTargets, movableOrders, pickedKg, routeBody, takesOrders, validateRoute,
   type RouteCandidate, type RouteForm, type RouteStop, type RouteVehicle, type RouteView,
 } from '../lib/routes';
+import { FAIL_REASON_TEXT, parcelText } from '../lib/parcels';
 import { slotLabel } from '../lib/slots';
 import type { Page } from '../lib/types';
 import {
@@ -174,9 +175,27 @@ function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
                   </div>
                 )}
               </td>
-              <td className="num">{s.order.parcels ?? '—'}</td>
+              <td className="num">
+                {s.order.parcels ?? '—'}
+                {s.parcels ? (
+                  <div className="muted small" data-testid="stop-parcels">
+                    {parcelText(s.parcels)}
+                  </div>
+                ) : (
+                  s.kind === 'DROP' && (
+                    <div className="small">
+                      <Link to={`/orders/${s.order.id}/labels`}>Labels</Link>
+                    </div>
+                  )
+                )}
+              </td>
               <td>
                 <Badge code={s.status} text={STOP_STATUS_TEXT[s.status]} testId="stop-status" />
+                {s.status === 'FAILED' && s.trip?.failReason && (
+                  <div className="small muted" data-testid="stop-fail-reason">
+                    {FAIL_REASON_TEXT[s.trip.failReason]}
+                  </div>
+                )}
               </td>
               <td className="mono">{s.trip ? <Link to={`/trips/${s.trip.id}`}>{s.trip.tripNo}</Link> : '—'}</td>
               <td>

@@ -704,6 +704,7 @@ model Order {
   routeId             String?
   route               Route?              @relation(fields: [routeId], references: [id])
   routeStops          RouteStop[]
+  parcels             Parcel[]
   /// The delivery slot it is booked in: the CONFIRMED one; earlier ones it moved from are RELEASED (PRD SLT-3, SLT-4).
   slotBookings        SlotBooking[]
   /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
@@ -984,44 +985,46 @@ enum TripStatus {
 }
 
 model Trip {
-  id                 String     @id @default(uuid())
-  tripNo             String     @unique
+  id                 String      @id @default(uuid())
+  tripNo             String      @unique
   orderId            String
-  order              Order      @relation(fields: [orderId], references: [id])
+  order              Order       @relation(fields: [orderId], references: [id])
   /// Null on a trip run by a carrier (its vehicle and rider are the carrier's; see carrierBooking).
   vehicleId          String?
-  vehicle            Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  vehicle            Vehicle?    @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
   driverId           String?
-  driver             Party?     @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  driver             Party?      @relation("TripDriver", fields: [driverId], references: [id], onDelete: Restrict)
   supplierId         String
-  supplier           Party      @relation("TripSupplier", fields: [supplierId], references: [id])
+  supplier           Party       @relation("TripSupplier", fields: [supplierId], references: [id])
   customerPricePaise Int
   hirePricePaise     Int
   /// Set when the hire price came from the driver earning rule rather than being entered.
   earningRuleId      String?
-  status             TripStatus @default(ASSIGNED)
+  status             TripStatus  @default(ASSIGNED)
   plannedStartAt     DateTime
   plannedEndAt       DateTime
-  lrNumber           String?    @unique
+  lrNumber           String?     @unique
   lrIssuedAt         DateTime?
-  trackingToken      String     @unique
+  trackingToken      String      @unique
   trackingExpiresAt  DateTime?
-  ewayRequired       Boolean    @default(false)
+  ewayRequired       Boolean     @default(false)
   ewayBillNo         String?
   ewayValidUntil     DateTime?
   complianceOverride Json?
   /// Set when a failed delivery sends the goods back to the sender (PRD TRP-14).
-  returnToSender     Boolean    @default(false)
+  returnToSender     Boolean     @default(false)
   lastLat            Float?
   lastLng            Float?
   lastLocationAt     DateTime?
   /// The staff user or driver who made the trip; null when dispatch booked a carrier on its own.
   createdById        String?
+  /// Why the last delivery attempt failed (PRD RTS-2); null when none has.
+  failReason         FailReason?
   /// The route the trip's order is a stop of (PRD RTS-1); null for a single trip.
   routeId            String?
-  route              Route?     @relation(fields: [routeId], references: [id])
-  createdAt          DateTime   @default(now())
-  updatedAt          DateTime   @updatedAt
+  route              Route?      @relation(fields: [routeId], references: [id])
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
 
   events         TripEvent[]
   pod            Pod?
@@ -1065,19 +1068,21 @@ model TripEvent {
 }
 
 model Pod {
-  tripId        String    @id
-  trip          Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  receiverName  String
-  otpVerified   Boolean   @default(false)
-  remarks       String?
-  shortageNote  String?
-  fileIds       String[]
+  tripId          String    @id
+  trip            Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  receiverName    String
+  otpVerified     Boolean   @default(false)
+  remarks         String?
+  shortageNote    String?
+  fileIds         String[]
+  /// The receiver's signature drawn on the driver's phone (PRD RTS-2), a stored file of the trip.
+  signatureFileId String?
   /// Null when the carrier reported the delivery.
-  submittedById String?
-  submittedAt   DateTime  @default(now())
-  verifiedById  String?
-  verifiedAt    DateTime?
-  rejectedNote  String?
+  submittedById   String?
+  submittedAt     DateTime  @default(now())
+  verifiedById    String?
+  verifiedAt      DateTime?
+  rejectedNote    String?
 }
 
 /// The code the sender gives the driver at pickup (PRD TRP-11). Kept apart from the trip so that no trip read can
@@ -1982,4 +1987,32 @@ model RouteStop {
   @@unique([routeId, orderId, kind])
   @@index([routeId, seq])
   @@index([orderId])
+}
+
+/// Why a delivery attempt failed (PRD RTS-2). Absent and closed wait out the waiting time; the others are reported at once.
+enum FailReason {
+  RECEIVER_ABSENT
+  PREMISES_CLOSED
+  REFUSED
+  WRONG_ADDRESS
+  NO_ACCESS
+  OTHER
+}
+
+/// One parcel of an order with its label (PRD RTS-3), scanned onto the vehicle and off it at the drop.
+model Parcel {
+  id          String    @id @default(uuid())
+  orderId     String
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// 1 to the order's package count.
+  seq         Int
+  /// The label's barcode (Code 128): the order number and the parcel's number.
+  code        String    @unique
+  loadedAt    DateTime?
+  loadedById  String?
+  droppedAt   DateTime?
+  droppedById String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([orderId, seq])
 }

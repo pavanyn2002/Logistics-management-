@@ -122,6 +122,9 @@ export function DriverLayout() {
           <NavLink to="/" end className={tab}>
             {t('navTrips')}
           </NavLink>
+          <NavLink to="/route" className={tab} data-testid="tab-route">
+            {t('myRoute')}
+          </NavLink>
           {supplier && (
             <NavLink to="/offers" className={tab}>
               {t('navOffers')}

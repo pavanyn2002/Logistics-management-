@@ -11,7 +11,7 @@ import { RealtimeService } from '../common/realtime.service';
 import { FareLine, driverEarning } from '../domain/fares';
 import { LANGUAGES, Language, isLanguage } from '../domain/languages';
 import { BOOKING_EXTRA_LINES, fareOnlyPaise } from '../domain/booking-rules';
-import { returnChargePaise, supplierReturnPaise } from '../domain/safeguards';
+import { FAIL_REASONS, FailReasonCode, failNeedsWait, failReasonProblem, returnChargePaise, supplierReturnPaise } from '../domain/safeguards';
 import { PINCODE } from '../domain/service-area';
 import { MessageSide, PRESETS, PRESET_TEXTS, SIDE_NAMES, canSend, driverAudience, messagingOpen } from '../domain/trip-messages';
 import { actorFor } from '../domain/trip-state';
@@ -24,11 +24,23 @@ import { PushService } from './push';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
+/** What each failure reason means, for the trip's history when the driver adds no note. */
+const FAIL_TEXT: Record<FailReasonCode, string> = {
+  RECEIVER_ABSENT: 'Receiver not available',
+  PREMISES_CLOSED: 'The place was closed',
+  REFUSED: 'The receiver refused the goods',
+  WRONG_ADDRESS: 'Wrong or incomplete address',
+  NO_ACCESS: 'The vehicle could not reach the place',
+  OTHER: 'Delivery failed',
+};
+
 // ---------- DTOs ----------
 
 class FailedDeliveryDto {
   /** RETURN takes the goods back to the pickup; HOLD keeps them for another attempt. */
   @IsIn(['RETURN', 'HOLD']) action: 'RETURN' | 'HOLD';
+  /** Why the delivery failed (RTS-2); the receiver not being there when left out. */
+  @IsOptional() @IsIn([...FAIL_REASONS]) reason?: FailReasonCode;
   @IsOptional() @IsString() @MinLength(2) @MaxLength(500) note?: string;
 }
 
@@ -105,10 +117,15 @@ export class TripSafeguardsService {
       throw new DomainError('NOT_AT_DROP', 'A failed delivery is reported at the drop; held goods can then be returned', 409);
     }
     if (staff && !dto.note) throw new DomainError('REASON_REQUIRED', 'Say what happened at the drop', 400);
+    // Staff sending held goods back keep the reason the driver gave unless they give one (review of L31).
+    const reason: FailReasonCode = dto.reason ?? (trip.status === 'HELD' ? trip.failReason : null) ?? 'RECEIVER_ABSENT';
+    const problem = failReasonProblem(reason, dto.note);
+    if (problem) throw new DomainError('REASON_REQUIRED', problem, 400);
     const { safeguards } = await this.settings.get();
     const arrived = await this.prisma.tripEvent.findFirst({ where: { tripId: id, toStatus: 'AT_DROP' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
     const waitedMin = arrived ? Math.floor((Date.now() - arrived.createdAt.getTime()) / 60_000) : 0;
-    if (!staff && waitedMin < safeguards.failedDeliveryWaitMin) {
+    // A refusal, a wrong address or a place the vehicle cannot reach is known at once (RTS-2).
+    if (!staff && failNeedsWait(reason) && waitedMin < safeguards.failedDeliveryWaitMin) {
       throw new DomainError('WAIT_NOT_OVER', `Wait ${safeguards.failedDeliveryWaitMin - waitedMin} more minute(s) for the receiver, and try calling them through the app`, 409, {
         minutesLeft: safeguards.failedDeliveryWaitMin - waitedMin,
       });
@@ -116,8 +133,10 @@ export class TripSafeguardsService {
     const to: TripStatus = dto.action === 'RETURN' ? 'RETURNING' : 'HELD';
     // The status change and the return charge commit together.
     const returnCharge = await this.prisma.$transaction(async (tx) => {
-      await this.trips.move(tx, trip, to, user.id, { note: dto.note ?? 'Receiver not available' }, to === 'RETURNING' ? { returnToSender: true } : {});
-      await tx.tripEvent.create({ data: { tripId: id, type: 'DELIVERY_FAILED', actorId: user.id, note: dto.note ?? null, data: { action: dto.action, waitedMin, from: trip.status } } });
+      await this.trips.move(tx, trip, to, user.id, { note: dto.note ?? FAIL_TEXT[reason] }, { failReason: reason, ...(to === 'RETURNING' ? { returnToSender: true } : {}) });
+      await tx.tripEvent.create({ data: { tripId: id, type: 'DELIVERY_FAILED', actorId: user.id, note: dto.note ?? null, data: { action: dto.action, reason, waitedMin, from: trip.status } } });
+      // The parcels are back on the vehicle: a later attempt scans them off again (review of L31).
+      await tx.parcel.updateMany({ where: { orderId: trip.orderId, droppedAt: { not: null } }, data: { droppedAt: null, droppedById: null } });
       return to === 'RETURNING' ? this.chargeReturn(tx, trip, user) : null;
     });
     await this.tellCustomerOfFailure(trip, to, returnCharge?.customerPaise ?? 0);

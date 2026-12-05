@@ -2,6 +2,7 @@
  * Routes and stops (apps/api/src/modules/routes.ts, src/domain/routes.ts). Pure: the checks the API makes on a new
  * route and on a new order of stops, and how routes read on screen.
  */
+import type { FailReason, ParcelProgress } from './parcels';
 import type { BookedSlot } from './slots';
 import type { TripStatus } from './types';
 
@@ -18,7 +19,9 @@ export interface RouteStop {
   /** Locked by a planner: re-planning keeps it in its place among the fixed stops. */
   locked: boolean;
   order: { id: string; orderNo: string; status: string; parcels: number | null; weightKg: number; volumeL?: number | null; consigneePhone?: string | null };
-  trip: { id: string; tripNo: string; status: TripStatus } | null;
+  trip: { id: string; tripNo: string; status: TripStatus; failReason?: FailReason | null } | null;
+  /** Labelled parcels loaded and dropped (RTS-3); null for an order without labels. */
+  parcels?: ParcelProgress | null;
   place: { name: string; address: string; city: string; pincode: string | null; lat: number | null; lng: number | null };
   window: { from: string | null; to: string | null };
   slot: BookedSlot | null;
@@ -38,7 +41,7 @@ export interface RouteView {
   startsAt: string;
   endsAt: string;
   status: RouteStatus;
-  hub: { id: string; code: string; name: string; addressLine: string };
+  hub: { id: string; code: string; name: string; addressLine: string; lat?: number | null; lng?: number | null };
   vehicle: { id: string; regNo: string; vehicleType: string; payloadKg: number } | null;
   driver: { id: string; name: string } | null;
   note: string | null;

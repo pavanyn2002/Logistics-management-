@@ -65,7 +65,15 @@
           "photosPermission": false
         }
       ],
-      "expo-task-manager"
+      "expo-task-manager",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "The camera takes photos of the goods and receipts as proof, and scans parcel labels.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "scheme": "lmsdriver",
     "extra": {

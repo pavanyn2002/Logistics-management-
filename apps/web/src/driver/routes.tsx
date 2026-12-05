@@ -3,6 +3,7 @@ import { useUser } from '../auth';
 import { LangProvider } from '../lib/i18n';
 import { DriverAccount } from './Account';
 import { DriverLayout } from './Layout';
+import { RouteToday } from './RouteToday';
 import { Offers, Payments } from './Supplier';
 import { TripScreen } from './TripScreen';
 import { MyTrips } from './Trips';
@@ -16,6 +17,7 @@ export default function DriverApp() {
         <Route element={<DriverLayout />}>
           <Route index element={<MyTrips />} />
           <Route path="trips/:id" element={<TripScreen />} />
+          <Route path="route" element={<RouteToday />} />
           {supplier && <Route path="offers" element={<Offers />} />}
           {supplier && <Route path="payments" element={<Payments />} />}
           <Route path="account" element={<DriverAccount />} />

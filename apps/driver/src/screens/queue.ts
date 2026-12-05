@@ -13,6 +13,11 @@ export async function sendQueued(api: ApiClient, a: QueuedAction): Promise<void>
     await api.post(`/trips/${a.tripId}/messages`, a.body);
     return;
   }
+  if (a.kind === 'scan') {
+    // Scanning twice is harmless (the server answers `already`), so a resend after a lost answer is fine.
+    await api.post(`/trips/${a.tripId}/scans`, a.body);
+    return;
+  }
   try {
     await api.post(`/trips/${a.tripId}/transition`, a.body);
   } catch (e) {
@@ -35,5 +40,12 @@ export function queuedStatus(tripId: string): TripStatus | null {
 export async function flushQueue(api: ApiClient, t: (k: StringKey, p?: Record<string, string | number>) => string): Promise<string | null> {
   const out = await actionQueue().flush((a: QueuedAction) => sendQueued(api, a));
   if (!out.rejected.length) return null;
-  return out.rejected.map((r) => t('error.rejected', { step: r.action.kind === 'transition' ? r.action.body.to : r.action.body.preset, reason: r.error.message })).join('\n');
+  return out.rejected.map((r) => t('error.rejected', { step: stepName(r.action), reason: r.error.message })).join('\n');
+}
+
+/** What the driver sees a refused action as: the step, the label code, or the message. */
+function stepName(a: QueuedAction): string {
+  if (a.kind === 'transition') return a.body.to;
+  if (a.kind === 'scan') return a.body.code;
+  return a.body.preset;
 }

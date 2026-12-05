@@ -600,6 +600,16 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
   last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
   still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
+- **The driver's route (task L31).** `Parcel` (order, `seq`, unique `code` = order number + `-seq`, `loadedAt`/`droppedAt`
+  and who) is made by `POST /orders/:id/labels` (ADMIN, OPS; under the order's lock; one per package, at most
+  `MAX_PARCELS`, added later without renumbering). `POST /trips/:id/scans` (driver or supplier of the trip, scoped as
+  every trip route) takes `{code, stage}`: LOAD only at `AT_PICKUP`, DROP at `AT_DROP` or `UNLOADED`; a guarded
+  `updateMany` makes a repeat harmless. `LOADED` with parcels not loaded needs `note`, and POD with parcels not dropped
+  needs `shortageNote` (not for a return to sender); either raises a `PARCELS_MISSING` trip event and alert with the codes.
+  `Trip.failReason` (`FailReason`) is set by the failed-delivery step; only RECEIVER_ABSENT and PREMISES_CLOSED wait out
+  `safeguards.failedDeliveryWaitMin`; the others need a note. A failed drop clears the order's drop scans and a cancelled
+  trip all its scans. `Pod.signatureFileId` must be an image uploaded for the same trip and counts as proof. A route's stops carry `parcels` progress and the trip's `failReason`. The web Code 128 encoder (set B, checksum
+  mod 103) is in `apps/web/src/lib/barcode.ts`; the native app scans with expo-camera and queues scans offline.
 
 ### 16.6 Fares
 

@@ -54,4 +54,29 @@ describe('sending what waited for signal', () => {
     expect(queuedStatus('t1')).toBe('IN_TRANSIT');
     expect(queuedStatus('t2')).toBeNull();
   });
+  it('sends a queued scan to the scans endpoint', async () => {
+    const posts: Array<[string, unknown]> = [];
+    const api = { get: jest.fn(), post: jest.fn(async (path: string, body: unknown) => { posts.push([path, body]); return {}; }) } as unknown as ApiClient;
+    mockQueue.add({ id: 't1:scan:LOAD:ORD-1-1', kind: 'scan', tripId: 't1', body: { code: 'ORD-1-1', stage: 'LOAD' }, createdAt: '2026-12-04T10:00:00.000Z' });
+    expect(await flushQueue(api, t)).toBeNull();
+    expect(posts).toEqual([['/trips/t1/scans', { code: 'ORD-1-1', stage: 'LOAD' }]]);
+    expect(mockQueue.size).toBe(0);
+  });
+
+  it('reports a wrong scan by its code and reason, and still sends the steps after it', async () => {
+    const posts: string[] = [];
+    const api = {
+      get: jest.fn(),
+      post: jest.fn(async (path: string) => {
+        if (path.endsWith('/scans')) throw new ApiError(422, 'WRONG_PARCEL', 'This parcel is for ORD-9');
+        posts.push(path);
+        return {};
+      }),
+    } as unknown as ApiClient;
+    mockQueue.add({ id: 'sc', kind: 'scan', tripId: 't1', body: { code: 'ORD-9-1', stage: 'LOAD' }, createdAt: '2026-12-04T10:00:00.000Z' });
+    mockQueue.add(step('a', 'LOADED'));
+    const out = await flushQueue(api, t);
+    expect(out).toBe('error.rejected {"step":"ORD-9-1","reason":"This parcel is for ORD-9"}');
+    expect(posts).toEqual(['/trips/t1/transition']);
+  });
 });
