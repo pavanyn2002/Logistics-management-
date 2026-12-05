@@ -21,6 +21,7 @@ import { stateName } from '../domain/states';
 import { SettingsService } from './settings';
 import { SourcingService } from './sourcing';
 import { TripsService } from './trips';
+import { ENDED_TRIP_STATUSES } from '../domain/trip-state';
 
 type Tx = Prisma.TransactionClient;
 type OrderWithContact = Order & { customer: { phone: string | null } };
@@ -272,7 +273,7 @@ export class CarriersService {
       await lockOrder(tx, booking.orderId);
       const done = await tx.carrierBooking.updateMany({ where: { id: booking.id, status: 'PENDING' }, data: { status: 'FAILED', liveOrderId: null, failureReason: reason.slice(0, 500) } });
       if (!done.count) return null;
-      await tx.order.updateMany({ where: { id: booking.orderId, status: 'ASSIGNED', trips: { none: { status: { not: 'CANCELLED' } } } }, data: { status: 'OPEN' } });
+      await tx.order.updateMany({ where: { id: booking.orderId, status: 'ASSIGNED', trips: { none: { status: { notIn: ENDED_TRIP_STATUSES } } } }, data: { status: 'OPEN' } });
       return tx.order.findUniqueOrThrow({ where: { id: booking.orderId }, select: { orderNo: true } });
     });
     if (order && uncertain) {

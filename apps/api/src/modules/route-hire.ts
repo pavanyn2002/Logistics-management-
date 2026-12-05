@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { shareOutPaise } from '../domain/money';
+import { ENDED_TRIP_STATUSES } from '../domain/trip-state';
 
 type Tx = Prisma.TransactionClient;
 
@@ -21,7 +22,7 @@ export async function shareLeavingHire(tx: Tx, routeId: string, leavingPaise: nu
   const route = await tx.route.findUnique({ where: { id: routeId }, select: { hirePricePaise: true, status: true, routeNo: true } });
   if (!route || route.status !== 'ASSIGNED' || route.hirePricePaise == null || leavingPaise <= 0) return;
   const open = await tx.trip.findMany({
-    where: { routeId, status: { not: 'CANCELLED' }, settlement: { is: null } },
+    where: { routeId, status: { notIn: ENDED_TRIP_STATUSES }, settlement: { is: null } },
     select: { id: true, hirePricePaise: true },
     orderBy: { tripNo: 'asc' },
   });

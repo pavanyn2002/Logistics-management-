@@ -309,8 +309,14 @@ async function main() {
       const body = await anon.locator('main').innerText();
       assert(!/₹|Sign in|Hire/i.test(body), 'Tracking page must not show prices or a login form');
       await shot(anon, '05-tracking');
+      // The receiver leaves instructions for the driver from the link (L36); staff see them on the trip.
+      await anon.getByTestId('track-note-text').fill('Call at the gate');
+      await anon.getByTestId('track-note-save').click();
+      await anon.getByText('The driver will see your instructions').waitFor({ timeout: 10_000 });
       pages.delete('public');
       await anonCtx.close();
+      await staff.reload();
+      await expectText(staff.getByTestId('trip-receiver-note'), 'Call at the gate', 'Receiver instructions on the trip');
     });
 
     // ---- driver, on a phone ----

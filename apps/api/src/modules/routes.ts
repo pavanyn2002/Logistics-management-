@@ -11,7 +11,7 @@ import { localMinuteOfDay } from '../domain/fares';
 import { splitPaise, sumPaise } from '../domain/money';
 import { EntryRuleRef, breachAt } from '../domain/entry';
 import { parcelProgress } from '../domain/parcels';
-import { MAX_ROUTE_DAYS_AHEAD, MAX_ROUTE_ORDERS, StopKind, bodyVolumeL, peakLoad, peakLoadKg, routeStatus, shiftOf, stopOrderProblem, stopStatus } from '../domain/routes';
+import { MAX_ROUTE_DAYS_AHEAD, MAX_ROUTE_ORDERS, StopKind, bodyVolumeL, loadsAtHub, peakLoad, peakLoadKg, routeStatus, shiftOf, stopOrderProblem, stopStatus } from '../domain/routes';
 import { EntryRulesService } from './entry-rules';
 import { localDate, localInstant, timeOf } from '../domain/slots';
 import { CURRENT_SLOT, bookedSlotView } from './slots';
@@ -79,7 +79,7 @@ class CancelRouteDto {
 
 const ORDER_OF_STOP = {
   select: {
-    id: true, orderNo: true, status: true, hubId: true, packages: true, weightKg: true, volumeL: true, reportingAt: true, expectedDeliveryAt: true, consigneePhone: true,
+    id: true, orderNo: true, status: true, hubId: true, toHub: true, receiverNote: true, packages: true, weightKg: true, volumeL: true, reportingAt: true, expectedDeliveryAt: true, consigneePhone: true,
     pickupName: true, pickupAddress: true, pickupCity: true, pickupPincode: true, pickupLat: true, pickupLng: true,
     dropName: true, dropAddress: true, dropCity: true, dropPincode: true, dropLat: true, dropLng: true,
     slotBookings: CURRENT_SLOT,
@@ -107,8 +107,10 @@ function placeOf(kind: StopKind, o: StopOrder) {
 
 /** A stop's time window: a pickup from the order's reporting time; a drop in its delivery slot, or by its promise date. */
 function windowOf(kind: StopKind, o: StopOrder): { from: Date | null; to: Date | null } {
-  if (kind === 'PICKUP') return { from: o.reportingAt, to: null };
   const slot = o.slotBookings[0];
+  // A reverse pickup is collected in its slot and brought to the hub (L36).
+  if (o.toHub) return kind === 'PICKUP' ? (slot ? { from: slot.startsAt, to: slot.endsAt } : { from: o.reportingAt, to: null }) : { from: null, to: null };
+  if (kind === 'PICKUP') return { from: o.reportingAt, to: null };
   return slot ? { from: slot.startsAt, to: slot.endsAt } : { from: null, to: o.expectedDeliveryAt };
 }
 
@@ -122,7 +124,7 @@ interface EntryCheck { rules: readonly EntryRuleRef[]; serviceMinutes: number }
 function entryBan(r: LoadedRoute, s: LoadedRoute['stops'][number], check: EntryCheck) {
   if (!r.vehicle || !s.plannedAt || !check.rules.length) return null;
   // The same place and stop length as the planner: the hub with its PIN code, the whole stop (review of L30b).
-  const atHub = s.kind === 'PICKUP' && s.order.hubId === r.hub.id;
+  const atHub = s.kind === 'PICKUP' && loadsAtHub(s.order, r.hub.id);
   const p = atHub ? { lat: r.hub.lat, lng: r.hub.lng, pincode: r.hub.pincode } : { lat: placeOf(s.kind, s.order).lat, lng: placeOf(s.kind, s.order).lng, pincode: placeOf(s.kind, s.order).pincode };
   const rule = breachAt(check.rules, p, r.vehicle.gvwKg, localDate(s.plannedAt), localMinuteOfDay(s.plannedAt), check.serviceMinutes);
   return rule ? { ruleId: rule.id, name: rule.name, verify: rule.verify } : null;
@@ -137,7 +139,7 @@ function routeView(r: LoadedRoute, staff: boolean, check: EntryCheck = { rules: 
     const status = stopStatus(s.kind, trip);
     return {
       id: s.id, seq: s.seq, kind: s.kind, status, plannedAt: s.plannedAt, locked: s.locked,
-      order: { id: s.order.id, orderNo: s.order.orderNo, status: s.order.status, parcels: s.order.packages, weightKg: s.order.weightKg, volumeL: s.order.volumeL, ...(staff ? { consigneePhone: s.order.consigneePhone } : {}) },
+      order: { id: s.order.id, orderNo: s.order.orderNo, status: s.order.status, parcels: s.order.packages, weightKg: s.order.weightKg, volumeL: s.order.volumeL, toHub: s.order.toHub, receiverNote: s.order.receiverNote, ...(staff ? { consigneePhone: s.order.consigneePhone } : {}) },
       trip: trip ? { id: trip.id, tripNo: trip.tripNo, status: trip.status, failReason: trip.failReason } : null,
       // Labelled parcels loaded and dropped (RTS-3); null for an order without labels.
       parcels: parcelProgress(s.order.parcels),
@@ -257,13 +259,13 @@ export class RoutesService {
         NOT: { dispatch: { is: { status: { in: ['SEARCHING', 'OFFERED'] } } } }, offers: { none: { status: { in: ['SENT', 'ACCEPTED'] } } },
       },
       select: {
-        id: true, orderNo: true, hubId: true, vehicleType: true, reportingAt: true, packages: true, weightKg: true, dropName: true, dropCity: true, dropPincode: true,
+        id: true, orderNo: true, hubId: true, toHub: true, vehicleType: true, reportingAt: true, packages: true, weightKg: true, dropName: true, dropCity: true, dropPincode: true,
         customer: { select: { id: true, name: true } }, slotBookings: CURRENT_SLOT,
       },
       orderBy: { reportingAt: 'asc' },
       take: 200,
     });
-    return { items: orders.map(({ slotBookings, ...o }) => ({ ...o, fromHub: o.hubId === route.hubId, slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null })) };
+    return { items: orders.map(({ slotBookings, ...o }) => ({ ...o, fromHub: loadsAtHub(o, route.hubId), slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null })) };
   }
 
   /**
@@ -428,6 +430,8 @@ export class RoutesService {
     const refuse = (code: string, message: string) => new DomainError(code, `${order.orderNo}: ${message}`, 409);
     if (order.routeId === route.id) throw refuse('ALREADY_ON_ROUTE', 'already on this route');
     if (order.routeId) throw refuse('ORDER_ON_ROUTE', 'already on another route');
+    // A delivery missed on this route and booked again goes on another route: this one keeps its failed stop (L36).
+    if (await tx.routeStop.count({ where: { routeId: route.id, orderId } })) throw refuse('ORDER_FAILED_ON_ROUTE', 'its delivery was missed on this route; put it on another route');
     if (order.status !== 'OPEN') throw refuse('ORDER_NOT_OPEN', `the order is ${order.status}`);
     if (order.paymentStatus === 'AWAITING') throw refuse('AWAITING_PAYMENT', 'to be paid online first');
     if (order.hubId && order.hubId !== route.hubId) throw refuse('WRONG_HUB', 'it ships from another hub');
@@ -435,7 +439,7 @@ export class RoutesService {
     if (order.offers.length) throw refuse('ORDER_OFFERED', 'it is offered to a supplier; withdraw the offer first');
     const claimed = await tx.order.updateMany({ where: { id: orderId, status: 'OPEN', routeId: null }, data: { routeId: route.id } });
     if (claimed.count !== 1) throw refuse('ORDER_NOT_OPEN', 'the order changed meanwhile');
-    return { orderNo: order.orderNo, fromHub: order.hubId === route.hubId };
+    return { orderNo: order.orderNo, fromHub: loadsAtHub(order, route.hubId) };
   }
 
   /**

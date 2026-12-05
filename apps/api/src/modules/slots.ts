@@ -283,20 +283,60 @@ export class SlotsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_ORDER_SLOT}::int, hashtext(${orderId}))`;
+      await this.lockOrderSlot(tx, orderId);
       // Re-checked under the lock: the trip may have started meanwhile.
       const now = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
       if (!MOVABLE.includes(now.status)) throw new DomainError('SLOT_LOCKED', `The slot of an order that is ${now.status.toLowerCase().replace('_', ' ')} can no longer change`, 409);
-      // A move racing this one waited on the lock, so exactly one confirmed place is left.
-      await tx.slotBooking.updateMany({ where: { orderId, status: SlotBookingStatus.CONFIRMED }, data: { status: SlotBookingStatus.RELEASED } });
       const apiClientId = storefront ? actor.apiClientId : order.apiClientId;
-      await this.confirm(tx, { slot, orderId, customerId: order.customerId, apiClientId, holdId: storefront ? dto.slotHoldId : null, enforceCutoff: storefront });
-      await tx.order.update({ where: { id: orderId }, data: { expectedDeliveryAt: slot.endsAt } });
-      await recordOrderEvent(tx, orderId, 'order.slot_changed', { slot: { slotId: slot.slotId, date: slot.date, from: slot.from, to: slot.to, startsAt: slot.startsAt, endsAt: slot.endsAt } });
+      await this.placeIn(tx, slot, { orderId, customerId: order.customerId, apiClientId, holdId: storefront ? dto.slotHoldId : null, enforceCutoff: storefront });
     });
   }
 
+  /**
+   * Books an order in another slot of its hub inside the caller's transaction (L36): the receiver choosing one by the
+   * tracking link (held to the cut-offs, as a storefront is), or staff. The caller has made the order open first:
+   * taken off its route, or its missed delivery ended.
+   */
+  async rebookIn(tx: Tx, orderId: string, slotId: string, by: 'receiver' | 'staff') {
+    await this.lockOrderSlot(tx, orderId);
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { hubId: true, customerId: true, apiClientId: true, slotBookings: CURRENT_SLOT } });
+    if (!order.hubId) throw new DomainError('SLOT_NEEDS_HUB', 'Only an order shipped from a hub has a delivery slot');
+    const { slot } = await this.resolve(slotId, { hubId: order.hubId });
+    const current = order.slotBookings[0];
+    if (current && slotIdOf(current.templateId, current.date) === slot.slotId) throw new DomainError('SAME_SLOT', 'The order is already in that slot: choose another', 409);
+    await this.placeIn(tx, slot, { orderId, customerId: order.customerId, apiClientId: order.apiClientId, holdId: null, enforceCutoff: by === 'receiver' });
+    return slot;
+  }
+
+  /** The open slots of a hub, as a receiver may choose from them (L36). */
+  async openAt(hubId: string) {
+    const hub = await this.prisma.hub.findUniqueOrThrow({ where: { id: hubId }, select: { holidays: true, active: true } });
+    if (!hub.active) return [];
+    return this.openSlots(hubId, hub.holidays, await this.days(), new Date());
+  }
+
+  /** Whether the order's current slot is past its cut-off (a receiver may then no longer move it). */
+  async pastCutoff(slot: { templateId: string; startsAt: Date } | undefined, now = new Date()): Promise<boolean> {
+    if (!slot) return false;
+    return new Date(slot.startsAt.getTime() - (await this.cutoffOf(slot.templateId)) * 60_000) <= now;
+  }
+
   // --- helpers ---
+
+  /** One change of an order's slot at a time (taken before the slot's own lock). */
+  private async lockOrderSlot(tx: Tx, orderId: string) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_ORDER_SLOT}::int, hashtext(${orderId}))`;
+  }
+
+  /** Frees the order's place and takes one in the slot given, under the order's slot lock; records the change. */
+  private async placeIn(tx: Tx, slot: Slot, input: { orderId: string; customerId: string; apiClientId: string | null; holdId?: string | null; enforceCutoff: boolean }) {
+    const { orderId } = input;
+    // A move racing this one waited on the lock, so exactly one confirmed place is left.
+    await tx.slotBooking.updateMany({ where: { orderId, status: SlotBookingStatus.CONFIRMED }, data: { status: SlotBookingStatus.RELEASED } });
+    await this.confirm(tx, { slot, ...input });
+    await tx.order.update({ where: { id: orderId }, data: { expectedDeliveryAt: slot.endsAt } });
+    await recordOrderEvent(tx, orderId, 'order.slot_changed', { slot: { slotId: slot.slotId, date: slot.date, from: slot.from, to: slot.to, startsAt: slot.startsAt, endsAt: slot.endsAt } });
+  }
 
   /** The slot a slot id names, of an open hub of the owner (or of the hub given), as it stands now. */
   private async resolve(slotId: string, scope: { ownerId?: string; hubId?: string }) {

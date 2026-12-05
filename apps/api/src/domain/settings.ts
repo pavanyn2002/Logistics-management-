@@ -43,6 +43,12 @@ export interface AppSettings {
    */
   slots: { holdMinutes: number; horizonDays: number };
   /**
+   * The receiver's day (PRD RTS-8, RTS-9; L36): whether the receiver is messaged the window on the day (from
+   * `noticeFromMinute`, minutes after midnight India time) and "you are next"; the window told when an order has no slot
+   * (minutes around the planned arrival); and how many delivery attempts an order may have before it goes back.
+   */
+  receiver: { notices: boolean; noticeFromMinute: number; windowMinutes: number; maxAttempts: number };
+  /**
    * Route planning (PRD RTS-4, RTS-7): minutes at each stop (loading at a pickup, handing over at a drop), how much longer
    * roads are than straight lines (basis points, 13000 = 1.3, until a maps provider gives road times; speed is
    * fares.citySpeedKmph), and how late a stop may be before the route board calls it late. An employed driver's shift
@@ -175,6 +181,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   taxModesUnregistered: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
   fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
   slots: { holdMinutes: 10, horizonDays: 14 },
+  receiver: { notices: true, noticeFromMinute: 420, windowMinutes: 60, maxAttempts: 3 },
   routing: { serviceMinutes: 5, roadFactorBp: 13_000, lateGraceMinutes: 15, maxShiftMinutes: 600 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
@@ -237,6 +244,9 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'fares.citySpeedKmph': { min: 5, max: 80 },
   'slots.holdMinutes': { min: 1, max: 60 },
   'slots.horizonDays': { min: 1, max: 60 },
+  'receiver.noticeFromMinute': { min: 0, max: 1439 },
+  'receiver.windowMinutes': { min: 15, max: 240 },
+  'receiver.maxAttempts': { min: 1, max: 5 },
   'routing.serviceMinutes': { min: 0, max: 120 },
   'routing.roadFactorBp': { min: 10_000, max: 30_000 },
   'routing.lateGraceMinutes': { min: 0, max: 240 },

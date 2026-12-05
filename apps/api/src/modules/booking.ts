@@ -23,6 +23,7 @@ import { FinanceService, onlineReceivedPaise } from './finance';
 import { Notifier } from './notify';
 import { OrdersService } from './orders';
 import { SettingsService } from './settings';
+import { ENDED_TRIP_STATUSES } from '../domain/trip-state';
 
 /** Booking sign-in codes are kept apart from driver and supplier login codes (same purpose, own reference). */
 const BOOKING_OTP_REF = 'booking';
@@ -414,7 +415,7 @@ export class BookingService {
       where: { id, customerId: party.id },
       select: {
         orderNo: true, status: true, pricePaise: true, taxMode: true, paymentMode: true, pickupState: true,
-        trips: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, tripNo: true, customerPricePaise: true, invoice: true, cashCollection: { select: { amountPaise: true, collectedAt: true } } } },
+        trips: { where: { status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, tripNo: true, customerPricePaise: true, invoice: true, cashCollection: { select: { amountPaise: true, collectedAt: true } } } },
       },
     });
     if (!order) throw notFound('Order');

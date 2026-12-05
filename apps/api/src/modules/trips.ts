@@ -12,7 +12,7 @@ import { AppConfig, CONFIG } from '../config';
 import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
 import { arrivalProblem } from '../domain/safeguards';
 import { ScanStage, missingAt } from '../domain/parcels';
-import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, nextStatuses } from '../domain/trip-state';
+import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, ENDED_TRIP_STATUSES, nextStatuses } from '../domain/trip-state';
 import { renderMessage } from '../messaging/templates';
 import { lockRoute, shareLeavingHire } from './route-hire';
 import { OtpService } from './auth';
@@ -446,9 +446,30 @@ export class TripsService {
       data.lrIssuedAt = new Date();
     }
     if (to === 'CANCELLED') data.trackingExpiresAt = new Date();
+    // The receiver's link still shows the new slot for a day after a missed delivery is booked again (L36).
+    if (to === 'REBOOKED') data.trackingExpiresAt = new Date(Date.now() + 24 * 3_600_000);
     await this.move(tx, trip, to, actorId, ev, data);
     if (to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
     if (to === 'CANCELLED') await this.reopenOrder(tx, trip, onRoute, actorId);
+    if (to === 'REBOOKED') await this.rebookOrder(tx, trip, onRoute, actorId);
+  }
+
+  /**
+   * A missed delivery booked in another slot (PRD RTS-9): the order is open for a new route, one attempt more. The goods
+   * go back to the hub with the van, so the parcels are scanned again at the next loading. The route keeps the stop as
+   * failed; a fixed route hire is shared over its other trips, so the supplier is still paid the route's price.
+   */
+  private async rebookOrder(tx: Tx, trip: Pick<Trip, 'id' | 'orderId'>, { routeId, hirePricePaise }: Pick<Trip, 'routeId' | 'hirePricePaise'>, actorId: string | null) {
+    const order = await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN', routeId: null, attempts: { increment: 1 } }, select: { orderNo: true } });
+    await tx.parcel.updateMany({ where: { orderId: trip.orderId }, data: { loadedAt: null, loadedById: null, droppedAt: null, droppedById: null } });
+    if (!routeId) return;
+    const route = await tx.route.findUniqueOrThrow({ where: { id: routeId }, select: { hirePricePaise: true } });
+    if (route.hirePricePaise == null) return;
+    // With no other trip to carry it, the hire stays on this one for staff to settle by hand (a known gap).
+    if (!(await tx.trip.count({ where: { routeId, status: { notIn: ENDED_TRIP_STATUSES }, settlement: { is: null } } }))) return;
+    await shareLeavingHire(tx, routeId, hirePricePaise, actorId, `${order.orderNo}'s delivery was booked again`);
+    // Its share now sits with the route's other trips; this attempt is never settled on its own.
+    await tx.trip.updateMany({ where: { id: trip.id, settlement: { is: null } }, data: { hirePricePaise: 0, earningRuleId: null } });
   }
 
   /** A cancelled trip's order is open again, and off the route it was a stop of (PRD RTS-6: then it can go elsewhere). */
@@ -543,10 +564,16 @@ export class TripsService {
     return { sent: true, to: `******${to.slice(-4)}`, ...(devCode ? { devCode } : {}) };
   }
 
-  /** Who confirms the handover with a code: the consignee, or the sender when the goods came back (L21). */
+  /**
+   * Who confirms the handover with a code: the consignee, or the sender when the goods came back (L21). A reverse pickup
+   * is handed over at the hub, so its code goes to the hub's contact (review of L36).
+   */
   private async podPhone(trip: Trip): Promise<string | null> {
-    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { consigneePhone: true, customer: { select: { phone: true } } } });
-    return trip.returnToSender ? order.customer.phone : order.consigneePhone;
+    const order = await this.prisma.order.findUniqueOrThrow({
+      where: { id: trip.orderId }, select: { consigneePhone: true, toHub: true, hub: { select: { contactPhone: true } }, customer: { select: { phone: true } } },
+    });
+    if (trip.returnToSender) return order.customer.phone;
+    return order.toHub ? (order.hub?.contactPhone ?? order.customer.phone) : order.consigneePhone;
   }
 
   async submitPod(id: string, dto: PodDto, user: AuthUser) {

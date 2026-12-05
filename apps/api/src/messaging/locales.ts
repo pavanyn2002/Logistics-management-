@@ -46,6 +46,9 @@ const hi: Record<TranslatedKind, LocalText> = {
   TERMS_CHANGED: { title: 'आपकी शर्तें बदल रही हैं', render: (p) => `आपकी पार्टनर शर्तें ${p.date} को बदलेंगी (संस्करण ${p.version})। क्या बदल रहा है, पढ़ने के लिए ऐप खोलें।` },
   DEACTIVATION_NOTICE: { title: 'आपके खाते के बारे में सूचना', render: (p) => `आपके पार्टनर खाते के बारे में एक सूचना है, जो ${p.date} से लागू होगी। कारण पढ़ने और अपील करने के लिए ऐप खोलें${p.contact ? `; साइन इन न हो पाए तो ${p.contact} पर कॉल करें` : ''}।` },
   APPEAL_DECIDED: { title: 'आपकी अपील पर फ़ैसला', render: () => 'आपकी अपील पर फ़ैसला हो गया है। फ़ैसला पढ़ने के लिए ऐप खोलें।' },
+  DELIVERY_WINDOW: { title: 'आज डिलीवरी', render: (p) => `${p.store} से आपका ऑर्डर ${p.orderNo} आज ${p.window} के बीच पहुंचेगा। ड्राइवर के लिए निर्देश छोड़ें या स्लॉट बदलें: ${p.trackUrl}` },
+  DELIVERY_NEXT: { title: 'अगला नंबर आपका है', render: (p) => `अगला नंबर आपका है: ऑर्डर ${p.orderNo} लेकर ड्राइवर लगभग ${p.minutes} मिनट में पहुंचेगा। ट्रैक करें: ${p.trackUrl}` },
+  DELIVERY_MISSED: { title: 'हम आप तक नहीं पहुंच सके', render: (p) => `आज ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी। सामान हमारे पास सुरक्षित है: यहां डिलीवरी का दूसरा स्लॉट चुनें: ${p.trackUrl}` },
 };
 
 const kn: Record<TranslatedKind, LocalText> = {
@@ -82,6 +85,9 @@ const kn: Record<TranslatedKind, LocalText> = {
   TERMS_CHANGED: { title: 'ನಿಮ್ಮ ನಿಯಮಗಳು ಬದಲಾಗುತ್ತಿವೆ', render: (p) => `ನಿಮ್ಮ ಪಾಲುದಾರ ನಿಯಮಗಳು ${p.date} ರಂದು ಬದಲಾಗುತ್ತವೆ (ಆವೃತ್ತಿ ${p.version}). ಏನು ಬದಲಾಗುತ್ತದೆ ಎಂದು ಓದಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ.` },
   DEACTIVATION_NOTICE: { title: 'ನಿಮ್ಮ ಖಾತೆಯ ಕುರಿತು ಸೂಚನೆ', render: (p) => `ನಿಮ್ಮ ಪಾಲುದಾರ ಖಾತೆಯ ಕುರಿತು ಒಂದು ಸೂಚನೆ ಇದೆ, ${p.date} ರಿಂದ ಜಾರಿಗೆ ಬರುತ್ತದೆ. ಕಾರಣಗಳನ್ನು ಓದಲು ಮತ್ತು ಮೇಲ್ಮನವಿ ಸಲ್ಲಿಸಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ${p.contact ? `; ಸೈನ್ ಇನ್ ಆಗದಿದ್ದರೆ ${p.contact} ಗೆ ಕರೆ ಮಾಡಿ` : ''}.` },
   APPEAL_DECIDED: { title: 'ನಿಮ್ಮ ಮೇಲ್ಮನವಿ ನಿರ್ಧಾರವಾಗಿದೆ', render: () => 'ನಿಮ್ಮ ಮೇಲ್ಮನವಿಯ ಕುರಿತು ನಿರ್ಧಾರವಾಗಿದೆ. ನಿರ್ಧಾರ ಓದಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ.' },
+  DELIVERY_WINDOW: { title: 'ಇಂದು ಡೆಲಿವರಿ', render: (p) => `${p.store} ನಿಂದ ನಿಮ್ಮ ಆರ್ಡರ್ ${p.orderNo} ಇಂದು ${p.window} ನಡುವೆ ತಲುಪುತ್ತದೆ. ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ ಅಥವಾ ಸ್ಲಾಟ್ ಬದಲಾಯಿಸಿ: ${p.trackUrl}` },
+  DELIVERY_NEXT: { title: 'ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು', render: (p) => `ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು: ಆರ್ಡರ್ ${p.orderNo} ಹೊತ್ತ ಚಾಲಕರು ಸುಮಾರು ${p.minutes} ನಿಮಿಷಗಳಲ್ಲಿ ತಲುಪುತ್ತಾರೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ: ${p.trackUrl}` },
+  DELIVERY_MISSED: { title: 'ನಿಮ್ಮನ್ನು ತಲುಪಲಾಗಲಿಲ್ಲ', render: (p) => `ಇಂದು ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ. ಸರಕು ನಮ್ಮ ಬಳಿ ಸುರಕ್ಷಿತವಾಗಿದೆ: ಡೆಲಿವರಿಗೆ ಬೇರೆ ಸ್ಲಾಟ್ ಇಲ್ಲಿ ಆಯ್ಕೆಮಾಡಿ: ${p.trackUrl}` },
 };
 
 export const LOCALES = { hi, kn } as const;

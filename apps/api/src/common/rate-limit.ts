@@ -13,9 +13,10 @@ export interface RateLimitSpec {
   windowSec: number;
   /**
    * What to count against: the client IP (default), the logged-in user (falls back to IP when not logged in),
-   * or the value of a request body field such as the phone number.
+   * the value of a request body field such as the phone number, or of a path parameter such as a tracking link's token
+   * (so receivers behind one mobile network's address are counted apart).
    */
-  by?: 'ip' | 'user' | 'body';
+  by?: 'ip' | 'user' | 'body' | 'param';
   field?: string;
   /** With by: 'body' — count per (field value, client address) pair instead of per field value alone. */
   perIp?: boolean;
@@ -127,6 +128,11 @@ export class RateLimitGuard implements CanActivate {
         // A phone number counts as itself however it is written ("+91 98…", "098…"), or reformatting escapes the limit.
         const value = spec.field === 'phone' ? (normalisePhone(raw) ?? raw.trim().toLowerCase()) : raw.trim().toLowerCase();
         subject = spec.perIp ? `${value}|${ip}` : value;
+      }
+      if (spec.by === 'param') {
+        const raw = (req.params as Record<string, string | undefined> | undefined)?.[spec.field ?? ''];
+        if (!raw) continue;
+        subject = `param:${raw.slice(0, 120)}`;
       }
       const { count, ttlSec } = await this.limiter.hit(`${spec.name}:${subject}`, spec.windowSec);
       if (spec.name === 'global') {

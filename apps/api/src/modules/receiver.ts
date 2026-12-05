@@ -1,0 +1,342 @@
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Logger, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import { Role, Trip, TripStatus } from '@prisma/client';
+import { IsString, Matches, MaxLength } from 'class-validator';
+import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
+import { DomainError, notFound } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { RateLimit } from '../common/rate-limit';
+import { AppConfig, CONFIG } from '../config';
+import {
+  NOTE_OPEN, cleanNote, deliveryWindow, dropsBefore, minuteOfDay, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowText,
+} from '../domain/receiver';
+import { localDate } from '../domain/slots';
+import { Notifier } from './notify';
+import { RoutePlanningService } from './route-planning';
+import { SettingsService } from './settings';
+import { CURRENT_SLOT, SLOT_ID, SLOT_ID_MESSAGE, SlotsService, bookedSlotView } from './slots';
+import { TripsService } from './trips';
+
+const TICK_MS = 60_000;
+/** Trips told the window on the day: the route is out or about to be, and the goods have not reached the drop. */
+const BEFORE_DROP: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'];
+/** Trips whose receiver may be told "you are next": the goods are on the van. */
+const ON_THE_WAY: TripStatus[] = ['LOADED', 'IN_TRANSIT'];
+/** Trips a receiver's notices are about, per tick. */
+const BATCH = 200;
+
+class NoteDto {
+  @IsString() @MaxLength(400) text: string;
+}
+
+class SlotChoiceDto {
+  @Matches(SLOT_ID, { message: SLOT_ID_MESSAGE }) slotId: string;
+}
+
+type LinkTrip = Trip & {
+  order: {
+    id: string; orderNo: string; hubId: string | null; toHub: boolean; attempts: number; receiverNote: string | null; receiverNoteAt: Date | null;
+    slotBookings: { templateId: string; date: string; startsAt: Date; endsAt: Date }[];
+  };
+};
+
+/**
+ * The receiver's day (PRD RTS-8, RTS-9, SLT-4; task L36): the delivery window messaged on the day, "you are next" from
+ * the route's progress, instructions for the driver, and from the tracking link a slot change before the route leaves
+ * or another slot after a missed delivery. Staff may book a missed delivery again too.
+ */
+@Injectable()
+export class ReceiverService {
+  private readonly logger = new Logger('Receiver');
+  private ticking = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly notifier: Notifier,
+    private readonly trips: TripsService,
+    private readonly slots: SlotsService,
+    private readonly planning: RoutePlanningService,
+    @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  @Interval(TICK_MS)
+  async scheduledTick() {
+    if (process.env.NODE_ENV === 'test' || this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.tick();
+    } catch (err) {
+      this.logger.error(`Receiver notices failed: ${(err as Error).message}`);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /** Sends the day's window messages and "you are next" messages that are due. Each goes once per trip. */
+  async tick(now = new Date()): Promise<{ window: number; next: number }> {
+    const { receiver } = await this.settings.get();
+    // Every message carries the tracking link; without a public address there is nothing to send.
+    if (!receiver.notices || !this.config.publicBaseUrl) return { window: 0, next: 0 };
+    const window = minuteOfDay(now) >= receiver.noticeFromMinute ? await this.windowNotices(now, receiver.windowMinutes) : 0;
+    return { window, next: await this.nextNotices(now) };
+  }
+
+  private trackUrl(token: string) {
+    return `${this.config.publicBaseUrl}/track/${token}`;
+  }
+
+  /** Whom a receiver's notice goes to: deliveries from a hub on today's assigned routes, with a receiver's number. */
+  private noticeWhere(now: Date, statuses: TripStatus[]) {
+    return {
+      status: { in: statuses }, route: { date: localDate(now), status: 'ASSIGNED' as const },
+      order: { consigneePhone: { not: null }, toHub: false, hubId: { not: null } },
+    };
+  }
+
+  private async windowNotices(now: Date, windowMinutes: number): Promise<number> {
+    const due = await this.prisma.trip.findMany({
+      where: { ...this.noticeWhere(now, BEFORE_DROP), windowNoticeAt: null },
+      select: {
+        id: true, routeId: true, orderId: true, trackingToken: true,
+        order: { select: { orderNo: true, consigneePhone: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
+      },
+      take: BATCH,
+    });
+    let sent = 0;
+    for (const t of due) {
+      // Claimed first, so two ticks never message one receiver twice.
+      const claimed = await this.prisma.trip.updateMany({ where: { id: t.id, windowNoticeAt: null }, data: { windowNoticeAt: now } });
+      if (claimed.count !== 1) continue;
+      const stop = await this.prisma.routeStop.findFirst({ where: { routeId: t.routeId!, orderId: t.orderId, kind: 'DROP' }, select: { plannedAt: true } });
+      const slot = t.order.slotBookings[0];
+      const w = deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, windowMinutes);
+      if (!w) continue;
+      const ok = await this.notifier.send('DELIVERY_WINDOW', t.order.consigneePhone!, {
+        orderNo: t.order.orderNo, store: t.order.customer.name, window: windowText(w), trackUrl: this.trackUrl(t.trackingToken),
+      }, { type: 'TRIP', id: t.id });
+      if (ok) sent++;
+    }
+    return sent;
+  }
+
+  /** "You are next": the receiver of the next drop of each route on the road, once its arrival can be estimated. */
+  private async nextNotices(now: Date): Promise<number> {
+    const waiting = await this.prisma.trip.findMany({
+      where: { ...this.noticeWhere(now, ON_THE_WAY), nextNoticeAt: null },
+      select: { id: true, routeId: true, orderId: true, trackingToken: true, order: { select: { orderNo: true, consigneePhone: true } } },
+      take: BATCH,
+    });
+    let sent = 0;
+    for (const routeId of new Set(waiting.map((t) => t.routeId!))) {
+      const route = await this.planning.progress(routeId, now);
+      if (!route) continue;
+      const next = route.detail[nextDropIndex(route.detail)];
+      const trip = next && waiting.find((t) => t.routeId === routeId && t.orderId === next.orderId);
+      if (!trip || !next.etaAt) continue;
+      const claimed = await this.prisma.trip.updateMany({ where: { id: trip.id, nextNoticeAt: null }, data: { nextNoticeAt: now } });
+      if (claimed.count !== 1) continue;
+      const ok = await this.notifier.send('DELIVERY_NEXT', trip.order.consigneePhone!, {
+        orderNo: trip.order.orderNo, minutes: String(minutesUntil(next.etaAt, now)), trackUrl: this.trackUrl(trip.trackingToken),
+      }, { type: 'TRIP', id: trip.id });
+      if (ok) sent++;
+    }
+    return sent;
+  }
+
+  /**
+   * After a delivery is held, the receiver is asked to choose another slot by the link, when the order may be booked
+   * again. Never throws: the failed delivery stands either way.
+   */
+  async missedDelivery(tripId: string): Promise<void> {
+    try {
+      const { receiver } = await this.settings.get();
+      if (!this.config.publicBaseUrl) return;
+      const trip = await this.prisma.trip.findUnique({
+        where: { id: tripId },
+        select: { id: true, status: true, trackingToken: true, order: { select: { orderNo: true, consigneePhone: true, hubId: true, toHub: true, attempts: true } } },
+      });
+      if (!trip?.order.consigneePhone || rebookProblem(trip, trip.order, receiver.maxAttempts)) return;
+      await this.notifier.send('DELIVERY_MISSED', trip.order.consigneePhone, { orderNo: trip.order.orderNo, trackUrl: this.trackUrl(trip.trackingToken) }, { type: 'TRIP', id: trip.id });
+    } catch (err) {
+      this.logger.warn(`The missed-delivery message for trip ${tripId} was not sent: ${(err as Error).message}`);
+    }
+  }
+
+  // ---- the tracking link ----
+
+  private async linkTrip(token: string): Promise<LinkTrip> {
+    const trip = await this.prisma.trip.findUnique({
+      where: { trackingToken: token },
+      include: { order: { select: { id: true, orderNo: true, hubId: true, toHub: true, attempts: true, receiverNote: true, receiverNoteAt: true, slotBookings: CURRENT_SLOT } } },
+    });
+    if (!trip || (trip.trackingExpiresAt && trip.trackingExpiresAt < new Date())) throw notFound('Tracking link');
+    return trip;
+  }
+
+  /**
+   * Whether the receiver may move the delivery to another slot: before the route leaves and the slot's cut-off (an order
+   * with no slot, before the route's start), and not once an advance was paid on the trip (review of L36), which only
+   * staff can unwind.
+   */
+  private async canChangeSlot(trip: LinkTrip, db: Pick<PrismaService, 'advance' | 'route'> = this.prisma): Promise<boolean> {
+    if (trip.status !== 'ASSIGNED' || !trip.routeId || !trip.order.hubId || trip.order.toHub) return false;
+    if (await db.advance.count({ where: { tripId: trip.id } })) return false;
+    const slot = trip.order.slotBookings[0];
+    if (slot) return !(await this.slots.pastCutoff(slot));
+    const route = await db.route.findUniqueOrThrow({ where: { id: trip.routeId }, select: { startsAt: true } });
+    return route.startsAt > new Date();
+  }
+
+  /** What the receiver's link shows of the delivery: the window, how near it is, the note, and what they may change. */
+  async delivery(token: string, now = new Date()) {
+    const trip = await this.linkTrip(token);
+    const { receiver } = await this.settings.get();
+    const slot = trip.order.slotBookings[0];
+    const stop = trip.routeId ? await this.prisma.routeStop.findFirst({ where: { routeId: trip.routeId, orderId: trip.orderId, kind: 'DROP' }, select: { plannedAt: true } }) : null;
+    const window = trip.order.toHub ? null : deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, receiver.windowMinutes);
+    let ahead: { dropsBefore: number; etaAt: Date | null } | null = null;
+    if (trip.routeId && ON_THE_WAY.includes(trip.status)) {
+      const route = await this.planning.progress(trip.routeId, now);
+      const index = route ? route.detail.findIndex((s) => s.orderId === trip.orderId && s.kind === 'DROP') : -1;
+      if (route && index >= 0) ahead = { dropsBefore: dropsBefore(route.detail, index), etaAt: route.detail[index].etaAt };
+    }
+    return {
+      orderNo: trip.order.orderNo, status: trip.status, reversePickup: trip.order.toHub,
+      attempt: trip.order.attempts, maxAttempts: receiver.maxAttempts,
+      window: window ? { from: window.from, to: window.to, text: windowText(window) } : null,
+      slot: slot ? bookedSlotView(slot) : null,
+      dropsBefore: ahead?.dropsBefore ?? null, etaAt: ahead?.etaAt ?? null,
+      note: trip.order.receiverNote ? { text: trip.order.receiverNote, at: trip.order.receiverNoteAt } : null,
+      canNote: (NOTE_OPEN as readonly string[]).includes(trip.status),
+      canChangeSlot: await this.canChangeSlot(trip),
+      canRebook: rebookProblem(trip, trip.order, receiver.maxAttempts) === null,
+    };
+  }
+
+  /** The receiver's instructions for the driver (where to leave it, a landmark); the latest replaces the last. */
+  async leaveNote(token: string, dto: NoteDto) {
+    const trip = await this.linkTrip(token);
+    if (!(NOTE_OPEN as readonly string[]).includes(trip.status)) throw new DomainError('NOTE_CLOSED', 'The delivery is over: a note can no longer reach the driver', 409);
+    const problem = receiverNoteProblem(dto.text);
+    if (problem) throw new DomainError('BAD_NOTE', problem, 400);
+    await this.prisma.order.update({ where: { id: trip.orderId }, data: { receiverNote: cleanNote(dto.text), receiverNoteAt: new Date() } });
+    return this.delivery(token);
+  }
+
+  /** The slots the receiver may choose from, when they may change it or book a missed delivery again. */
+  async slotsFor(token: string) {
+    const view = await this.delivery(token);
+    const trip = await this.linkTrip(token);
+    if (!(view.canChangeSlot || view.canRebook) || !trip.order.hubId) return { items: [] };
+    const current = view.slot?.slotId;
+    return { items: (await this.slots.openAt(trip.order.hubId)).filter((s) => s.slotId !== current) };
+  }
+
+  /**
+   * The receiver chooses another slot: before the route leaves, the order comes off it (its trip is cancelled) and moves
+   * to the slot; after a missed delivery, the delivery is booked in it.
+   */
+  async chooseSlot(token: string, dto: SlotChoiceDto) {
+    const trip = await this.linkTrip(token);
+    if (trip.status === 'HELD') {
+      await this.rebook(trip.id, dto.slotId, 'receiver', null);
+      return this.delivery(token);
+    }
+    if (!(await this.canChangeSlot(trip))) {
+      throw new DomainError('SLOT_LOCKED', 'The delivery can no longer move: it is past the slot\'s cut-off or on its way. Call the sender to change it.', 409);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      // The guarded step refuses if the driver started meanwhile; the order is then off the route and open again.
+      await this.trips.step(tx, trip, 'CANCELLED', null, { note: 'The receiver moved the delivery to another slot' });
+      // Re-checked once the route is locked: an advance paid meanwhile keeps the trip (review of L36).
+      if (await tx.advance.count({ where: { tripId: trip.id } })) {
+        throw new DomainError('SLOT_LOCKED', 'The delivery can no longer move from here. Call the sender to change it.', 409);
+      }
+      // The receiver keeps the link for a day, to see the new slot.
+      await tx.trip.update({ where: { id: trip.id }, data: { trackingExpiresAt: new Date(Date.now() + 24 * 3_600_000) } });
+      await this.slots.rebookIn(tx, trip.orderId, dto.slotId, 'receiver');
+    });
+    return this.delivery(token);
+  }
+
+  /**
+   * Books a held delivery in another slot (PRD RTS-9): this attempt ends as REBOOKED and the order waits, open, for a
+   * route in the new slot. Refused once the order has had its attempts, or when an advance was paid on the trip.
+   */
+  async rebook(tripId: string, slotId: string, by: 'receiver' | 'staff', actorId: string | null) {
+    const { receiver } = await this.settings.get();
+    await this.prisma.$transaction(async (tx) => {
+      const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId } });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { hubId: true, toHub: true, attempts: true } });
+      const problem = rebookProblem(trip, order, receiver.maxAttempts);
+      if (problem) throw new DomainError(problem.code, problem.message, 409);
+      if (await tx.advance.count({ where: { tripId } })) {
+        throw new DomainError('ADVANCE_ON_TRIP', 'An advance was paid on this trip: send the goods back, or settle the trip by hand first', 409);
+      }
+      // The fare taken in cash stays with this trip; the next one would ask for it again (review of L36).
+      if (await tx.cashCollection.count({ where: { tripId } })) {
+        throw new DomainError('FARE_TAKEN_ON_TRIP', 'The fare was paid in cash on this trip: send the goods back, or arrange the next delivery by hand', 409);
+      }
+      const note = by === 'receiver' ? 'The receiver chose another slot for the missed delivery' : 'Staff booked the missed delivery in another slot';
+      await this.trips.step(tx, trip, 'REBOOKED', actorId, { note });
+      await this.slots.rebookIn(tx, trip.orderId, slotId, by);
+    });
+    return this.prisma.trip.findUniqueOrThrow({ where: { id: tripId }, select: { id: true, tripNo: true, status: true, orderId: true } });
+  }
+
+  /** The slots staff may book a held delivery in. */
+  async staffSlots(tripId: string) {
+    const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { order: { select: { hubId: true } } } });
+    if (!trip) throw notFound('Trip');
+    return { items: trip.order.hubId ? await this.slots.openAt(trip.order.hubId) : [] };
+  }
+}
+
+@Controller()
+export class ReceiverController {
+  constructor(private readonly receiver: ReceiverService) {}
+
+  @Public()
+  @Get('public/track/:token/delivery')
+  @RateLimit({ name: 'public-delivery', limit: 20, windowSec: 60, by: 'param', field: 'token' }, { name: 'public-delivery-ip', limit: 300, windowSec: 60 })
+  delivery(@Param('token') token: string) {
+    return this.receiver.delivery(token);
+  }
+
+  @Public()
+  @Post('public/track/:token/instructions')
+  @HttpCode(200)
+  @RateLimit({ name: 'public-note', limit: 10, windowSec: 600, by: 'param', field: 'token' }, { name: 'public-note-ip', limit: 100, windowSec: 600 })
+  leaveNote(@Param('token') token: string, @Body() dto: NoteDto) {
+    return this.receiver.leaveNote(token, dto);
+  }
+
+  @Public()
+  @Get('public/track/:token/slots')
+  @RateLimit({ name: 'public-slots', limit: 20, windowSec: 60, by: 'param', field: 'token' }, { name: 'public-slots-ip', limit: 300, windowSec: 60 })
+  slots(@Param('token') token: string) {
+    return this.receiver.slotsFor(token);
+  }
+
+  @Public()
+  @Post('public/track/:token/slot')
+  @HttpCode(200)
+  @RateLimit({ name: 'public-slot', limit: 5, windowSec: 600, by: 'param', field: 'token' }, { name: 'public-slot-ip', limit: 60, windowSec: 600 })
+  chooseSlot(@Param('token') token: string, @Body() dto: SlotChoiceDto) {
+    return this.receiver.chooseSlot(token, dto);
+  }
+
+  @Get('trips/:id/rebook-slots')
+  @Roles(Role.ADMIN, Role.OPS)
+  staffSlots(@Param('id', ParseUUIDPipe) id: string) {
+    return this.receiver.staffSlots(id);
+  }
+
+  @Post('trips/:id/rebook')
+  @HttpCode(200)
+  @Roles(Role.ADMIN, Role.OPS)
+  rebook(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SlotChoiceDto, @CurrentUser() user: AuthUser) {
+    return this.receiver.rebook(id, dto.slotId, 'staff', user.id);
+  }
+}

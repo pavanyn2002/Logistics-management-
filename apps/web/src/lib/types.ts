@@ -205,6 +205,13 @@ export interface Order {
   dropCity: string;
   dropState: string;
   consigneePhone: string | null;
+  /** What the receiver asked the driver, from the tracking link (L36). */
+  receiverNote?: string | null;
+  /** A reverse pickup brought to the hub (L36). */
+  toHub?: boolean;
+  /** The hub the order ships from; null for a door-to-door order. */
+  hubId?: string | null;
+  attempts?: number;
   material: string;
   weightKg: number;
   packages: number | null;
@@ -297,10 +304,10 @@ export interface SupplierFleet {
 export type TripStatus =
   | 'ASSIGNED' | 'AT_PICKUP' | 'LOADED' | 'IN_TRANSIT' | 'AT_DROP' | 'UNLOADED'
   | 'HELD' | 'RETURNING' | 'RETURNED'
-  | 'POD_SUBMITTED' | 'POD_VERIFIED' | 'SETTLED' | 'CLOSED' | 'CANCELLED';
+  | 'POD_SUBMITTED' | 'POD_VERIFIED' | 'SETTLED' | 'CLOSED' | 'CANCELLED' | 'REBOOKED';
 
 export const TRIP_STATUSES: TripStatus[] = [
-  'ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED', 'CANCELLED',
+  'ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED', 'CANCELLED', 'REBOOKED',
 ];
 export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED'];
 /** Where the driver's position is checked against the site before the step is accepted (L21). */
@@ -529,6 +536,26 @@ export interface PublicTrack {
   /** The goods went back to the sender (task L21). */
   returned?: boolean;
 }
+
+/** The receiver's view of the delivery behind a tracking link (task L36). */
+export interface TrackDelivery {
+  orderNo: string;
+  status: TripStatus;
+  reversePickup: boolean;
+  attempt: number;
+  maxAttempts: number;
+  window: { from: string; to: string; text: string } | null;
+  slot: { slotId: string; date: string; from: string; to: string; startsAt: string; endsAt: string } | null;
+  dropsBefore: number | null;
+  etaAt: string | null;
+  note: { text: string; at: string } | null;
+  canNote: boolean;
+  canChangeSlot: boolean;
+  canRebook: boolean;
+}
+
+/** A slot the receiver may choose. */
+export interface OpenSlot { slotId: string; date: string; from: string; to: string; startsAt: string; endsAt: string }
 
 export interface Dashboard {
   tripsByStatus: Partial<Record<TripStatus, number>>;

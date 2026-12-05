@@ -31,6 +31,8 @@ export const TRIP_TRANSITIONS: Record<TripStatus, Transition[]> = {
   HELD: [
     { to: 'IN_TRANSIT', by: ['OPS'] },
     { to: 'RETURNING', by: ['SYSTEM'] },
+    // Booked in another slot (PRD RTS-9), through the rebooking endpoints: this attempt ends, the order waits for a route.
+    { to: 'REBOOKED', by: ['SYSTEM'] },
   ],
   RETURNING: [{ to: 'RETURNED', by: ['DRIVER', 'OPS'] }],
   RETURNED: [{ to: 'POD_SUBMITTED', by: ['SYSTEM'] }],
@@ -43,7 +45,14 @@ export const TRIP_TRANSITIONS: Record<TripStatus, Transition[]> = {
   SETTLED: [{ to: 'CLOSED', by: ['SYSTEM'] }],
   CLOSED: [],
   CANCELLED: [],
+  REBOOKED: [],
 };
+
+/**
+ * Trips that are no longer the order's attempt: cancelled, or a missed delivery booked in another slot. Looking for an
+ * order's live trip leaves both out; a route's own trips keep a rebooked one, as its failed stop.
+ */
+export const ENDED_TRIP_STATUSES: TripStatus[] = ['CANCELLED', 'REBOOKED'];
 
 export const ACTIVE_TRIP_STATUSES: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED'];
 export const ON_ROAD_STATUSES: TripStatus[] = ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'HELD', 'RETURNING'];

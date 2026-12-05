@@ -47,7 +47,7 @@ const ORDER = {
   pickup: PLACE('Jayanagar store', '9th Main, Jayanagar', '560011', 12.93, 77.58), drop: PLACE('Asha', '12, 4th Cross, BTM 2nd Stage', '560076', 12.91, 77.61),
   material: 'Groceries', weightKg: 12, packages: 2, volumeL: null, vehicleType: 'THREE_WHEELER', reportingAt: '2026-12-08T04:30:00.000Z', expectedDeliveryAt: '2026-12-08T06:30:00.000Z',
   trip: { tripNo: 'TRP/2026-27/000456', status: 'ASSIGNED', lrNumber: null, trackingUrl: 'https://logistics.example.in/track/Xy7…', pickupCode: null },
-  codPaise: 149950, fareAtDrop: false, cod: null,
+  codPaise: 149950, fareAtDrop: false, toHub: false, attempts: 1, cod: null,
   createdAt: '2026-12-06T10:15:00.000Z', updatedAt: '2026-12-08T03:55:00.000Z',
 };
 const REMITTANCE = {
@@ -97,6 +97,7 @@ const PLATFORM_ORDER_SCHEMA = obj({
   material: str(), weightKg: int(), packages: nullable(int()), volumeL: nullable(int()), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: nullable(str(undefined, { format: 'date-time' })),
   trip: nullable(obj({ tripNo: str(), status: str(), lrNumber: nullable(str()), trackingUrl: nullable(str()), pickupCode: nullable(str('The handover code, while the vehicle is on its way to or at the pickup.')) })),
   codPaise: int('Cash on delivery the driver takes for you at the drop, in paise; 0 for none.'), fareAtDrop: bool('The receiver pays the fare at the drop.'),
+  toHub: bool('A reverse pickup: collected at the drop address sent and brought to the hub.'), attempts: int('Delivery attempts made or booked: 2 after a missed delivery is booked in another slot.'),
   cod: nullable(obj({ amountPaise: int(), mode: str('CASH or UPI'), collectedAt: str(undefined, { format: 'date-time' }), remittanceNo: nullable(str('The statement it was paid on to you in, once drafted.')) })),
   createdAt: str(undefined, { format: 'date-time' }), updatedAt: str(undefined, { format: 'date-time' }),
 });
@@ -119,6 +120,7 @@ const ORDER_CREATE_SCHEMA = obj({
   distanceKm: int(), notes: str(), helpers: int(undefined, { minimum: 0, maximum: 6 }), quoteId: str(undefined, { format: 'uuid' }),
   codPaise: int("Cash on delivery: the goods' value the driver takes from the receiver for you, in paise, up to the operator's limit.", { minimum: 0 }),
   fareAtDrop: bool('The receiver pays the fare at the drop, in cash or by UPI.'),
+  toHub: bool('A reverse pickup (a return or exchange): with hubCode, the goods are collected at the drop address sent and brought to the hub; the slot is when they are collected. No codPaise or fareAtDrop.'),
 }, ['externalRef', 'serviceType', 'dropName', 'dropAddress', 'dropCity', 'dropState', 'material', 'weightKg', 'vehicleType', 'reportingAt']);
 
 const op = (summary: string, extra: Obj) => ({ summary, security: [{ apiKey: [] }], ...extra });

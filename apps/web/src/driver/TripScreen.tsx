@@ -580,6 +580,11 @@ export function TripScreen() {
         </div>
         <Place title={t('pickup')} name={o.pickupName} address={o.pickupAddress} city={o.pickupCity} lat={o.pickupLat} lng={o.pickupLng} />
         <Place title={`${t('drop')} · ${t('consignee')}`} name={o.dropName} address={o.dropAddress} city={o.dropCity} phone={o.consigneePhone} lat={o.dropLat} lng={o.dropLng} />
+        {o.receiverNote && (
+          <p className="small" data-testid="receiver-note">
+            <strong>{t('receiverNote')}:</strong> {o.receiverNote}
+          </p>
+        )}
         <dl className="kv">
           <div>
             <dt>{t('material')}</dt>

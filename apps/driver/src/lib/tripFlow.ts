@@ -4,7 +4,7 @@
  */
 export type TripStatus =
   | 'ASSIGNED' | 'AT_PICKUP' | 'LOADED' | 'IN_TRANSIT' | 'AT_DROP' | 'UNLOADED' | 'HELD' | 'RETURNING' | 'RETURNED'
-  | 'POD_SUBMITTED' | 'POD_VERIFIED' | 'SETTLED' | 'CLOSED' | 'CANCELLED';
+  | 'POD_SUBMITTED' | 'POD_VERIFIED' | 'SETTLED' | 'CLOSED' | 'CANCELLED' | 'REBOOKED';
 
 export type StepKind =
   /** A plain transition. */

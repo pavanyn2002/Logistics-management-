@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { headlineStatus, receiverCanMessage, trackSteps } from './trackView';
+import { headlineStatus, nearness, noteReady, receiverCanMessage, slotLabel, trackSteps } from './trackView';
 
 /** The tracking page after a failed delivery (task L21). */
 describe('tracking page view', () => {
@@ -20,5 +20,25 @@ describe('tracking page view', () => {
   it('lets the receiver message the driver only while the goods are on the way or held', () => {
     expect(['ASSIGNED', 'AT_PICKUP', 'UNLOADED', 'RETURNING', 'CANCELLED'].some((s) => receiverCanMessage(s as never))).toBe(false);
     expect(['LOADED', 'IN_TRANSIT', 'AT_DROP', 'HELD'].every((s) => receiverCanMessage(s as never))).toBe(true);
+  });
+});
+
+/** The receiver's day on the tracking page (task L36). */
+describe('the receiver on the tracking page', () => {
+  it('says they are next or how many deliveries are before theirs, only while the goods are on the way', () => {
+    expect(nearness({ status: 'IN_TRANSIT', dropsBefore: 0 })).toEqual({ key: 'trNextUp' });
+    expect(nearness({ status: 'LOADED', dropsBefore: 3 })).toEqual({ key: 'trAhead', n: 3 });
+    expect(nearness({ status: 'AT_DROP', dropsBefore: 0 })).toBeNull();
+    expect(nearness({ status: 'IN_TRANSIT', dropsBefore: null })).toBeNull();
+  });
+
+  it('names a slot by its day in India time and its hours', () => {
+    expect(slotLabel({ date: '2026-12-08', from: '10:00', to: '12:00' }, 'en')).toBe('Tue, 8 Dec, 10:00–12:00');
+  });
+
+  it('sends a note of 2 to 300 characters', () => {
+    expect(noteReady(' x ')).toBe(false);
+    expect(noteReady('By the gate')).toBe(true);
+    expect(noteReady('x'.repeat(301))).toBe(false);
   });
 });

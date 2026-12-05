@@ -20,7 +20,7 @@ interface Trip {
   status: TripStatus;
   pickupCode?: { required: boolean; attemptsLeft: number };
   returnToSender?: boolean;
-  order: { orderNo: string; material: string; weightKg: number; packages: number | null; pickupName: string; pickupAddress: string; pickupLat: number | null; pickupLng: number | null; dropName: string; dropAddress: string; dropLat: number | null; dropLng: number | null };
+  order: { orderNo: string; material: string; weightKg: number; packages: number | null; pickupName: string; pickupAddress: string; pickupLat: number | null; pickupLng: number | null; dropName: string; dropAddress: string; dropLat: number | null; dropLng: number | null; receiverNote?: string | null };
 }
 interface Presets { presets: { code: string; text: string }[] }
 
@@ -242,6 +242,7 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
           <Text style={s.muted}>{t('trip.drop')}</Text>
           <Text style={s.strong}>{trip.order.dropName}</Text>
           <Text style={s.text}>{trip.order.dropAddress}</Text>
+          {trip.order.receiverNote ? <Text style={s.text} testID="receiver-note">{t('trip.receiverNote')}: {trip.order.receiverNote}</Text> : null}
           <Button kind="secondary" label={t('trip.navigate')} onPress={() => Linking.openURL(mapsUrl(trip.order.dropLat, trip.order.dropLng, trip.order.dropAddress))} />
         </Card>
         <Text style={s.muted}>{t('trip.material')}: {trip.order.material}, {trip.order.weightKg} kg{trip.order.packages ? `, ${trip.order.packages}` : ''}</Text>

@@ -14,13 +14,14 @@ import { BOOKING_EXTRA_LINES, fareOnlyPaise } from '../domain/booking-rules';
 import { FAIL_REASONS, FailReasonCode, failNeedsWait, failReasonProblem, returnChargePaise, supplierReturnPaise } from '../domain/safeguards';
 import { PINCODE } from '../domain/service-area';
 import { MessageSide, PRESETS, PRESET_TEXTS, SIDE_NAMES, canSend, driverAudience, messagingOpen } from '../domain/trip-messages';
-import { actorFor } from '../domain/trip-state';
+import { actorFor, ENDED_TRIP_STATUSES } from '../domain/trip-state';
 import { bookingAccount } from './booking-account';
 import { CitiesService } from './cities';
 import { FaresService } from './fares';
 import { FinanceService } from './finance';
 import { Notifier } from './notify';
 import { PushService } from './push';
+import { ReceiverService } from './receiver';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
@@ -99,6 +100,7 @@ export class TripSafeguardsService {
     private readonly push: PushService,
     private readonly realtime: RealtimeService,
     private readonly settings: SettingsService,
+    private readonly receiver: ReceiverService,
   ) {}
 
   // ---- failed delivery (TRP-14) ----
@@ -150,6 +152,8 @@ export class TripSafeguardsService {
       return to === 'RETURNING' ? this.chargeReturn(tx, trip, user) : null;
     });
     await this.tellCustomerOfFailure(trip, to, returnCharge?.customerPaise ?? 0);
+    // The receiver may choose another slot by the link (RTS-9, L36).
+    if (to === 'HELD') await this.receiver.missedDelivery(id);
     return { trip: await this.prisma.trip.findUnique({ where: { id } }), returnCharge };
   }
 
@@ -252,7 +256,7 @@ export class TripSafeguardsService {
   /** The customer's own order's current trip. */
   private async customerTrip(orderId: string, user: AuthUser): Promise<Trip> {
     const { party } = await bookingAccount(this.prisma, user.id);
-    const trip = await this.prisma.trip.findFirst({ where: { orderId, order: { customerId: party.id }, status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' } });
+    const trip = await this.prisma.trip.findFirst({ where: { orderId, order: { customerId: party.id }, status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' } });
     if (!trip) throw notFound('Trip');
     return trip;
   }
@@ -376,7 +380,7 @@ export class TripSafeguardsService {
     await this.prisma.$transaction(async (tx) => {
       // Taken with the dispatch lock, so a driver accepting an offer at the old fare cannot land in between.
       await lockOrder(tx, orderId);
-      const current = await tx.trip.findFirst({ where: { orderId, status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+      const current = await tx.trip.findFirst({ where: { orderId, status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, select: { id: true } });
       if ((current?.id ?? null) !== change.tripId) throw conflict('DROP_CHANGE_STALE', 'The trip changed since this price was given; ask for it again');
       const claimed = await tx.dropChange.updateMany({ where: { id: changeId, status: 'PROPOSED' }, data: { status: 'ACCEPTED', acceptedById: user.id, acceptedAt: new Date(), acceptedNote: dto.note ?? null } });
       if (claimed.count !== 1) throw conflict('DROP_CHANGE_CLOSED', 'This drop change was replaced or already accepted');
@@ -448,7 +452,7 @@ export class TripSafeguardsService {
   /** The order's live trip, if any, when its drop may still change; refuses otherwise. */
   private async changeableTrip(order: Order): Promise<Trip | null> {
     if (!['OPEN', 'ASSIGNED', 'IN_PROGRESS'].includes(order.status)) throw new DomainError('DROP_LOCKED', `The order is ${order.status}`, 409);
-    const trip = await this.prisma.trip.findFirst({ where: { orderId: order.id, status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, include: { carrierBooking: { select: { id: true } }, cashCollection: { select: { id: true } } } });
+    const trip = await this.prisma.trip.findFirst({ where: { orderId: order.id, status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, include: { carrierBooking: { select: { id: true } }, cashCollection: { select: { id: true } } } });
     if (!trip) return null;
     if (trip.carrierBooking || !trip.driverId) throw new DomainError('CARRIER_TRIP', 'This order is with a carrier; call us to change the drop', 409);
     if (!DROP_CHANGEABLE.includes(trip.status)) throw new DomainError('DROP_LOCKED', 'The vehicle has reached the drop; the drop can no longer change', 409);

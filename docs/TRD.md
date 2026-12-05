@@ -600,6 +600,22 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
   last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
   still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
+- **The receiver's day (task L36).** `ReceiverService` ticks each minute (not in tests, which call `tick(now)`): from
+  `receiver.noticeFromMinute` (India time) on a route's day it sends `DELIVERY_WINDOW` (the slot, else
+  `receiver.windowMinutes` around the planned arrival) to each delivery from a hub on an assigned route, and
+  `DELIVERY_NEXT` to the next drop's receiver once `RoutePlanningService.progress` estimates it; `Trip.windowNoticeAt`
+  and `nextNoticeAt` are claimed by a guarded update so each goes once. The tracking link adds
+  `GET public/track/:token/delivery` (window, drops before, estimate, note, what may change), `POST .../instructions`
+  (`Order.receiverNote`, 2 to 300 plain characters), `GET .../slots` and `POST .../slot`: before the route leaves and the
+  slot's cut-off the trip is cancelled off the route and the order moved (`SlotsService.rebookIn`); a held delivery is
+  booked again. Writes are limited per link token (`RateLimit` `by: 'param'`) and per address. A held trip moves to
+  `REBOOKED` (system only) by the link or `POST trips/:id/rebook` (ADMIN, OPS): the order is open again with
+  `attempts` + 1, its parcels are scanned afresh, the old stop stays as failed (`claimOrder` refuses the same route), a
+  fixed route hire is shared over the route's other trips and the attempt's hire set to 0. `ENDED_TRIP_STATUSES`
+  (cancelled, rebooked) are left out wherever the order's live trip is looked up. `DELIVERY_MISSED` asks the receiver to
+  choose a slot after a hold while attempts are left (`receiver.maxAttempts`, default 3). Reverse pickups:
+  `Order.toHub` with a hub code swaps the ends (collected at the address sent, dropped at the hub), refuses COD and
+  fare at the drop, and `loadsAtHub` keeps it out of the hub's loading at the route's start.
 - **Cash on delivery (task L35).** `Order.codPaise` (the goods' value, capped by `cash.codMaxPaise`) and
   `Order.fareAtDrop` (forces `paymentMode` CASH). `CodCollection` (one per order and trip: amount, `mode` CASH or UPI,
   `reference`, `outstandingPaise` still on the driver, `remittanceId`) and `CashCollection.mode`/`reference` for fares.

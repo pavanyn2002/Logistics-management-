@@ -91,7 +91,7 @@ const PLATFORM_ORDER_SELECT = {
   pickupName: true, pickupAddress: true, pickupCity: true, pickupState: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropCity: true, dropState: true, dropPincode: true, dropLat: true, dropLng: true,
   material: true, weightKg: true, packages: true, volumeL: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
-  externalRequestHash: true, createdAt: true, updatedAt: true, codPaise: true, fareAtDrop: true,
+  externalRequestHash: true, createdAt: true, updatedAt: true, codPaise: true, fareAtDrop: true, toHub: true, attempts: true,
   codCollection: { select: { amountPaise: true, mode: true, collectedAt: true, remittance: { select: { remittanceNo: true, status: true } } } },
   hub: { select: { code: true } },
   slotBookings: CURRENT_SLOT,
@@ -144,6 +144,8 @@ export interface PlatformOrderView {
   /** Cash on delivery taken for the merchant at the drop (PRD BKG-13), and whether the receiver pays the fare there. */
   codPaise: number;
   fareAtDrop: boolean;
+  toHub: boolean;
+  attempts: number;
   cod: { amountPaise: number; mode: string; collectedAt: Date; remittanceNo: string | null } | null;
   createdAt: Date;
   updatedAt: Date;
@@ -171,7 +173,7 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
           pickupCode: t.pickupCode && (t.status === 'ASSIGNED' || t.status === 'AT_PICKUP') ? t.pickupCode.code : null,
         }
       : null,
-    codPaise: o.codPaise, fareAtDrop: o.fareAtDrop,
+    codPaise: o.codPaise, fareAtDrop: o.fareAtDrop, toHub: o.toHub, attempts: o.attempts,
     cod: o.codCollection
       ? {
           amountPaise: o.codCollection.amountPaise, mode: o.codCollection.mode, collectedAt: o.codCollection.collectedAt,

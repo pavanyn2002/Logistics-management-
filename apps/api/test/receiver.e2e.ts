@@ -1,0 +1,284 @@
+import { localDate, weekdayOf } from '../src/domain/slots';
+import { ReceiverService } from '../src/modules/receiver';
+import { Ctx, World, inDays, phone, start, uniq } from './helpers';
+
+/**
+ * The receiver's day (PRD RTS-8, RTS-9, SLT-4; task L36): the window on the day and "you are next", instructions for
+ * the driver, a slot change by the tracking link before the route leaves, another slot after a missed delivery (by the
+ * link or by staff) up to the attempts allowed, and reverse pickups brought to the hub.
+ */
+describe('the receiver\'s day', () => {
+  let ctx: Ctx;
+  let admin: { id: string; token: string };
+  let world: World;
+  let south: { id: string };
+
+  const box = (minLng: number, minLat: number, maxLng: number, maxLat: number) => ({
+    type: 'Polygon',
+    coordinates: [[[minLng, minLat], [maxLng, minLat], [maxLng, maxLat], [minLng, maxLat], [minLng, minLat]]],
+  });
+  const day = (n: number) => localDate(new Date(Date.now() + n * 86_400_000));
+  /** An instant on a day, India time. */
+  const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+05:30`);
+  const A = () => ctx.api(admin.token);
+  const receiver = () => ctx.app.get(ReceiverService);
+  const sentTo = (to: string) => ctx.notifier.sent.filter((m) => m.to === to).map((m) => m.message);
+
+  /** A merchant with a hub and a 10:00 to 12:00 slot on each of the days given (days ahead of today). */
+  async function merchant(days: number[]) {
+    const customer = await world.customer({ stateCode: '29', gstin: '29AAACC1206D1ZM' });
+    const hub = (await A().post('/hubs', {
+      ownerId: customer.id, code: `H${uniq()}`, name: 'Jayanagar store', addressLine: '9th Main, Jayanagar', pincode: '560011', lat: 12.93, lng: 77.58,
+      openingHours: {}, contactPhone: phone(), zoneIds: [south.id],
+    }).expect(201)).body as { id: string; code: string };
+    const slots: Record<number, { id: string; slotId: string }> = {};
+    for (const n of days) {
+      const t = (await A().post(`/hubs/${hub.id}/slot-templates`, { weekday: weekdayOf(day(n)), from: '10:00', to: '12:00', capacity: 5, cutoffMinutes: 60 }).expect(201)).body;
+      slots[n] = { id: t.id, slotId: `${t.id}@${day(n)}` };
+    }
+    return { customer, hub, slots };
+  }
+
+  type Merchant = Awaited<ReturnType<typeof merchant>>;
+
+  function hubOrder(m: Merchant, slotDay: number, over: object = {}) {
+    return A().post('/orders', {
+      customerId: m.customer.id, hubCode: m.hub.code, slotId: m.slots[slotDay].slotId, serviceType: 'CITY_SCHEDULED',
+      dropName: 'Asha', dropAddress: '2nd Stage, BTM', dropCity: 'Bengaluru', dropState: '29', dropPincode: '560076', dropLat: 12.91, dropLng: 77.61,
+      consigneePhone: phone(), material: 'Retail goods', weightKg: 40, packages: 1, vehicleType: 'TRUCK_22FT', reportingAt: inDays(1), pricePaise: 900_00, ...over,
+    });
+  }
+
+  /** A route on the day given with these orders, assigned to a new owner-driver at a fixed hire. */
+  async function route(m: Merchant, n: number, orderIds: string[]) {
+    const r = (await A().post('/routes', { hubId: m.hub.id, date: day(n), from: '08:00', to: '20:00' }).expect(201)).body as { id: string };
+    await A().post(`/routes/${r.id}/orders`, { orderIds }).expect(200);
+    const owner = await world.ownerDriver();
+    const vehicle = await world.vehicle(owner.id);
+    const assigned = (await A().post(`/routes/${r.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 1001_00 }).expect(200)).body as {
+      stops: { kind: string; order: { id: string }; trip: { id: string } | null }[];
+    };
+    const trips = orderIds.map((id) => assigned.stops.find((s) => s.order.id === id && s.kind === 'DROP')!.trip!.id);
+    const tokens = await Promise.all(trips.map(async (id) => (await ctx.prisma.trip.findUniqueOrThrow({ where: { id } })).trackingToken));
+    return { routeId: r.id, trips, tokens, D: ctx.api(await ctx.tokenForParty(owner.id)) };
+  }
+
+  const drive = async (D: ReturnType<Ctx['api']>, tripId: string, to: string[]) => {
+    for (const s of to) await D.post(`/trips/${tripId}/transition`, { to: s }).expect(201);
+  };
+  const missDrop = async (D: ReturnType<Ctx['api']>, tripId: string) => {
+    await drive(D, tripId, ['AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP']);
+    await D.post(`/trips/${tripId}/delivery-failed`, { action: 'HOLD', reason: 'RECEIVER_ABSENT' }).expect(201);
+  };
+  const link = (token: string) => ({
+    get: () => ctx.api().get(`/public/track/${token}/delivery`),
+    slots: () => ctx.api().get(`/public/track/${token}/slots`),
+    choose: (slotId: string) => ctx.api().post(`/public/track/${token}/slot`, { slotId }),
+    note: (text: string) => ctx.api().post(`/public/track/${token}/instructions`, { text }),
+  });
+
+  beforeAll(async () => {
+    process.env.PUBLIC_BASE_URL = 'https://app.test.local';
+    ctx = await start();
+    admin = await ctx.staff('ADMIN');
+    world = new World(ctx, admin.token);
+    await A().put('/settings/serviceTypes', { value: { cityScheduled: true } }).expect(200);
+    await A().put('/settings/safeguards', { value: { failedDeliveryWaitMin: 0 } }).expect(200);
+    const blr = (await A().post('/cities', { code: 'bengaluru', name: 'Bengaluru', stateCode: '29', centreLat: 12.97, centreLng: 77.59 }).expect(201)).body;
+    south = (await A().post(`/cities/${blr.id}/zones`, { name: 'South', geometry: box(77.5, 12.85, 77.7, 12.99), pincodes: ['560011', '560076'] }).expect(201)).body;
+  });
+  afterAll(async () => {
+    delete process.env.PUBLIC_BASE_URL;
+    await ctx.close();
+  });
+
+  it('tells the receiver the window on the day and that they are next, once each; keeps their note for the driver', async () => {
+    const m = await merchant([2]);
+    const o1 = (await hubOrder(m, 2).expect(201)).body;
+    const o2 = (await hubOrder(m, 2).expect(201)).body;
+    const { routeId, trips: [t1, t2], tokens: [k1, k2], D } = await route(m, 2, [o1.id, o2.id]);
+
+    // Before seven in the morning, and on another day, nothing goes.
+    expect(await receiver().tick(at(day(2), '06:59'))).toEqual({ window: 0, next: 0 });
+    expect(await receiver().tick(at(day(1), '09:00'))).toEqual({ window: 0, next: 0 });
+    // Two ticks at once (two API processes) still message each receiver once.
+    const first = await Promise.all([receiver().tick(at(day(2), '07:05')), receiver().tick(at(day(2), '07:05'))]);
+    expect(first.reduce((n, r) => n + r.window, 0)).toBeGreaterThanOrEqual(2);
+    expect(sentTo(o1.consigneePhone)).toEqual([expect.stringContaining(`arrives today, 10:00 am to 12:00 pm. Leave instructions for the driver or change the slot: https://app.test.local/track/${k1}`)]);
+    expect(sentTo(o2.consigneePhone)).toHaveLength(1);
+    await receiver().tick(at(day(2), '07:06'));
+    expect(sentTo(o2.consigneePhone)).toHaveLength(1);
+
+    // On the road: the receiver of the first drop is next; the second is told when its turn comes.
+    for (const t of [t1, t2]) await drive(D, t, ['AT_PICKUP', 'LOADED', 'IN_TRANSIT']);
+    expect((await receiver().tick(at(day(2), '10:00'))).next).toBeGreaterThanOrEqual(1);
+    expect(sentTo(o1.consigneePhone).at(-1)).toMatch(new RegExp(`^You are next: the driver with order ${o1.orderNo} arrives in about \\d+ minutes\\. Track: https://app\\.test\\.local/track/${k1}$`));
+    await receiver().tick(at(day(2), '10:01'));
+    const nextTo = (phone: string) => sentTo(phone).filter((t) => t.startsWith('You are next'));
+    expect(nextTo(o1.consigneePhone)).toHaveLength(1);
+    expect(nextTo(o2.consigneePhone)).toHaveLength(0);
+    expect((await link(k2).get().expect(200)).body).toMatchObject({
+      orderNo: o2.orderNo, status: 'IN_TRANSIT', attempt: 1, maxAttempts: 3, dropsBefore: 1, window: { text: '10:00 am to 12:00 pm' },
+      note: null, canNote: true, canChangeSlot: false, canRebook: false,
+    });
+    await drive(D, t1, ['AT_DROP', 'UNLOADED']);
+    await receiver().tick(at(day(2), '10:30'));
+    expect(sentTo(o2.consigneePhone).at(-1)).toMatch(/^You are next/);
+
+    // A note for the driver: plain and short; the driver sees it on the route.
+    expect((await link(k2).note('x').expect(400)).body.code).toBe('BAD_NOTE');
+    expect((await link(k2).note('Gate \u0007 code').expect(400)).body.code).toBe('BAD_NOTE');
+    const noted = (await link(k2).note('  Leave it with\n the guard ').expect(200)).body;
+    expect(noted.note).toMatchObject({ text: 'Leave it with the guard' });
+    const seen = (await D.get(`/routes/${routeId}`).expect(200)).body.stops.find((s: { kind: string; order: { id: string } }) => s.kind === 'DROP' && s.order.id === o2.id);
+    expect(seen.order.receiverNote).toBe('Leave it with the guard');
+    expect((await A().get(`/routes/${routeId}`).expect(200)).body.stops.find((s: { order: { id: string } }) => s.order.id === o2.id).order.receiverNote).toBe('Leave it with the guard');
+    // Each link may choose a slot a few times in ten minutes, counted apart from other links on the same network.
+    for (let i = 0; i < 5; i++) await link(k2).choose('x').expect(400);
+    await link(k2).choose('x').expect(429);
+    await link(k1).choose('x').expect(400);
+    // Once delivered, a note no longer reaches anyone; an unknown link is not found.
+    expect((await link(k1).note('Ring the bell').expect(409)).body.code).toBe('NOTE_CLOSED');
+    await link('no-such-token').get().expect(404);
+  });
+
+  it('moves the delivery to another slot before the route leaves and before the cut-off, and not after', async () => {
+    const m = await merchant([2, 3]);
+    const o1 = (await hubOrder(m, 2).expect(201)).body;
+    const o2 = (await hubOrder(m, 2).expect(201)).body;
+    const { routeId, trips: [t1, t2], tokens: [k1, k2], D } = await route(m, 2, [o1.id, o2.id]);
+
+    expect((await link(k1).get().expect(200)).body).toMatchObject({ canChangeSlot: true, canRebook: false, slot: { slotId: m.slots[2].slotId } });
+    const choices = (await link(k1).slots().expect(200)).body.items.map((s: { slotId: string }) => s.slotId);
+    expect(choices).toContain(m.slots[3].slotId);
+    expect(choices).not.toContain(m.slots[2].slotId);
+    await link(k1).choose('not-a-slot').expect(400);
+
+    const moved = (await link(k1).choose(m.slots[3].slotId).expect(200)).body;
+    expect(moved).toMatchObject({ status: 'CANCELLED', slot: { slotId: m.slots[3].slotId }, canChangeSlot: false });
+    // The order is open for a route on the new day; the old place is free; the route keeps only the other order.
+    expect(await ctx.prisma.order.findUniqueOrThrow({ where: { id: o1.id } })).toMatchObject({ status: 'OPEN', routeId: null, attempts: 1 });
+    const bookings = await ctx.prisma.slotBooking.findMany({ where: { orderId: o1.id }, orderBy: { createdAt: 'asc' } });
+    expect(bookings.map((b) => [b.date, b.status])).toEqual([[day(2), 'RELEASED'], [day(3), 'CONFIRMED']]);
+    const left = (await A().get(`/routes/${routeId}`).expect(200)).body;
+    expect(left.stops.map((s: { order: { id: string } }) => s.order.id)).not.toContain(o1.id);
+    expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t2 } })).hirePricePaise).toBe(1001_00);
+    expect((await link(k1).choose(m.slots[2].slotId).expect(409)).body.code).toBe('SLOT_LOCKED');
+
+    // Past the slot's cut-off the receiver cannot move it; once on the way, neither.
+    await A().patch(`/slot-templates/${m.slots[2].id}`, { cutoffMinutes: 7 * 1440 }).expect(200);
+    expect((await link(k2).get().expect(200)).body.canChangeSlot).toBe(false);
+    expect((await link(k2).slots().expect(200)).body.items).toEqual([]);
+    expect((await link(k2).choose(m.slots[3].slotId).expect(409)).body.code).toBe('SLOT_LOCKED');
+    await A().patch(`/slot-templates/${m.slots[2].id}`, { cutoffMinutes: 60 }).expect(200);
+    // An advance paid on the trip keeps it: only staff can unwind that.
+    expect((await link(k2).get().expect(200)).body.canChangeSlot).toBe(true);
+    await A().post(`/trips/${t2}/advances`, { amountPaise: 100_00, mode: 'CASH' }).expect(201);
+    expect((await link(k2).get().expect(200)).body.canChangeSlot).toBe(false);
+    expect((await link(k2).choose(m.slots[3].slotId).expect(409)).body.code).toBe('SLOT_LOCKED');
+    await drive(D, t2, ['AT_PICKUP']);
+    expect((await link(k2).choose(m.slots[3].slotId).expect(409)).body.code).toBe('SLOT_LOCKED');
+    void t1;
+  });
+
+  it('lets the receiver move an order with no slot only until its route starts', async () => {
+    const m = await merchant([2, 3]);
+    const o = (await hubOrder(m, 2, { slotId: undefined }).expect(201)).body;
+    const { routeId, tokens: [k] } = await route(m, 2, [o.id]);
+    expect((await link(k).get().expect(200)).body).toMatchObject({ slot: null, canChangeSlot: true });
+    // The route's start has passed (as on the day): the order stays on it.
+    await ctx.prisma.route.update({ where: { id: routeId }, data: { startsAt: new Date(Date.now() - 60_000) } });
+    expect((await link(k).get().expect(200)).body.canChangeSlot).toBe(false);
+    expect((await link(k).choose(m.slots[3].slotId).expect(409)).body.code).toBe('SLOT_LOCKED');
+  });
+
+  it('does not book a missed delivery again when its fare was paid in cash on the trip', async () => {
+    const m = await merchant([2, 3]);
+    const o = (await hubOrder(m, 2, { paymentMode: 'CASH' }).expect(201)).body;
+    const { trips: [t], D } = await route(m, 2, [o.id]);
+    await drive(D, t, ['AT_PICKUP', 'LOADED']);
+    const fare = (await D.get(`/trips/${t}/cash`).expect(200)).body;
+    await D.post(`/trips/${t}/cash`, { amountPaise: fare.toCollectPaise, mode: 'CASH' }).expect(201);
+    await drive(D, t, ['IN_TRANSIT', 'AT_DROP']);
+    await D.post(`/trips/${t}/delivery-failed`, { action: 'HOLD', reason: 'RECEIVER_ABSENT' }).expect(201);
+    expect((await A().post(`/trips/${t}/rebook`, { slotId: m.slots[3].slotId }).expect(409)).body.code).toBe('FARE_TAKEN_ON_TRIP');
+    expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t } })).status).toBe('HELD');
+  });
+
+  it('books a missed delivery in another slot by the link or by staff, keeps the route whole, and stops at the attempts allowed', async () => {
+    const m = await merchant([2, 3, 4]);
+    const o1 = (await hubOrder(m, 2).expect(201)).body;
+    const o2 = (await hubOrder(m, 2).expect(201)).body;
+    const first = await route(m, 2, [o1.id, o2.id]);
+    const [t1, t2] = first.trips;
+    const before = await ctx.prisma.trip.findMany({ where: { id: { in: [t1, t2] } } });
+    const hireTotal = before.reduce((n, t) => n + t.hirePricePaise, 0);
+
+    // Not held yet: nothing to book again.
+    expect((await A().post(`/trips/${t1}/rebook`, { slotId: m.slots[3].slotId }).expect(409)).body.code).toBe('NOT_HELD');
+    await missDrop(first.D, t1);
+    expect(sentTo(o1.consigneePhone).at(-1)).toBe(`We could not deliver order ${o1.orderNo} today. We are holding it: choose another delivery slot here: https://app.test.local/track/${first.tokens[0]}`);
+    expect((await link(first.tokens[0]).get().expect(200)).body).toMatchObject({ status: 'HELD', canRebook: true, canChangeSlot: false, attempt: 1 });
+    expect((await link(first.tokens[0]).slots().expect(200)).body.items.map((s: { slotId: string }) => s.slotId)).toContain(m.slots[3].slotId);
+
+    // Two choices at once: one wins.
+    const both = await Promise.all([link(first.tokens[0]).choose(m.slots[3].slotId), link(first.tokens[0]).choose(m.slots[3].slotId)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await link(first.tokens[0]).get().expect(200)).body).toMatchObject({ status: 'REBOOKED', slot: { slotId: m.slots[3].slotId }, canRebook: false, attempt: 2 });
+    expect(await ctx.prisma.order.findUniqueOrThrow({ where: { id: o1.id } })).toMatchObject({ status: 'OPEN', routeId: null, attempts: 2 });
+    // The route shows the stop as failed; its fixed hire now sits with the other trip.
+    const r1 = (await A().get(`/routes/${first.routeId}`).expect(200)).body;
+    expect(r1.stops.find((s: { kind: string; order: { id: string } }) => s.kind === 'DROP' && s.order.id === o1.id).status).toBe('FAILED');
+    const after = await ctx.prisma.trip.findMany({ where: { id: { in: [t1, t2] } }, orderBy: { tripNo: 'asc' } });
+    expect(after.find((t) => t.id === t1)!.hirePricePaise).toBe(0);
+    expect(after.reduce((n, t) => n + t.hirePricePaise, 0)).toBe(hireTotal);
+    // The order goes on another route, not back on the one it was missed on.
+    expect((await A().post(`/routes/${first.routeId}/orders`, { orderIds: [o1.id] }).expect(409)).body.code).toBe('ORDER_FAILED_ON_ROUTE');
+
+    // Missed again on the next day's route: staff book it this time; a driver may not.
+    const second = await route(m, 3, [o1.id]);
+    await missDrop(second.D, second.trips[0]);
+    expect((await A().get(`/trips/${second.trips[0]}/rebook-slots`).expect(200)).body.items.map((s: { slotId: string }) => s.slotId)).toContain(m.slots[4].slotId);
+    await second.D.post(`/trips/${second.trips[0]}/rebook`, { slotId: m.slots[4].slotId }).expect(403);
+    const ops = await ctx.staff('OPS');
+    expect((await ctx.api(ops.token).post(`/trips/${second.trips[0]}/rebook`, { slotId: m.slots[4].slotId }).expect(200)).body).toMatchObject({ status: 'REBOOKED' });
+    expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: o1.id } })).attempts).toBe(3);
+
+    // The third miss is the last allowed: the receiver is not offered a slot, and the goods go back.
+    const third = await route(m, 4, [o1.id]);
+    const sentBefore = sentTo(o1.consigneePhone).length;
+    await missDrop(third.D, third.trips[0]);
+    expect(sentTo(o1.consigneePhone).slice(sentBefore).some((t) => t.startsWith('We could not deliver'))).toBe(false);
+    expect((await link(third.tokens[0]).get().expect(200)).body).toMatchObject({ canRebook: false, attempt: 3 });
+    expect((await link(third.tokens[0]).choose(m.slots[2].slotId).expect(409)).body.code).toBe('ATTEMPTS_USED');
+    expect((await A().post(`/trips/${third.trips[0]}/rebook`, { slotId: m.slots[2].slotId }).expect(409)).body.code).toBe('ATTEMPTS_USED');
+    await A().post(`/trips/${third.trips[0]}/delivery-failed`, { action: 'RETURN', note: 'Three attempts made' }).expect(201);
+  });
+
+  it('collects a reverse pickup at the address sent and brings it to the hub, with nothing taken at the door', async () => {
+    const m = await merchant([2]);
+    expect((await hubOrder(m, 2, { toHub: true, codPaise: 100_00 }).expect(400)).body.code).toBe('REVERSE_PICKUP_NO_DOOR_PAYMENT');
+    expect((await hubOrder(m, 2, { toHub: true, hubCode: undefined, slotId: undefined, pickupName: 'Asha', pickupAddress: 'BTM', pickupCity: 'Bengaluru', pickupState: '29' }).expect(400)).body.code)
+      .toBe('REVERSE_PICKUP_NEEDS_HUB');
+    const back = (await hubOrder(m, 2, { toHub: true }).expect(201)).body;
+    expect(back).toMatchObject({ toHub: true, pickupName: 'Asha', pickupPincode: '560076', pickupLat: 12.91, dropName: 'Jayanagar store', dropPincode: '560011', dropLat: 12.93 });
+    const out = (await hubOrder(m, 2).expect(201)).body;
+    // On a route the outbound order is loaded at the hub at the start; the return is collected on the way and dropped at the hub.
+    const r = (await A().post('/routes', { hubId: m.hub.id, date: day(2), from: '08:00', to: '20:00' }).expect(201)).body;
+    await A().post(`/routes/${r.id}/orders`, { orderIds: [out.id, back.id] }).expect(200);
+    const stops = (await A().get(`/routes/${r.id}`).expect(200)).body.stops as { kind: string; order: { id: string; toHub: boolean }; window: { from: string | null; to: string | null } }[];
+    expect(stops.map((s) => [s.order.id, s.kind])).toEqual([[out.id, 'PICKUP'], [out.id, 'DROP'], [back.id, 'PICKUP'], [back.id, 'DROP']]);
+    // The return's slot is when it is collected.
+    expect(stops[2].window).toEqual({ from: at(day(2), '10:00').toISOString(), to: at(day(2), '12:00').toISOString() });
+    expect(stops[3].window).toEqual({ from: null, to: null });
+    // Handed over at the hub: the delivery code goes to the hub's contact, not to whoever gave the goods.
+    const owner = await world.ownerDriver();
+    const vehicle = await world.vehicle(owner.id);
+    const assigned = (await A().post(`/routes/${r.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 1001_00 }).expect(200)).body;
+    const tripId = assigned.stops.find((s: { kind: string; order: { id: string } }) => s.order.id === back.id && s.kind === 'DROP').trip.id;
+    const D = ctx.api(await ctx.tokenForParty(owner.id));
+    await drive(D, tripId, ['AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED']);
+    const hub = await ctx.prisma.hub.findUniqueOrThrow({ where: { id: m.hub.id } });
+    expect((await D.post(`/trips/${tripId}/pod/otp`).expect(201)).body.to).toBe(`******${hub.contactPhone!.slice(-4)}`);
+  });
+});

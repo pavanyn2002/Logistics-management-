@@ -236,7 +236,7 @@ export class PartiesService {
         select: {
           orderNo: true, status: true, channel: true, createdAt: true, reportingAt: true, pricePaise: true, paymentMode: true,
           pickupName: true, pickupAddress: true, pickupLat: true, pickupLng: true, dropName: true, dropAddress: true, dropLat: true, dropLng: true,
-          consigneePhone: true, material: true, notes: true,
+          consigneePhone: true, receiverNote: true, material: true, notes: true,
         },
       }),
       this.prisma.cashCollection.findMany({ where: { driverId: id }, select: { amountPaise: true, outstandingPaise: true, collectedAt: true, trip: { select: { tripNo: true } } } }),
@@ -271,7 +271,7 @@ export class PartiesService {
       // Quotes not booked hold where the person was going; booked orders keep the addresses the transport record needs,
       // but lose the receiver's number and free-text notes.
       await tx.quote.deleteMany({ where: { customerId: id, orderId: null } });
-      await tx.order.updateMany({ where: { customerId: id }, data: { consigneePhone: null, notes: null } });
+      await tx.order.updateMany({ where: { customerId: id }, data: { consigneePhone: null, notes: null, receiverNote: null, receiverNoteAt: null } });
       // Hubs keep their address (orders refer to it) but lose the contact person, and close.
       await tx.hub.updateMany({ where: { ownerId: id }, data: { contactName: null, contactPhone: null, active: false } });
       const party = await tx.party.update({

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useUser } from '../auth';
 import { AuthedFile } from '../files';
@@ -6,7 +7,8 @@ import { ApiError, api } from '../lib/api';
 import { CHARGE_KINDS, RE, TRIP_STATUS_LABEL, fmtDateTime, label, localInputToIso, mapsUrl, stateName, textError } from '../lib/format';
 import { bpsToPercent, formatPaise, formatRupees, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
-import { ARRIVAL_STATUSES, type Pnl, type TripDetail as TripDetailData, type TripMessages, type TripStatus } from '../lib/types';
+import { slotLabel } from '../pages/trackView';
+import { ARRIVAL_STATUSES, type OpenSlot, type Pnl, type TripDetail as TripDetailData, type TripMessages, type TripStatus } from '../lib/types';
 import {
   ActionButton, Badge, Button, Card, ConfirmButton, CopyField, Empty, ErrorBanner, Info, Notice, PageHeader, QueryView, SelectField, Table, TextField,
   errs, options, useAction, useForm,
@@ -26,6 +28,46 @@ const NEXT_LABEL: Partial<Record<TripStatus, string>> = {
  * mark it (L21): it asks for a reason, which is kept on the trip.
  */
 const isOverride = (trip: TripDetailData, s: TripStatus) => ARRIVAL_STATUSES.includes(s) || (s === 'LOADED' && !!trip.pickupCode?.required);
+
+/**
+ * Books a held delivery in another slot of its hub (PRD RTS-9; L36): this attempt ends and the order waits for a route
+ * in the new slot. The server refuses once the order has had its attempts.
+ */
+function RebookHeld({ trip }: { trip: TripDetailData }) {
+  const [open, setOpen] = useState(false);
+  const [slotId, setSlotId] = useState('');
+  const slots = useQuery({ queryKey: ['rebook-slots', trip.id], queryFn: () => api.get<{ items: OpenSlot[] }>(`/trips/${trip.id}/rebook-slots`), enabled: open });
+  const book = useAction(() => api.post(`/trips/${trip.id}/rebook`, { slotId }), { success: 'The delivery is booked in the new slot; the order waits for a route', onSuccess: () => setOpen(false) });
+  if (!open) {
+    return (
+      <button type="button" className="btn" onClick={() => setOpen(true)} data-testid="rebook-open">
+        Book another slot
+      </button>
+    );
+  }
+  const items = slots.data?.items ?? [];
+  return (
+    <form
+      noValidate
+      className="inline-form"
+      data-testid="rebook-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (slotId) book.run();
+      }}
+    >
+      <ErrorBanner error={slots.error} />
+      {slots.data && items.length === 0 && <Notice tone="warn">No slot of the hub is free: return the goods or try later.</Notice>}
+      {items.length > 0 && (
+        <SelectField label="Delivery slot" value={slotId} onChange={(e) => setSlotId(e.target.value)} placeholder="Choose a slot" options={items.map((s) => ({ value: s.slotId, label: slotLabel(s, 'en') }))} data-testid="rebook-slot" />
+      )}
+      <ErrorBanner error={book.error} />
+      <Button type="submit" className="btn btn-primary" pending={book.pending} disabled={!slotId} data-testid="rebook-save">
+        Book this slot
+      </Button>
+    </form>
+  );
+}
 
 function StatusActions({ trip }: { trip: TripDetailData }) {
   const user = useUser();
@@ -66,6 +108,7 @@ function StatusActions({ trip }: { trip: TripDetailData }) {
           success="The goods are going back to the sender"
         />
       )}
+      {trip.status === 'HELD' && trip.order.hubId && !trip.order.toHub && <RebookHeld trip={trip} />}
       {trip.status === 'AT_DROP' && (
         <ConfirmButton
           label="Receiver not available: hold"
@@ -696,6 +739,7 @@ export function TripDetail() {
                     <div className="muted small">
                       {o.dropAddress}, {o.dropCity}, {stateName(o.dropState)}
                     </div>
+                    {o.receiverNote && <div className="small" data-testid="trip-receiver-note">Receiver asks: {o.receiverNote}</div>}
                   </Info>
                   <Info label="Load">
                     {o.material}, {o.weightKg.toLocaleString('en-IN')} kg

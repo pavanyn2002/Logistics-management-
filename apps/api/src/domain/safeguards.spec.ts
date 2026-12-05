@@ -139,6 +139,12 @@ describe('failed delivery states (task L21)', () => {
     expect(canTransition('HELD', 'IN_TRANSIT', 'OPS')).toBe(true);
     expect(canTransition('HELD', 'IN_TRANSIT', 'DRIVER')).toBe(false);
     expect(nextStatuses('HELD', 'DRIVER')).toEqual([]);
+    // Booking a missed delivery in another slot (L36) is only done by its endpoints, and ends the attempt.
+    expect(canTransition('HELD', 'REBOOKED', 'SYSTEM')).toBe(true);
+    for (const actor of ['DRIVER', 'OPS'] as const) expect(canTransition('HELD', 'REBOOKED', actor)).toBe(false);
+    for (const s of ['ASSIGNED', 'AT_DROP', 'RETURNING', 'UNLOADED'] as const) expect(canTransition(s, 'REBOOKED', 'SYSTEM')).toBe(false);
+    for (const actor of ['DRIVER', 'OPS', 'SYSTEM'] as const) expect(nextStatuses('REBOOKED', actor)).toEqual([]);
+    expect(ACTIVE_TRIP_STATUSES).not.toContain('REBOOKED');
     expect(canTransition('RETURNING', 'RETURNED', 'DRIVER')).toBe(true);
     expect(canTransition('RETURNING', 'RETURNED', 'OPS')).toBe(true);
     expect(canTransition('RETURNED', 'POD_SUBMITTED', 'DRIVER')).toBe(false);

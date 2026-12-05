@@ -1,0 +1,59 @@
+import { cleanNote, clockText, deliveryWindow, dropsBefore, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowNoticeDue, windowText } from './receiver';
+
+describe('the receiver\'s day', () => {
+  it('tells the slot as the window, or a window around the planned arrival rounded out to five minutes', () => {
+    const slot = { from: new Date('2026-12-08T08:30:00Z'), to: new Date('2026-12-08T10:30:00Z') };
+    expect(deliveryWindow(slot, new Date('2026-12-08T09:00:00Z'), 60)).toEqual(slot);
+    expect(deliveryWindow(null, new Date('2026-12-08T09:07:00Z'), 60)).toEqual({ from: new Date('2026-12-08T08:35:00Z'), to: new Date('2026-12-08T09:40:00Z') });
+    expect(deliveryWindow(null, null, 60)).toBeNull();
+    // 08:30 UTC is 2:00 pm in India.
+    expect(windowText(slot)).toBe('2:00 pm to 4:00 pm');
+    expect(clockText(new Date('2026-12-08T18:30:00Z'))).toBe('12:00 am');
+    expect(clockText(new Date('2026-12-08T06:35:00Z'))).toBe('12:05 pm');
+  });
+
+  it('sends the window message on the route\'s day only, from the hour set (India time)', () => {
+    // 01:30 UTC is 7:00 am in India.
+    expect(windowNoticeDue('2026-12-08', new Date('2026-12-08T01:30:00Z'), 420)).toBe(true);
+    expect(windowNoticeDue('2026-12-08', new Date('2026-12-08T01:29:00Z'), 420)).toBe(false);
+    expect(windowNoticeDue('2026-12-09', new Date('2026-12-08T01:30:00Z'), 420)).toBe(false);
+    // 19:00 UTC on the 7th is already the 8th in India.
+    expect(windowNoticeDue('2026-12-08', new Date('2026-12-07T19:00:00Z'), 0)).toBe(true);
+  });
+
+  it('finds the next drop and counts the drops before a stop, leaving out those made or failed', () => {
+    const stops = [
+      { kind: 'PICKUP' as const, status: 'DONE' as const },
+      { kind: 'DROP' as const, status: 'DONE' as const },
+      { kind: 'DROP' as const, status: 'FAILED' as const },
+      { kind: 'PICKUP' as const, status: 'PENDING' as const },
+      { kind: 'DROP' as const, status: 'PENDING' as const },
+      { kind: 'DROP' as const, status: 'PENDING' as const },
+    ];
+    expect(nextDropIndex(stops)).toBe(4);
+    expect(dropsBefore(stops, 5)).toBe(1);
+    expect(dropsBefore(stops, 4)).toBe(0);
+    expect(nextDropIndex(stops.slice(0, 3))).toBe(-1);
+    expect(minutesUntil(new Date('2026-12-08T09:10:30Z'), new Date('2026-12-08T09:00:00Z'))).toBe(11);
+    expect(minutesUntil(new Date('2026-12-08T08:59:00Z'), new Date('2026-12-08T09:00:00Z'))).toBe(1);
+  });
+
+  it('keeps a receiver\'s note as plain, short text', () => {
+    expect(receiverNoteProblem('  Leave it with the guard  ')).toBeNull();
+    expect(cleanNote('  Leave it\n with   the guard ')).toBe('Leave it with the guard');
+    expect(receiverNoteProblem('x')).toMatch(/few words/);
+    expect(receiverNoteProblem('x'.repeat(301))).toMatch(/300/);
+    expect(receiverNoteProblem('Gate \u0007 code')).toMatch(/characters/);
+    expect(receiverNoteProblem('ಗೇಟ್ ಬಳಿ ಇಡಿ')).toBeNull();
+  });
+
+  it('books a missed delivery again only when held, from a hub, with attempts left', () => {
+    const order = { hubId: 'h', toHub: false, attempts: 1 };
+    expect(rebookProblem({ status: 'HELD' }, order, 3)).toBeNull();
+    expect(rebookProblem({ status: 'HELD' }, { ...order, attempts: 2 }, 3)).toBeNull();
+    expect(rebookProblem({ status: 'AT_DROP' }, order, 3)?.code).toBe('NOT_HELD');
+    expect(rebookProblem({ status: 'HELD' }, { ...order, hubId: null }, 3)?.code).toBe('REBOOK_NEEDS_HUB');
+    expect(rebookProblem({ status: 'HELD' }, { ...order, toHub: true }, 3)?.code).toBe('REBOOK_NEEDS_HUB');
+    expect(rebookProblem({ status: 'HELD' }, { ...order, attempts: 3 }, 3)).toEqual({ code: 'ATTEMPTS_USED', message: expect.stringMatching(/3 delivery attempts/) });
+  });
+});

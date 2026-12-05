@@ -712,6 +712,13 @@ model Order {
   codPaise            Int                 @default(0)
   /// The receiver pays the fare at the drop, in cash or by UPI (PRD BKG-14); only with paymentMode CASH.
   fareAtDrop          Boolean             @default(false)
+  /// A reverse pickup (PRD RTS-9): collected from the address in the pickup fields and brought to the hub (`hubId`).
+  toHub               Boolean             @default(false)
+  /// Delivery attempts made or booked: 1 for the first; each booking in another slot after a failed drop adds one.
+  attempts            Int                 @default(1)
+  /// What the receiver asked the driver, from the tracking link (PRD RTS-8): where to leave it, a landmark, a gate.
+  receiverNote        String?
+  receiverNoteAt      DateTime?
   codCollection       CodCollection?
   /// An online order is not dispatched, assigned or handed to a carrier until it is PAID (task L16).
   paymentStatus       OrderPaymentStatus  @default(NOT_DUE)
@@ -1074,6 +1081,8 @@ enum TripStatus {
   RETURNING
   /// Back at the pickup and handed to the sender; proof of the return is then submitted like a POD.
   RETURNED
+  /// A held delivery booked again in another slot (PRD RTS-9): this attempt ends; the order waits for a new route.
+  REBOOKED
   POD_SUBMITTED
   POD_VERIFIED
   SETTLED
@@ -1109,6 +1118,9 @@ model Trip {
   lrIssuedAt         DateTime?
   trackingToken      String      @unique
   trackingExpiresAt  DateTime?
+  /// When the receiver was told the delivery window on the day, and that they are next (PRD RTS-8): each goes once.
+  windowNoticeAt     DateTime?
+  nextNoticeAt       DateTime?
   ewayRequired       Boolean     @default(false)
   ewayBillNo         String?
   ewayValidUntil     DateTime?

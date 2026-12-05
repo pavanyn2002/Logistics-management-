@@ -20,6 +20,7 @@ import { FinanceService } from './finance';
 import { Notifier } from './notify';
 import { PushService } from './push';
 import { SettingsService } from './settings';
+import { ENDED_TRIP_STATUSES } from '../domain/trip-state';
 
 type Tx = Prisma.TransactionClient;
 const STAFF_DESK: Role[] = [Role.ADMIN, Role.OPS, Role.FINANCE];
@@ -153,7 +154,7 @@ export class HelpdeskService {
     const needsOrder = (ORDER_CATEGORIES as readonly string[]).includes(dto.category);
     if (needsOrder && !dto.orderId) throw new DomainError('ORDER_REQUIRED', 'Choose the booking this is about', 422);
     const order = dto.orderId
-      ? await this.prisma.order.findFirst({ where: { id: dto.orderId, customerId: partyId }, include: { trips: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, include: { pod: true } } } })
+      ? await this.prisma.order.findFirst({ where: { id: dto.orderId, customerId: partyId }, include: { trips: { where: { status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, take: 1, include: { pod: true } } } })
       : null;
     if (dto.orderId && !order) throw notFound('Order');
     const isClaim = (CLAIM_CATEGORIES as readonly string[]).includes(dto.category);
@@ -472,7 +473,7 @@ export class HelpdeskService {
       if (dto.mode === 'CASH') await this.cashCapCheck(tx, t.partyId, amount);
       const recover = dto.recoverPaise ?? 0;
       if (recover > amount) throw new DomainError('BAD_RECOVERY', 'Cannot take back more from the supplier than the claim pays', 422);
-      const trip = await tx.trip.findFirst({ where: { orderId: claim.orderId, status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, include: { settlement: true } });
+      const trip = await tx.trip.findFirst({ where: { orderId: claim.orderId, status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, include: { settlement: true } });
       if (recover > 0) {
         if (!trip) throw new DomainError('NO_TRIP', 'There is no trip to recover from', 422);
         await this.recoverFromSupplier(tx, trip, recover, t.ticketNo, user);
@@ -535,7 +536,7 @@ export class HelpdeskService {
     }
     const order = await this.prisma.order.findUniqueOrThrow({
       where: { id: t.claim.orderId },
-      include: { trips: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1, include: { pod: true, vehicle: { select: { regNo: true } } } } },
+      include: { trips: { where: { status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, take: 1, include: { pod: true, vehicle: { select: { regNo: true } } } } },
     });
     const trip = order.trips[0] ?? null;
     const photos = trip ? await this.prisma.storedFile.count({ where: { tripId: trip.id, mime: { startsWith: 'image/' } } }) : 0;

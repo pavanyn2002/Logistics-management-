@@ -5,6 +5,7 @@ import { fmtAgo, fmtDateTimeIn, mapsUrl } from '../lib/format';
 import { LANGS, LANG_NAMES, LangProvider, isLang, useLang, type Key } from '../lib/i18n';
 import type { PublicTrack, TripMessages, TripStatus } from '../lib/types';
 import { ErrorBanner, Loading, useAction } from '../ui';
+import { TrackDeliveryCard } from './TrackDelivery';
 import { headlineStatus, receiverCanMessage, trackSteps } from './trackView';
 
 const stepKey = (s: TripStatus) => `step_${s}` as Key;
@@ -70,6 +71,7 @@ function TrackPage() {
         </section>
       )}
       {query.data && <TrackBody data={query.data} updatedAt={query.dataUpdatedAt} />}
+      {query.data && <TrackDeliveryCard token={token} />}
       <footer className="track-foot">{t('trRefresh')}</footer>
     </main>
   );
@@ -81,6 +83,8 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
   const times = new Map<TripStatus, string>();
   for (const m of data.milestones) if (m.toStatus && !times.has(m.toStatus)) times.set(m.toStatus, m.createdAt);
   const cancelled = data.status === 'CANCELLED';
+  // This attempt is over: cancelled, or a missed delivery booked in another slot (L36).
+  const ended = cancelled || data.status === 'REBOOKED';
   const STEPS = trackSteps(data.returned);
   // The furthest step that has happened; later steps are still to come.
   let reached = -1;
@@ -96,7 +100,7 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
             <div className="muted small">{t('trTrip')}</div>
             <h1 data-testid="track-trip-no">{data.tripNo}</h1>
           </div>
-          <span className={`badge badge-big ${cancelled ? 'badge-red' : 'badge-blue'}`} data-testid="track-status" data-status={data.status}>
+          <span className={`badge badge-big ${cancelled ? 'badge-red' : ended ? 'badge-amber' : 'badge-blue'}`} data-testid="track-status" data-status={data.status}>
             {t(headlineKey(headlineStatus(data)))}
           </span>
         </div>
@@ -138,7 +142,7 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
         <ol className="stepper">
           {STEPS.map((s, i) => {
             const at = times.get(s);
-            const state = at ? 'done' : i === reached + 1 && !cancelled ? 'next' : 'todo';
+            const state = at ? 'done' : i === reached + 1 && !ended ? 'next' : 'todo';
             return (
               <li key={s} className={`step step-${state}`}>
                 <span className="step-dot" aria-hidden="true" />
@@ -147,7 +151,7 @@ function TrackBody({ data, updatedAt }: { data: PublicTrack; updatedAt: number }
               </li>
             );
           })}
-          {(['HELD', 'RETURNING', 'RETURNED'] as TripStatus[])
+          {(['HELD', 'REBOOKED', 'RETURNING', 'RETURNED'] as TripStatus[])
             .filter((s) => times.has(s))
             .map((s) => (
               <li key={s} className="step step-cancelled" data-testid={`track-step-${s}`}>

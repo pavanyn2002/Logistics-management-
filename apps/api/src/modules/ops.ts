@@ -12,7 +12,7 @@ import { SkipRateLimit } from '../common/rate-limit';
 import { APP_COMMIT, APP_VERSION } from '../common/version';
 import { RedisService } from '../common/redis.service';
 import { CHECKS } from '../domain/compliance';
-import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES } from '../domain/trip-state';
+import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, ENDED_TRIP_STATUSES } from '../domain/trip-state';
 import { Notifier } from './notify';
 import { SettingsService } from './settings';
 
@@ -256,7 +256,7 @@ export class ReportsController {
       this.prisma.alert.count({ where: { status: 'OPEN' } }),
       this.prisma.document.count({ where: { expiresOn: { lte: new Date(now.getTime() + 30 * 86_400_000) }, status: { not: 'REJECTED' } } }),
       this.prisma.document.count({ where: { status: 'UNVERIFIED' } }),
-      this.prisma.trip.aggregate({ where: { createdAt: { gte: monthStart }, status: { not: 'CANCELLED' } }, _sum: { customerPricePaise: true, hirePricePaise: true }, _count: { _all: true } }),
+      this.prisma.trip.aggregate({ where: { createdAt: { gte: monthStart }, status: { notIn: ENDED_TRIP_STATUSES } }, _sum: { customerPricePaise: true, hirePricePaise: true }, _count: { _all: true } }),
       this.prisma.invoice.aggregate({ where: { status: 'ISSUED' }, _sum: { totalPaise: true } }),
       this.prisma.settlement.aggregate({ where: { status: { in: ['DRAFT', 'APPROVED'] }, netPayablePaise: { gt: 0 } }, _sum: { netPayablePaise: true } }),
       this.prisma.trip.count({ where: { createdAt: { gte: monthStart }, complianceOverride: { not: Prisma.AnyNull } } }),

@@ -14,7 +14,7 @@ import { RouteProfile, STALE_SIGNAL_MIN, routeProfile } from '../domain/maps';
 import {
   Blocks, LatLng, Matrix, PlanOrder, PlanProblem, PlanVehicle, SeqStop, UnplannedReason, estimateMatrix, etasFrom, planStopsProblem, replanRoute, timeline,
 } from '../domain/route-plan';
-import { MAX_ROUTE_ORDERS, StopTrip, bodyVolumeL, minutesLate, routeStatus, stopDoneAt, stopStatus } from '../domain/routes';
+import { MAX_ROUTE_ORDERS, StopTrip, bodyVolumeL, loadsAtHub, minutesLate, routeStatus, stopDoneAt, stopStatus } from '../domain/routes';
 import { localDate, localInstant } from '../domain/slots';
 import { PlaceRef } from '../domain/zones';
 import { FleetService } from './fleet';
@@ -110,7 +110,7 @@ class MoveOrderDto {
 
 const PLAN_ORDER = {
   select: {
-    id: true, orderNo: true, status: true, routeId: true, hubId: true, paymentStatus: true, weightKg: true, packages: true, volumeL: true, reportingAt: true, expectedDeliveryAt: true,
+    id: true, orderNo: true, status: true, routeId: true, hubId: true, toHub: true, paymentStatus: true, weightKg: true, packages: true, volumeL: true, reportingAt: true, expectedDeliveryAt: true,
     pickupName: true, pickupPincode: true, pickupLat: true, pickupLng: true, dropName: true, dropAddress: true, dropCity: true, dropPincode: true, dropLat: true, dropLng: true,
     slotBookings: CURRENT_SLOT,
     dispatch: { select: { status: true } }, offers: { where: { status: { in: ['SENT', 'ACCEPTED'] } }, select: { id: true } },
@@ -194,15 +194,16 @@ function buildProblem(hub: PlanHub, orders: PlanOrderRow[], startsAt: Date, ends
   for (const o of orders) {
     const why = mode === 'PLAN' ? unavailable(o, hub.id) : null;
     if (why) { skipped.push({ order: o, reason: 'NOT_AVAILABLE', message: why }); continue; }
-    const fromHub = o.hubId === hub.id;
+    const fromHub = loadsAtHub(o, hub.id);
     if (o.dropLat == null || o.dropLng == null || (!fromHub && (o.pickupLat == null || o.pickupLng == null))) {
       skipped.push({ order: o, reason: 'NO_LOCATION', message: REASON_TEXT.NO_LOCATION });
       continue;
     }
     const slot = o.slotBookings[0];
-    const [from, to] = slot ? [rel(slot.startsAt), rel(slot.endsAt)] : [0, o.expectedDeliveryAt ? rel(o.expectedDeliveryAt) : shiftS];
+    // A reverse pickup's slot is when it is collected: the drop at the hub has no window but the shift.
+    const [from, to] = o.toHub ? [0, shiftS] : slot ? [rel(slot.startsAt), rel(slot.endsAt)] : [0, o.expectedDeliveryAt ? rel(o.expectedDeliveryAt) : shiftS];
     let window: [number, number] = [Math.max(0, from), Math.min(shiftS, to)];
-    let pickupFrom = fromHub ? 0 : Math.max(0, rel(o.reportingAt));
+    let pickupFrom = fromHub ? 0 : Math.max(0, rel(o.reportingAt), o.toHub && slot ? rel(slot.startsAt) : 0);
     if (window[1] < window[0] || pickupFrom > shiftS) {
       if (mode === 'PLAN') {
         skipped.push({ order: o, reason: 'OUTSIDE_SHIFT', message: REASON_TEXT.OUTSIDE_SHIFT });
@@ -353,7 +354,7 @@ export class RoutePlanningService {
       NOT: { dispatch: { is: { status: { in: ['SEARCHING', 'OFFERED'] } } } }, offers: { none: { status: { in: ['SENT', 'ACCEPTED'] } } },
     };
     const select = {
-      id: true, orderNo: true, hubId: true, vehicleType: true, reportingAt: true, packages: true, weightKg: true, volumeL: true, dropName: true, dropCity: true, dropPincode: true,
+      id: true, orderNo: true, hubId: true, toHub: true, vehicleType: true, reportingAt: true, packages: true, weightKg: true, volumeL: true, dropName: true, dropCity: true, dropPincode: true,
       dropLat: true, customer: { select: { id: true, name: true } }, slotBookings: CURRENT_SLOT,
     } satisfies Prisma.OrderSelect;
     const slotted = await this.prisma.order.findMany({
@@ -368,7 +369,7 @@ export class RoutePlanningService {
     });
     const orders = [...slotted, ...unslotted];
     return {
-      items: orders.map(({ slotBookings, dropLat, ...o }) => ({ ...o, fromHub: o.hubId === q.hubId, mapped: dropLat != null, slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null })),
+      items: orders.map(({ slotBookings, dropLat, ...o }) => ({ ...o, fromHub: loadsAtHub(o, q.hubId), mapped: dropLat != null, slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null })),
     };
   }
 
@@ -425,7 +426,7 @@ export class RoutePlanningService {
           endsAt: at(vehicle.window[0] + r.durationS),
           stops: r.stops.map((s) => {
             const o = byId.get(s.orderId)!;
-            const atHub = s.kind === 'PICKUP' && o.hubId === hub.id;
+            const atHub = s.kind === 'PICKUP' && loadsAtHub(o, hub.id);
             const [lat, lng] = atHub ? [hub.lat, hub.lng] : s.kind === 'PICKUP' ? [o.pickupLat!, o.pickupLng!] : [o.dropLat!, o.dropLng!];
             return { orderId: o.id, orderNo: o.orderNo, kind: s.kind, plannedAt: at(s.arrival), place: atHub ? hub.name : s.kind === 'PICKUP' ? o.pickupName : `${o.dropName}, ${o.dropCity}`, lat, lng };
           }),
@@ -611,22 +612,7 @@ export class RoutePlanningService {
     const since = now.getTime() - STALE_SIGNAL_MIN * 60_000;
     const routes = await this.prisma.route.findMany({
       where: { date: q.date, status: { not: 'CANCELLED' }, ...(q.hubId ? { hubId: q.hubId } : {}) },
-      include: {
-        hub: { select: { id: true, code: true, name: true, lat: true, lng: true } },
-        vehicle: { select: { id: true, regNo: true } },
-        driver: { select: { id: true, name: true, phone: true } },
-        stops: {
-          orderBy: { seq: 'asc' },
-          select: { id: true, kind: true, orderId: true, plannedAt: true, order: { select: { orderNo: true, dropName: true, hubId: true, pickupLat: true, pickupLng: true, dropLat: true, dropLng: true } } },
-        },
-        trips: {
-          where: { status: { not: 'CANCELLED' } },
-          select: {
-            orderId: true, status: true, returnToSender: true, lastLocationAt: true, lastLat: true, lastLng: true,
-            events: { where: { type: 'STATE_CHANGE' }, orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } },
-          },
-        },
-      },
+      include: BOARD_INCLUDE,
       orderBy: [{ startsAt: 'asc' }, { routeNo: 'asc' }],
       take: 200,
     });
@@ -637,14 +623,39 @@ export class RoutePlanningService {
       totals: { routes: items.length, drops: sum((i) => i.drops), delivered: sum((i) => i.delivered), failed: sum((i) => i.failed), late: sum((i) => i.late) },
     };
   }
+
+  /** One route as the board shows it, with each stop ahead's expected arrival (for the receiver's "you are next", L36). */
+  async progress(routeId: string, now = new Date()) {
+    const r = await this.prisma.route.findUnique({ where: { id: routeId }, include: BOARD_INCLUDE });
+    if (!r || r.status === 'CANCELLED') return null;
+    return boardRow(r, now, now.getTime() - STALE_SIGNAL_MIN * 60_000, await this.routing());
+  }
 }
+
+/** What the board reads of a route. */
+const BOARD_INCLUDE = {
+  hub: { select: { id: true, code: true, name: true, lat: true, lng: true } },
+  vehicle: { select: { id: true, regNo: true } },
+  driver: { select: { id: true, name: true, phone: true } },
+  stops: {
+    orderBy: { seq: 'asc' },
+    select: { id: true, kind: true, orderId: true, plannedAt: true, order: { select: { orderNo: true, dropName: true, hubId: true, toHub: true, pickupLat: true, pickupLng: true, dropLat: true, dropLng: true } } },
+  },
+  trips: {
+    where: { status: { not: 'CANCELLED' } },
+    select: {
+      orderId: true, status: true, returnToSender: true, lastLocationAt: true, lastLat: true, lastLng: true,
+      events: { where: { type: 'STATE_CHANGE' }, orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } },
+    },
+  },
+} satisfies Prisma.RouteInclude;
 
 interface BoardRoute {
   id: string; routeNo: string; hubId: string; status: RouteStatus; startsAt: Date; endsAt: Date;
   hub: { id: string; code: string; name: string; lat: number; lng: number };
   vehicle: { id: string; regNo: string } | null;
   driver: { id: string; name: string; phone: string | null } | null;
-  stops: { id: string; kind: StopKind; orderId: string; plannedAt: Date | null; order: { orderNo: string; hubId: string | null; pickupLat: number | null; pickupLng: number | null; dropLat: number | null; dropLng: number | null } }[];
+  stops: { id: string; kind: StopKind; orderId: string; plannedAt: Date | null; order: { orderNo: string; hubId: string | null; toHub: boolean; pickupLat: number | null; pickupLng: number | null; dropLat: number | null; dropLng: number | null } }[];
   trips: (StopTrip & { orderId: string; lastLocationAt: Date | null; lastLat: number | null; lastLng: number | null; events: { toStatus: TripStatus | null; createdAt: Date }[] })[];
 }
 
@@ -654,7 +665,8 @@ function boardRow(r: BoardRoute, now: Date, since: number, routing: { lateGraceM
   const tripOf = new Map(r.trips.map((t) => [t.orderId, t]));
   const pointAt = (s: BoardRoute['stops'][number]): LatLng | null => {
     const o = s.order;
-    if (s.kind === 'PICKUP' && o.hubId === r.hubId) return { lat: r.hub.lat, lng: r.hub.lng };
+    // A hub's own order is loaded at the hub; a reverse pickup is collected at its address and brought to the hub.
+    if (s.kind === 'PICKUP' && loadsAtHub(o, r.hubId)) return { lat: r.hub.lat, lng: r.hub.lng };
     const [lat, lng] = s.kind === 'PICKUP' ? [o.pickupLat, o.pickupLng] : [o.dropLat, o.dropLng];
     return lat != null && lng != null ? { lat, lng } : null;
   };
@@ -665,7 +677,7 @@ function boardRow(r: BoardRoute, now: Date, since: number, routing: { lateGraceM
     const finished = status === 'DONE' || status === 'FAILED' || status === 'CANCELLED';
     // A stop not yet driven to is late only once the route is out; a planned route's stops are not "late".
     const late = r.status === 'ASSIGNED' && status !== 'CANCELLED' ? minutesLate(s.plannedAt, finished ? doneAt : null, now, grace) : 0;
-    return { id: s.id, kind: s.kind, orderNo: s.order.orderNo, status, plannedAt: s.plannedAt, doneAt: finished ? doneAt : null, minutesLate: late, etaAt: null as Date | null, expectedLateMinutes: 0 };
+    return { id: s.id, kind: s.kind, orderId: s.orderId, orderNo: s.order.orderNo, status, plannedAt: s.plannedAt, doneAt: finished ? doneAt : null, minutesLate: late, etaAt: null as Date | null, expectedLateMinutes: 0 };
   });
   // Expected arrivals for a route on the road: from the driver's fresh position, else the last stop made, else the hub.
   const ahead = stops.map((_s, i) => i).filter((i) => stops[i].status === 'PLANNED' || stops[i].status === 'PENDING' || stops[i].status === 'ARRIVED');

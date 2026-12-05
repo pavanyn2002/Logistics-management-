@@ -90,6 +90,7 @@ export const TRIP_STATUS_LABEL: Record<TripStatus, string> = {
   SETTLED: 'Settled',
   CLOSED: 'Closed',
   CANCELLED: 'Cancelled',
+  REBOOKED: 'Booked again (missed delivery)',
 };
 
 const LABELS: Record<string, string> = {
@@ -128,7 +129,7 @@ const TONES: Record<string, Tone> = {
   ACTIVE: 'green', VERIFIED: 'green', PAID: 'green', DELIVERED: 'green', CONFIRMED: 'green', ACCEPTED: 'green', RESOLVED: 'green',
   POD_VERIFIED: 'green', SETTLED: 'green', CLOSED: 'grey',
   PENDING: 'amber', UNVERIFIED: 'amber', DRAFT: 'amber', SENT: 'amber', ACKNOWLEDGED: 'amber', WARN: 'amber', POD_SUBMITTED: 'amber', MEDIUM: 'amber', ISSUED: 'amber',
-  HELD: 'amber', RETURNING: 'amber', RETURNED: 'amber',
+  HELD: 'amber', RETURNING: 'amber', RETURNED: 'amber', REBOOKED: 'amber',
   SUSPENDED: 'red', REJECTED: 'red', CANCELLED: 'red', BLOCK: 'red', DECLINED: 'red', HIGH: 'red', CRITICAL: 'critical',
   OPEN: 'blue', ASSIGNED: 'blue', AT_PICKUP: 'blue', LOADED: 'blue', IN_TRANSIT: 'blue', AT_DROP: 'blue', UNLOADED: 'blue', IN_PROGRESS: 'blue', APPROVED: 'blue',
   WITHDRAWN: 'grey', LOW: 'grey',

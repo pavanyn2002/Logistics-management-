@@ -318,3 +318,18 @@ Every error is JSON: `{code, message, details?}`.
 Settings are cached for up to 15 seconds in each API process, so switching the API channel off (or on) takes effect
 within 15 seconds. A key stops working at once when it is revoked, when its client is deactivated, or when the
 customer account it bills is suspended or erased.
+
+## Returns, missed deliveries and the receiver's link (task L36, 6 Dec 2026)
+
+- **Reverse pickups.** Send `toHub: true` with `hubCode` to have the goods collected at the address you send in the drop
+  fields (a return or an exchange) and brought to the hub; the order then shows that address as its pickup and the hub
+  as its drop. The slot is when the goods are collected. `codPaise` and `fareAtDrop` are refused with 400
+  `REVERSE_PICKUP_NO_DOOR_PAYMENT`; without `hubCode`, 400 `REVERSE_PICKUP_NEEDS_HUB`.
+- **The receiver's day.** A receiver whose order ships from your hub on a planned route is messaged the window on the
+  day and again when they are next, with the tracking link. From the link they can leave instructions for the driver,
+  move the delivery to another of the hub's slots before the route leaves and the slot's cut-off, and after a missed
+  delivery choose another slot. Each change reaches you as `order.slot_changed`.
+- **Missed deliveries.** A delivery booked again ends its trip with the status `REBOOKED` (a `trip.status_changed`
+  event); the order is open again and `attempts` (on the order) counts the attempts made or booked. A new trip follows
+  when the order is put on a route in the new slot. After the operator's limit of attempts (three by default) the goods
+  go back to you.

@@ -17,3 +17,18 @@ export function trackSteps(returned: boolean | undefined): TripStatus[] {
 }
 
 export const receiverCanMessage = (status: TripStatus): boolean => RECEIVER_CAN_MESSAGE.includes(status);
+
+/** How near the delivery is, as the receiver reads it (task L36): next, a count before it, or nothing yet. */
+export function nearness(d: { status: TripStatus; dropsBefore: number | null }): { key: 'trNextUp' } | { key: 'trAhead'; n: number } | null {
+  if (d.dropsBefore == null || (d.status !== 'LOADED' && d.status !== 'IN_TRANSIT')) return null;
+  return d.dropsBefore === 0 ? { key: 'trNextUp' } : { key: 'trAhead', n: d.dropsBefore };
+}
+
+/** A slot as the receiver chooses it: "Tue, 8 Dec, 10:00–12:00", the day in India time. */
+export function slotLabel(s: { date: string; from: string; to: string }, lang: string): string {
+  const day = new Intl.DateTimeFormat(`${lang}-IN`, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(`${s.date}T12:00:00+05:30`));
+  return `${day}, ${s.from}–${s.to}`;
+}
+
+/** The receiver's note as the server keeps it, and whether it is long enough to send. */
+export const noteReady = (text: string): boolean => text.trim().length >= 2 && text.trim().length <= 300;

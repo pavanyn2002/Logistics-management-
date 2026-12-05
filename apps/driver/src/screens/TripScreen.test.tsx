@@ -95,6 +95,20 @@ describe('trip screen', () => {
     expect(mockQueue.size).toBe(0);
   });
 
+  it('shows what the receiver asked through the tracking link (L36)', async () => {
+    const asked = trip('IN_TRANSIT');
+    const { api } = fakeApi([{ ...asked, order: { ...asked.order, receiverNote: 'Leave it with the guard' } }], async () => ({}));
+    await show(api);
+    expect(await screen.findByText('The receiver asks: Leave it with the guard')).toBeTruthy();
+  });
+
+  it('shows no instructions when the receiver left none', async () => {
+    const { api } = fakeApi([trip('IN_TRANSIT')], async () => ({}));
+    await show(api);
+    expect(await screen.findByText('Sampige Road')).toBeTruthy();
+    expect(screen.queryByTestId('receiver-note')).toBeNull();
+  });
+
   it('tells the driver a cancelled trip is off and offers no step', async () => {
     const { api } = fakeApi([trip('CANCELLED')], async () => ({}));
     await show(api);

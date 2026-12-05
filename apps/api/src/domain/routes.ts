@@ -16,6 +16,12 @@ export const MAX_ROUTE_ORDERS = 80;
 export const MAX_ROUTE_DAYS_AHEAD = 60;
 
 export type StopKind = 'PICKUP' | 'DROP';
+
+/**
+ * Whether an order's goods are loaded at the route's hub: an order shipped from it, but not a reverse pickup (PRD
+ * RTS-9), which is collected at its address and brought to the hub.
+ */
+export const loadsAtHub = (o: { hubId: string | null; toHub: boolean }, hubId: string): boolean => o.hubId === hubId && !o.toHub;
 /** What is stored on the route; the rest is read from its trips. */
 export type StoredRouteStatus = 'PLANNED' | 'ASSIGNED' | 'CANCELLED';
 export type RouteStatus = StoredRouteStatus | 'IN_PROGRESS' | 'COMPLETED';
@@ -36,9 +42,9 @@ export function shiftOf(from: string, to: string): { ok: true; startMin: number;
   return { ok: true, startMin, endMin };
 }
 
-const PICKUP_DONE: ReadonlySet<TripStatus> = new Set(['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED']);
+const PICKUP_DONE: ReadonlySet<TripStatus> = new Set(['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'REBOOKED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED']);
 const DROP_PENDING: ReadonlySet<TripStatus> = new Set(['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT']);
-const DROP_FAILED: ReadonlySet<TripStatus> = new Set(['HELD', 'RETURNING', 'RETURNED']);
+const DROP_FAILED: ReadonlySet<TripStatus> = new Set(['HELD', 'RETURNING', 'RETURNED', 'REBOOKED']);
 
 /**
  * A stop's status from its order's trip (null before the route is assigned). A drop that failed stays FAILED after
@@ -132,7 +138,7 @@ export function bodyVolumeL(t: { bodyLengthMm: number | null; bodyWidthMm: numbe
 }
 
 /** Trip statuses that mean the drop is behind it: handed over, or failed and held or going back. */
-const DROP_DONE: ReadonlySet<TripStatus> = new Set(['UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED']);
+const DROP_DONE: ReadonlySet<TripStatus> = new Set(['UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'REBOOKED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED']);
 
 /** When a stop was finished, from its trip's status changes (oldest first): a pickup once loaded, a drop once handed over or failed. */
 export function stopDoneAt(kind: StopKind, events: readonly { toStatus: TripStatus | null; createdAt: Date }[]): Date | null {

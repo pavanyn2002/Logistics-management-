@@ -15,7 +15,7 @@ import {
 import type { FareLine } from '../domain/fares';
 import { haversineKm } from '../domain/eway';
 import { LANGUAGES, Language, isLanguage } from '../domain/languages';
-import { actorFor } from '../domain/trip-state';
+import { actorFor, ENDED_TRIP_STATUSES } from '../domain/trip-state';
 import { bookingAccount } from './booking-account';
 import { FinanceService } from './finance';
 import { closeOpenOrder } from './order-close';
@@ -210,7 +210,7 @@ export class BookingRulesService {
   // ---- cancellation (FARE-5, BKG-6) ----
 
   private async liveTrip(db: Tx | PrismaService, orderId: string) {
-    return db.trip.findFirst({ where: { orderId, status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, include: { carrierBooking: { select: { id: true } } } });
+    return db.trip.findFirst({ where: { orderId, status: { notIn: ENDED_TRIP_STATUSES } }, orderBy: { createdAt: 'desc' }, include: { carrierBooking: { select: { id: true } } } });
   }
 
   private stageOf(order: Pick<Order, 'status'>, trip: (Trip & { carrierBooking: { id: string } | null }) | null, grace: number): CancellationStage | 'CARRIER' {

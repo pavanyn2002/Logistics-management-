@@ -94,6 +94,11 @@ export class OrderFieldsDto {
   @IsOptional() @IsInt() @Min(0) @Max(MAX_PAISE) codPaise?: number;
   /** The receiver pays the fare at the drop, in cash or by UPI (PRD BKG-14). The order is then a cash order. */
   @IsOptional() @IsBoolean() fareAtDrop?: boolean;
+  /**
+   * A reverse pickup (PRD RTS-9): with hubCode, the goods are collected at the address sent as the drop (a return, an
+   * exchange) and brought to the hub; the slot is when they are collected. Nothing is taken at the door.
+   */
+  @IsOptional() @IsBoolean() toHub?: boolean;
 }
 
 class CreateOrderDto extends OrderFieldsDto {
@@ -184,8 +189,10 @@ export class OrdersService {
 
     this.fares.checkDistance(dto.distanceKm, { lat: dto.pickupLat, lng: dto.pickupLng }, { lat: dto.dropLat, lng: dto.dropLng });
     const place = await this.sameCity(dto, serviceType);
-    if (hubId && place.cityId && !(await this.hubs.serves(hubId, { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng }))) {
-      throw new DomainError('HUB_DOES_NOT_SERVE', `The hub "${dto.hubCode}" does not deliver to this drop: choose a hub that serves it (GET hubs/lookup)`);
+    // The customer's address: where a hub's order is delivered, or where a reverse pickup is collected.
+    const away = dto.toHub ? { pincode: dto.pickupPincode, lat: dto.pickupLat, lng: dto.pickupLng } : { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng };
+    if (hubId && place.cityId && !(await this.hubs.serves(hubId, away))) {
+      throw new DomainError('HUB_DOES_NOT_SERVE', `The hub "${dto.hubCode}" does not serve this address: choose a hub that serves it (GET hubs/lookup)`);
     }
     const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
     const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
@@ -231,7 +238,7 @@ export class OrdersService {
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
-          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode, codPaise, fareAtDrop: dto.fareAtDrop === true,
+          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode, codPaise, fareAtDrop: dto.fareAtDrop === true, toHub: dto.toHub === true,
           channel: source.channel, serviceType, cityId: place.cityId, hubId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
@@ -250,6 +257,9 @@ export class OrdersService {
    */
   private doorTerms(dto: NewOrderInput, codMaxPaise: number): { paymentMode: OrderPaymentMode; codPaise: number } {
     const codPaise = dto.codPaise ?? 0;
+    if (dto.toHub && (codPaise > 0 || dto.fareAtDrop)) {
+      throw new DomainError('REVERSE_PICKUP_NO_DOOR_PAYMENT', 'Nothing is taken at the door of a reverse pickup: leave out codPaise and fareAtDrop', 400);
+    }
     const problem = codAmountProblem(codPaise, codMaxPaise);
     if (problem) throw new DomainError('COD_TOO_LARGE', problem);
     if (!dto.fareAtDrop) return { paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT, codPaise };
@@ -275,14 +285,29 @@ export class OrdersService {
    * cannot disagree. Returns a new input; the one given is not changed.
    */
   private async withHub(dto: NewOrderInput): Promise<{ dto: NewOrderInput; hubId: string | null }> {
-    if (dto.hubCode == null) return { dto, hubId: null };
+    if (dto.hubCode == null) {
+      if (dto.toHub) throw new DomainError('REVERSE_PICKUP_NEEDS_HUB', 'A reverse pickup is brought to a hub: send hubCode', 400);
+      return { dto, hubId: null };
+    }
     hubOrPickup([dto.pickupName, dto.pickupAddress, dto.pickupCity, dto.pickupState, dto.pickupPincode, dto.pickupLat, dto.pickupLng]);
     const hub = await this.hubs.forOrder(dto.customerId, dto.hubCode, dto.vehicleType);
+    const atHub = { name: hub.name, address: hub.addressLine, city: hub.city.name, state: hub.city.stateCode, pincode: hub.pincode, lat: hub.lat, lng: hub.lng };
+    if (dto.toHub) {
+      // A reverse pickup (L36): collected at the address sent, delivered to the hub.
+      return {
+        hubId: hub.id,
+        dto: {
+          ...dto, pickupName: dto.dropName, pickupAddress: dto.dropAddress, pickupCity: dto.dropCity, pickupState: dto.dropState,
+          pickupPincode: dto.dropPincode, pickupLat: dto.dropLat, pickupLng: dto.dropLng,
+          dropName: atHub.name, dropAddress: atHub.address, dropCity: atHub.city, dropState: atHub.state, dropPincode: atHub.pincode, dropLat: atHub.lat, dropLng: atHub.lng,
+        },
+      };
+    }
     return {
       hubId: hub.id,
       dto: {
-        ...dto, pickupName: hub.name, pickupAddress: hub.addressLine, pickupCity: hub.city.name, pickupState: hub.city.stateCode,
-        pickupPincode: hub.pincode, pickupLat: hub.lat, pickupLng: hub.lng,
+        ...dto, pickupName: atHub.name, pickupAddress: atHub.address, pickupCity: atHub.city, pickupState: atHub.state,
+        pickupPincode: atHub.pincode, pickupLat: atHub.lat, pickupLng: atHub.lng,
       },
     };
   }

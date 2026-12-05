@@ -1,6 +1,6 @@
 import type { TripStatus } from '@prisma/client';
 import { shareOutPaise, splitPaise } from './money';
-import { OrderedStop, minutesLate, peakLoadKg, routeStatus, shiftOf, stopDoneAt, stopOrderProblem, stopStatus } from './routes';
+import { OrderedStop, minutesLate, peakLoadKg, routeStatus, shiftOf, stopDoneAt, stopOrderProblem, stopStatus, loadsAtHub } from './routes';
 
 const trip = (status: TripStatus, returnToSender = false) => ({ status, returnToSender });
 
@@ -36,6 +36,9 @@ describe('a stop reads its status from its order trip', () => {
     expect(stopStatus('DROP', trip('AT_DROP'))).toBe('ARRIVED');
     for (const s of ['UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED'] as const) expect(stopStatus('DROP', trip(s))).toBe('DONE');
     for (const s of ['HELD', 'RETURNING', 'RETURNED'] as const) expect(stopStatus('DROP', trip(s, s !== 'HELD'))).toBe('FAILED');
+    // A missed drop booked in another slot stays failed on this route; its pickup was made (L36).
+    expect(stopStatus('DROP', trip('REBOOKED'))).toBe('FAILED');
+    expect(stopStatus('PICKUP', trip('REBOOKED'))).toBe('DONE');
   });
 
   it('a drop that went back to its hub stays failed after its return is proven', () => {
@@ -142,5 +145,14 @@ describe('the route board', () => {
     expect(minutesLate(at(60), null, at(75), 15)).toBe(0);
     expect(minutesLate(at(60), null, at(100), 15)).toBe(40);
     expect(minutesLate(null, null, at(500), 15)).toBe(0);
+  });
+});
+
+describe("reverse pickups on a hub's routes (L36)", () => {
+  it("loads a hub's own orders at the hub, never a reverse pickup or another hub's order", () => {
+    expect(loadsAtHub({ hubId: 'h1', toHub: false }, 'h1')).toBe(true);
+    expect(loadsAtHub({ hubId: 'h1', toHub: true }, 'h1')).toBe(false);
+    expect(loadsAtHub({ hubId: 'h2', toHub: false }, 'h1')).toBe(false);
+    expect(loadsAtHub({ hubId: null, toHub: false }, 'h1')).toBe(false);
   });
 });
