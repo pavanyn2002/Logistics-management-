@@ -9,8 +9,10 @@ type Tx = Prisma.TransactionClient;
  * credits the booking had settled go back on the account, for the next booking.
  */
 export async function closeOpenOrder(tx: Tx, id: string, userId: string, refused = 'This booking changed meanwhile. Refresh and try again.') {
-  const done = await tx.order.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CANCELLED' } });
+  const done = await tx.order.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CANCELLED', routeId: null } });
   if (done.count !== 1) throw conflict('NOT_CANCELLABLE', refused);
+  // A cancelled order leaves the route it was planned on (an open order is on no assigned route: assigning gives it a trip).
+  await tx.routeStop.deleteMany({ where: { orderId: id, route: { status: 'PLANNED' } } });
   const order = await tx.order.findUniqueOrThrow({ where: { id }, select: { customerId: true, fareLines: true } });
   const settled = settledOnBooking(order.fareLines);
   if (settled !== 0) {

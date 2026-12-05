@@ -21,6 +21,7 @@ import { VoiceController, VoiceService } from './modules/voice';
 import { RealtimeService } from './common/realtime.service';
 import { CitiesController, CitiesService } from './modules/cities';
 import { HubsController, HubsService, PlatformHubsController } from './modules/hubs';
+import { RoutesController, RoutesService } from './modules/routes';
 import { PlatformSlotsController, SlotsController, SlotsService } from './modules/slots';
 import { ConsentTextsController } from './modules/consent-texts';
 import { DocumentsController, FilesController } from './modules/documents';
@@ -74,12 +75,13 @@ import { PaymentsController, PaymentsService } from './modules/payments';
     PlatformHubsController,
     SlotsController,
     PlatformSlotsController,
+    RoutesController,
   ],
   providers: [
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService, HubsService, SlotsService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService, HubsService, SlotsService, RoutesService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

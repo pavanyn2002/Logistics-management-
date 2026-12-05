@@ -507,6 +507,24 @@ async function main() {
       await expectText(staff.getByTestId('order-slot'), '00:00–24:00', 'Order delivery slot');
     });
 
+    await step('staff plan a route at the store for the slot day and put the order on it', async () => {
+      const orderUrl = staff.url();
+      const routeDay = new Date(Date.now() + 2 * 86_400_000 + 5.5 * 3_600_000).toISOString().slice(0, 10);
+      await staff.goto(`${BASE}/routes`);
+      const form = staff.getByTestId('new-route');
+      await form.getByLabel('Hub').selectOption({ label: 'MAIN · Hebbal store' });
+      await form.getByLabel('Day').fill(routeDay);
+      await form.getByRole('button', { name: 'Plan route' }).click();
+      await staff.waitForURL(/\/routes\/[0-9a-f-]{36}$/);
+      const add = staff.getByTestId('route-add-orders');
+      await add.locator('tr', { hasText: 'Depot B, Pune' }).getByRole('checkbox').check();
+      await add.getByRole('button', { name: /to the route/ }).click();
+      await staff.getByTestId('route-stop').nth(1).waitFor();
+      await expectText(staff.getByTestId('stop-status').first(), 'Planned', 'Stop status');
+      await staff.goto(orderUrl);
+      await expectText(staff.getByTestId('order-route'), 'RUT/', 'Order route');
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

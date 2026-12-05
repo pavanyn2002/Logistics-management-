@@ -169,7 +169,8 @@ export class DispatchService {
     if (types.length === 0) return;
     const due: Prisma.OrderWhereInput = {
       // An online booking is looked for a vehicle only once it is paid (task L16).
-      status: 'OPEN', paymentStatus: { not: 'AWAITING' }, serviceType: { in: types }, pickupLat: { not: null }, pickupLng: { not: null },
+      // An order on a route goes with the route's driver (PRD RTS-6), never to the gig search.
+      status: 'OPEN', paymentStatus: { not: 'AWAITING' }, routeId: null, serviceType: { in: types }, pickupLat: { not: null }, pickupLng: { not: null },
       reportingAt: { gte: new Date(now.getTime() - STALE_ORDER_MS), lte: new Date(now.getTime() + s.leadMinutes * 60_000) },
     };
     const orders = await this.prisma.order.findMany({ where: { ...due, dispatch: { is: null } }, select: { id: true }, take: TICK_BATCH });
@@ -223,6 +224,8 @@ export class DispatchService {
     const s = settings.dispatch;
     if (order.status === 'CANCELLED') return { status: 'STOPPED', outcome: 'ORDER_CLOSED' };
     if (order.status !== 'OPEN') return { status: 'ASSIGNED', outcome: 'ASSIGNED_BY_STAFF' };
+    // Put on a route after the search started: the route's driver takes it (bug 236).
+    if (order.routeId) return { status: 'STOPPED', outcome: 'ON_ROUTE' };
     // Carriers only: the search ends at once and the fallback books a carrier.
     if (!s.driversFirst) return { status: 'FAILED', outcome: 'CARRIERS_ONLY' };
     if (order.pickupLat == null || order.pickupLng == null) return { status: 'FAILED', outcome: 'NO_PICKUP_POSITION' };
@@ -439,6 +442,7 @@ export class DispatchService {
       if (!order) throw notFound('Order');
       if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
       if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first; a vehicle is looked for once paid', 409);
+      if (order.routeId) throw new DomainError('ORDER_ON_ROUTE', 'This order is a stop of a route: take it off the route first', 409);
       if (!SAME_CITY.includes(order.serviceType)) throw new DomainError('SAME_CITY_ONLY', 'Auto-dispatch finds drivers for same-city orders only');
       if (order.pickupLat == null || order.pickupLng == null) throw new DomainError('NO_PICKUP_POSITION', 'The order has no pickup position to search around');
       if (order.dispatch && RUNNING.includes(order.dispatch.status)) throw new DomainError('DISPATCH_RUNNING', 'A search is already running for this order', 409);

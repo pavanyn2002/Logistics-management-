@@ -534,6 +534,17 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   move takes the order's slot lock first, re-checks that the order is not yet picked up, releases the old booking and takes the new place
   in one transaction. Storefronts are held to the cut-offs; staff are not, but never above capacity. Settings
   `slots.holdMinutes` (10) and `slots.horizonDays` (14).
+- **Routes and stops (task L29, 5 Dec 2026; PRD RTS-1, RTS-2, RTS-6).** `Route` is one vehicle and driver working a
+  hub's orders on a local date and shift (`startsAt`/`endsAt`), numbered `RUT/<fy>/<n>`; `RouteStop` is a pickup or a
+  drop of one order, in `seq` order. The trip model is kept: assigning a route calls `SourcingService.assign` for each
+  order in one transaction (compliance, vehicle type, cash limit, hire), so each order has its own trip (`Trip.routeId`)
+  with its own proof of delivery, arrival check and failed delivery. A stop's status is read from its order's trip and
+  the route's progress from its stops (`src/domain/routes.ts`); only `PLANNED`, `ASSIGNED` and `CANCELLED` are stored.
+  `Order.routeId` marks an order on a planned or assigned route: single assignment, offers, auto-dispatch and carrier
+  booking refuse it (`ORDER_ON_ROUTE`), and cancelling its trip or the order takes it off. Route changes run under the
+  route's advisory lock (7201), each order under `lockOrder`; the busy check leaves out the route's own trips. A route
+  hire is split over its orders' trips in whole paise; without one, each trip is paid by the earning rule. The driver gets
+  one `ROUTE_ASSIGNED` message. Drivers and suppliers read their own routes only, without prices or receivers' numbers.
 
 ### 16.6 Fares
 

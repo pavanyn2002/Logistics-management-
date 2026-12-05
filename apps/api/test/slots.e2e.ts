@@ -23,6 +23,7 @@ describe('delivery slots', () => {
   const at = (date: string, hhmm: string) => localInstant(date, Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3))).toISOString();
 
   const A = () => ctx.api(admin.token);
+  const dbNow = async () => (await ctx.prisma.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0].now.getTime();
   const code = (r: { body: { code: string } }) => r.body.code;
 
   async function merchant() {
@@ -185,11 +186,14 @@ describe('delivery slots', () => {
       const t = await template(h.id, TOMORROW(), { capacity: 2 });
       const slotId = `${t.id}@${TOMORROW()}`;
       const store = await platformKey(owner.id);
+      // Holds run on the database's clock, which may be a little off this machine's: measure against it.
+      const before = await dbNow();
       const first = (await store.post('/platform/slots/holds', { slotId }).expect(201)).body;
+      const after = await dbNow();
       expect(first).toMatchObject({ slotId, holdId: expect.any(String) });
-      const minutes = (new Date(first.expiresAt).getTime() - Date.now()) / 60_000;
-      expect(minutes).toBeGreaterThan(9);
-      expect(minutes).toBeLessThanOrEqual(10);
+      const expires = new Date(first.expiresAt).getTime();
+      expect(expires).toBeGreaterThanOrEqual(before + 10 * 60_000);
+      expect(expires).toBeLessThanOrEqual(after + 10 * 60_000);
       await store.post('/platform/slots/holds', { slotId }).expect(201);
       expect(code(await store.post('/platform/slots/holds', { slotId }).expect(409))).toBe('SLOT_FULL');
       expect((await store.get(`/platform/slots?hubCode=${h.code}&days=2`).expect(200)).body.slots).toEqual([]);

@@ -145,6 +145,24 @@ export class TripsService {
     }
   }
 
+  /** One message to a route's driver for the whole route, instead of one per order's trip (PRD RTS-6). */
+  async notifyRouteAssigned(routeId: string): Promise<void> {
+    try {
+      if (!(await this.settings.get()).notifications.milestones) return;
+      const r = await this.prisma.route.findUnique({
+        where: { id: routeId },
+        include: { hub: { select: { name: true } }, vehicle: { select: { regNo: true } }, driver: { select: { phone: true } }, stops: { where: { kind: 'DROP' }, select: { id: true } } },
+      });
+      if (!r?.driverId) return;
+      const params = { routeNo: r.routeNo, hub: r.hub.name, stops: String(r.stops.length), vehicle: r.vehicle?.regNo ?? '', reportBy: TripsService.when(r.startsAt) };
+      const related = { type: 'ROUTE', id: r.id };
+      if (r.driver?.phone) await this.notifier.send('ROUTE_ASSIGNED', r.driver.phone, params, related);
+      this.push.later(await this.push.loginsOf(r.driverId, [Role.DRIVER, Role.SUPPLIER]), 'ROUTE_ASSIGNED', params, '/driver');
+    } catch {
+      /* the notifier logs its own failures */
+    }
+  }
+
   /**
    * Sends the sender (the customer's number) the trip's pickup code, by SMS and to their booking app (PRD TRP-11).
    * False when the trip has no code or the customer no number.
@@ -412,7 +430,19 @@ export class TripsService {
     if (to === 'CANCELLED') data.trackingExpiresAt = new Date();
     await this.move(tx, trip, to, actorId, ev, data);
     if (to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
-    if (to === 'CANCELLED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN' } });
+    if (to === 'CANCELLED') await this.reopenOrder(tx, trip);
+  }
+
+  /** A cancelled trip's order is open again, and off the route it was a stop of (PRD RTS-6: then it can go elsewhere). */
+  private async reopenOrder(tx: Tx, trip: Pick<Trip, 'id' | 'orderId'>) {
+    const { routeId } = await tx.trip.findUniqueOrThrow({ where: { id: trip.id }, select: { routeId: true } });
+    await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN', ...(routeId ? { routeId: null } : {}) } });
+    if (!routeId) return;
+    await tx.routeStop.deleteMany({ where: { routeId, orderId: trip.orderId } });
+    // A route whose last order left has nothing more to do (bug 235).
+    if ((await tx.routeStop.count({ where: { routeId } })) === 0) {
+      await tx.route.updateMany({ where: { id: routeId, status: 'ASSIGNED' }, data: { status: 'CANCELLED', cancelNote: 'Every order was taken off the route' } });
+    }
   }
 
   /** Single place where a trip changes status. Fails if someone else moved it first. */

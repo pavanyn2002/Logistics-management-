@@ -21,7 +21,14 @@ type Tx = Prisma.TransactionClient;
 const BUSY = [...ACTIVE_TRIP_STATUSES];
 const DRIVER_ONLY_CHECKS = new Set(['LICENCE_CLASS', 'HAZMAT_ENDORSEMENT']);
 
-class AssignDto {
+export interface RouteAssignment {
+  id: string;
+  startsAt: Date;
+}
+/** Leaves out a route's own trips (a null routeId must be kept explicitly: `not` alone drops it in SQL). */
+const notOn = (route?: RouteAssignment): Prisma.TripWhereInput => (route ? { OR: [{ routeId: null }, { routeId: { not: route.id } }] } : {});
+
+export class AssignDto {
   @IsUUID() vehicleId: string;
   @IsUUID() driverId: string;
   /** Leave empty to pay the driver earning rule for the vehicle type (PRD FARE-4). */
@@ -139,13 +146,15 @@ export class SourcingService {
 
   /** The compliance gate. Creates the trip only if every blocking rule passes or an authorised person overrides. */
   /** `from` is for callers that priced the hire from an earning rule themselves (auto-dispatch offers). */
-  async assign(orderId: string, dto: AssignDto, user: AuthUser, tx?: Tx, from?: { earningRuleId: string | null }) {
+  /** `route` is for the routes module assigning a route's orders (PRD RTS-6): its own trips do not make the driver busy. */
+  async assign(orderId: string, dto: AssignDto, user: AuthUser, tx?: Tx, from?: { earningRuleId: string | null }, route?: RouteAssignment) {
     const settings = await this.settings.get();
     const run = async (db: Tx) => {
       const order = await db.order.findUnique({ where: { id: orderId } });
       if (!order) throw notFound('Order');
       if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
       if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first; it can be assigned once paid', 409);
+      if (order.routeId && order.routeId !== route?.id) throw new DomainError('ORDER_ON_ROUTE', 'This order is a stop of a route: take it off the route first', 409);
 
       // Serialise competing assignments of the same vehicle or driver.
       for (const key of [dto.vehicleId, dto.driverId].sort()) {
@@ -153,8 +162,8 @@ export class SourcingService {
       }
       const [vehicle, vehicleBusy, driverBusy] = await Promise.all([
         db.vehicle.findUnique({ where: { id: dto.vehicleId } }),
-        db.trip.findFirst({ where: { vehicleId: dto.vehicleId, status: { in: BUSY } }, select: { tripNo: true } }),
-        db.trip.findFirst({ where: { driverId: dto.driverId, status: { in: BUSY } }, select: { tripNo: true } }),
+        db.trip.findFirst({ where: { vehicleId: dto.vehicleId, status: { in: BUSY }, ...notOn(route) }, select: { tripNo: true } }),
+        db.trip.findFirst({ where: { driverId: dto.driverId, status: { in: BUSY }, ...notOn(route) }, select: { tripNo: true } }),
       ]);
       if (!vehicle) throw notFound('Vehicle');
       if (vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
@@ -182,7 +191,8 @@ export class SourcingService {
 
       const hire = dto.hirePricePaise != null ? { hirePricePaise: dto.hirePricePaise, earningRuleId: from?.earningRuleId ?? null } : await this.fares.hireFromEarningRule(order);
 
-      const claimed = await db.order.updateMany({ where: { id: orderId, status: 'OPEN' }, data: { status: 'ASSIGNED' } });
+      // Also guarded on the route: an order a planner put on a route meanwhile is not assigned singly (bug 233).
+      const claimed = await db.order.updateMany({ where: { id: orderId, status: 'OPEN', routeId: route?.id ?? null }, data: { status: 'ASSIGNED' } });
       if (claimed.count !== 1) throw new DomainError('ORDER_NOT_OPEN', 'Order was assigned by someone else', 409);
 
       const fy = financialYear(new Date());
@@ -191,12 +201,13 @@ export class SourcingService {
         data: {
           tripNo, orderId, vehicleId: dto.vehicleId, driverId: dto.driverId, supplierId: vehicle.ownerId,
           customerPricePaise: order.pricePaise, hirePricePaise: hire.hirePricePaise, earningRuleId: hire.earningRuleId,
-          plannedStartAt: order.reportingAt, plannedEndAt, trackingToken: randomToken(24),
+          plannedStartAt: route?.startsAt ?? order.reportingAt, plannedEndAt, trackingToken: randomToken(24), routeId: route?.id ?? null,
           ewayRequired: ewayRequired(order.declaredValueRupees, settings.eway.thresholdRupees),
           complianceOverride: override, createdById: user.id,
           events: { create: { type: 'STATE_CHANGE', toStatus: 'ASSIGNED', actorId: user.id, note: override ? `Compliance override: ${dto.overrideReason}` : null } },
-          // The sender's handover code (PRD TRP-11), sent to them once the assignment is saved.
-          ...((order.serviceType === 'INTERCITY_FTL' ? settings.safeguards.pickupCodeIntercity : settings.safeguards.pickupCodeCity) ? { pickupCode: { create: { code: newPickupCode() } } } : {}),
+          // The sender's handover code (PRD TRP-11), sent to them once the assignment is saved. Not on a route's orders
+          // from a hub: the hub's own staff load the van there.
+          ...(!(route && order.hubId) && (order.serviceType === 'INTERCITY_FTL' ? settings.safeguards.pickupCodeIntercity : settings.safeguards.pickupCodeCity) ? { pickupCode: { create: { code: newPickupCode() } } } : {}),
         },
       });
       await db.complianceCheck.createMany({
@@ -220,6 +231,7 @@ export class SourcingService {
     if (!order) throw notFound('Order');
     if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
     if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first; it can be offered once paid', 409);
+    if (order.routeId) throw new DomainError('ORDER_ON_ROUTE', 'This order is a stop of a route: take it off the route first', 409);
     if (!supplier || supplier.status !== 'ACTIVE' || !supplier.roles.some((r) => r === 'AGENCY' || r === 'OWNER')) {
       throw new DomainError('BAD_SUPPLIER', 'Supplier must be an active agency or owner');
     }

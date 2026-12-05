@@ -177,6 +177,8 @@ model Party {
   offers         Offer[]
   driverTrips    Trip[]              @relation("TripDriver")
   supplyTrips    Trip[]              @relation("TripSupplier")
+  drivenRoutes   Route[]             @relation("RouteDriver")
+  suppliedRoutes Route[]             @relation("RouteSupplier")
   carrierAccount CarrierAccount?
   settlements    Settlement[]
   invoices       Invoice[]
@@ -345,38 +347,39 @@ enum HubKind {
 /// A store, warehouse or hub orders leave from (PRD HUB-1 to HUB-4, task L27). Owned by a customer: the client's own
 /// store is a customer party too. Added and closed, never deleted; orders copy its address when they are created.
 model Hub {
-  id           String   @id @default(uuid())
-  ownerId      String
-  owner        Party    @relation(fields: [ownerId], references: [id])
+  id            String         @id @default(uuid())
+  ownerId       String
+  owner         Party          @relation(fields: [ownerId], references: [id])
   /// The merchant's own code for it (a Shopify location id, "WH-01"), unique per owner; orders name the hub by it.
-  code         String
-  name         String
-  kind         HubKind  @default(STORE)
-  addressLine  String
-  pincode      String
-  lat          Float
-  lng          Float
+  code          String
+  name          String
+  kind          HubKind        @default(STORE)
+  addressLine   String
+  pincode       String
+  lat           Float
+  lng           Float
   /// The city whose zones hold the hub's point; its own area is inside that city.
-  cityId       String
-  city         City     @relation(fields: [cityId], references: [id])
-  contactName  String?
-  contactPhone String?
+  cityId        String
+  city          City           @relation(fields: [cityId], references: [id])
+  contactName   String?
+  contactPhone  String?
   /// { mon: [{ from: "09:00", to: "21:00" }], ... }; a day left out is closed (src/domain/hubs.ts).
-  openingHours Json
+  openingHours  Json
   /// Closed days, YYYY-MM-DD.
-  holidays     String[] @default([])
+  holidays      String[]       @default([])
   /// Vehicle type codes that can load here; empty means any.
-  vehicleTypes String[] @default([])
+  vehicleTypes  String[]       @default([])
   /// The hub's own area: its zones and these PIN codes or prefixes. Neither means its whole city.
-  zones        Zone[]
-  pincodes     String[] @default([])
+  zones         Zone[]
+  pincodes      String[]       @default([])
   /// Where hubs' areas overlap, the lowest number serves first.
-  priority     Int      @default(100)
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  orders       Order[]
+  priority      Int            @default(100)
+  active        Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  orders        Order[]
   slotTemplates SlotTemplate[]
+  routes        Route[]
 
   @@unique([ownerId, code])
   @@index([cityId, active])
@@ -458,6 +461,7 @@ model Vehicle {
   updatedAt    DateTime     @updatedAt
   documents    Document[]
   trips        Trip[]
+  routes       Route[]
   offers       Offer[]
 
   @@index([ownerId])
@@ -664,6 +668,10 @@ model Order {
   /// The hub the order ships from (PRD HUB-4); its pickup was copied from the hub when the order was created.
   hubId               String?
   hub                 Hub?                @relation(fields: [hubId], references: [id])
+  /// The route it is on (PRD RTS-1): set while it is a stop of a planned or assigned route, so nothing else assigns it.
+  routeId             String?
+  route               Route?              @relation(fields: [routeId], references: [id])
+  routeStops          RouteStop[]
   /// The delivery slot it is booked in: the CONFIRMED one; earlier ones it moved from are RELEASED (PRD SLT-3, SLT-4).
   slotBookings        SlotBooking[]
   /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
@@ -696,6 +704,7 @@ model Order {
   @@index([apiClientId, createdAt])
   @@index([cityId, createdAt])
   @@index([hubId, createdAt])
+  @@index([routeId])
 }
 
 // ---------- auto-dispatch (PRD DSP-2 to DSP-4; TRD 16.7) ----------
@@ -732,7 +741,7 @@ model Dispatch {
   /// When the engine looks at a waiting search again.
   nextRunAt   DateTime       @default(now())
   endedAt     DateTime?
-  /// Why it ended: ACCEPTED, ASSIGNED_BY_STAFF, NO_DRIVER, MAX_OFFERS, NO_EARNING_RULE, NO_PICKUP_POSITION, ORDER_CLOSED or STOPPED.
+  /// Why it ended: ACCEPTED, ASSIGNED_BY_STAFF, NO_DRIVER, MAX_OFFERS, NO_EARNING_RULE, NO_PICKUP_POSITION, ORDER_CLOSED, ON_ROUTE or STOPPED.
   outcome     String?
   /// The staff user who started or restarted it; null when it started on its own.
   startedById String?
@@ -976,6 +985,9 @@ model Trip {
   lastLocationAt     DateTime?
   /// The staff user or driver who made the trip; null when dispatch booked a carrier on its own.
   createdById        String?
+  /// The route the trip's order is a stop of (PRD RTS-1); null for a single trip.
+  routeId            String?
+  route              Route?     @relation(fields: [routeId], references: [id])
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
@@ -998,6 +1010,7 @@ model Trip {
   @@index([driverId, status])
   @@index([supplierId])
   @@index([vehicleId, status])
+  @@index([routeId])
 }
 
 model TripEvent {
@@ -1476,9 +1489,9 @@ model Message {
 /// A browser's Web Push subscription for one login.
 /// A phone running the native driver app (L12): its Expo push token, one row per phone.
 model DeviceToken {
-  id         String    @id @default(uuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   token        String    @unique
   platform     String
   registeredAt DateTime  @default(now())
@@ -1568,7 +1581,6 @@ model Call {
   @@index([createdAt])
 }
 
-
 /// What a customer's help ticket is about (PRD CTL-6).
 enum TicketCategory {
   FARE_DISPUTE
@@ -1603,32 +1615,32 @@ enum TicketChannel {
 /// A customer's complaint or request (PRD CTL-6), acknowledged within 48 hours and resolved within a month
 /// (Consumer Protection (E-Commerce) Rules 2020, r.4(5)); the clocks are fixed when it is received.
 model Ticket {
-  id             String         @id @default(uuid())
-  ticketNo       String         @unique
-  partyId        String
-  party          Party          @relation(fields: [partyId], references: [id])
-  orderId        String?
-  order          Order?         @relation(fields: [orderId], references: [id])
-  category       TicketCategory
-  channel        TicketChannel  @default(APP)
-  subject        String
-  status         TicketStatus   @default(OPEN)
-  createdById    String
-  assignedToId   String?
-  ackDueAt       DateTime
-  resolveDueAt   DateTime
-  acknowledgedAt DateTime?
+  id               String          @id @default(uuid())
+  ticketNo         String          @unique
+  partyId          String
+  party            Party           @relation(fields: [partyId], references: [id])
+  orderId          String?
+  order            Order?          @relation(fields: [orderId], references: [id])
+  category         TicketCategory
+  channel          TicketChannel   @default(APP)
+  subject          String
+  status           TicketStatus    @default(OPEN)
+  createdById      String
+  assignedToId     String?
+  ackDueAt         DateTime
+  resolveDueAt     DateTime
+  acknowledgedAt   DateTime?
   acknowledgedById String?
-  resolvedAt     DateTime?
-  resolution     String?
-  reopenedCount  Int            @default(0)
+  resolvedAt       DateTime?
+  resolution       String?
+  reopenedCount    Int             @default(0)
   /// A driver's grievance (the dispute committee answers it with an action report within 14 days).
-  forDriver      Boolean        @default(false)
-  closedAt       DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  messages       TicketMessage[]
-  claim          DamageClaim?
+  forDriver        Boolean         @default(false)
+  closedAt         DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  messages         TicketMessage[]
+  claim            DamageClaim?
 
   @@index([partyId, createdAt])
   @@index([status, ackDueAt])
@@ -1663,26 +1675,26 @@ enum ClaimStatus {
 /// A damage or loss claim on a booking (PRD SAF-6). The cap and the declared value are copied from the order when the
 /// claim is made, so a later change to the order cannot move them.
 model DamageClaim {
-  id                  String      @id @default(uuid())
-  ticketId            String      @unique
-  ticket              Ticket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  id                  String       @id @default(uuid())
+  ticketId            String       @unique
+  ticket              Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   orderId             String
   claimedPaise        Int
   capPaise            Int
   declaredValueRupees Int
   carrierRisk         Boolean
-  status              ClaimStatus @default(SUBMITTED)
+  status              ClaimStatus  @default(SUBMITTED)
   approvedPaise       Int?
   decisionNote        String?
   decidedById         String?
   decidedAt           DateTime?
   /// What is taken back from the supplier's settlement for the trip, if anything.
-  recoveredPaise      Int         @default(0)
+  recoveredPaise      Int          @default(0)
   paidMode            PaymentMode?
   paidReference       String?
   settledById         String?
   settledAt           DateTime?
-  createdAt           DateTime    @default(now())
+  createdAt           DateTime     @default(now())
 
   @@index([orderId])
 }
@@ -1715,31 +1727,31 @@ enum DeactivationStatus {
 /// Deactivating a platform driver (GIG-2; s.14): a listed ground, written reasons, notice before it takes effect
 /// (at once only for harm to people), and an appeal decided by someone other than the person who issued it.
 model Deactivation {
-  id                String             @id @default(uuid())
-  partyId           String
-  party             Party              @relation(fields: [partyId], references: [id])
+  id                 String             @id @default(uuid())
+  partyId            String
+  party              Party              @relation(fields: [partyId], references: [id])
   /// A code from src/domain/gig.ts DEACTIVATION_GROUNDS.
-  ground            String
-  reasons           String
-  immediate         Boolean
-  noticeAt          DateTime
-  effectiveAt       DateTime
-  status            DeactivationStatus @default(NOTICE)
-  createdById       String
-  appliedAt         DateTime?
-  appealText        String?
-  appealAt          DateTime?
+  ground             String
+  reasons            String
+  immediate          Boolean
+  noticeAt           DateTime
+  effectiveAt        DateTime
+  status             DeactivationStatus @default(NOTICE)
+  createdById        String
+  appliedAt          DateTime?
+  appealText         String?
+  appealAt           DateTime?
   /// Staff who wrote down an appeal the driver made by phone or in person (a suspended driver cannot sign in).
   appealCapturedById String?
   /// UPHELD or REVERSED.
-  appealDecision    String?
-  appealNote        String?
-  appealDecidedById String?
-  appealDecidedAt   DateTime?
-  closedAt          DateTime?
-  closedById        String?
-  closedNote        String?
-  createdAt         DateTime           @default(now())
+  appealDecision     String?
+  appealNote         String?
+  appealDecidedById  String?
+  appealDecidedAt    DateTime?
+  closedAt           DateTime?
+  closedById         String?
+  closedNote         String?
+  createdAt          DateTime           @default(now())
 
   @@index([status, effectiveAt])
   @@index([partyId])
@@ -1867,4 +1879,70 @@ model MapProvider {
   configEnc String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+enum RouteStatus {
+  PLANNED
+  /// Its orders have trips with the route's vehicle and driver; whether it is under way is read from them.
+  ASSIGNED
+  CANCELLED
+}
+
+enum StopKind {
+  PICKUP
+  DROP
+}
+
+/// One vehicle and driver working orders from a hub on one date and shift (PRD RTS-1, task L29). It starts and ends at
+/// the hub. Each order on it has a pickup and a drop stop; once assigned each order has its own trip, so every stop
+/// keeps its own proof of delivery, arrival check and failed delivery. Stop and route progress are read from the trips
+/// (src/domain/routes.ts).
+model Route {
+  id          String      @id @default(uuid())
+  routeNo     String      @unique
+  hubId       String
+  hub         Hub         @relation(fields: [hubId], references: [id])
+  /// Local date, YYYY-MM-DD.
+  date        String
+  /// The shift, as instants (from the local date and times).
+  startsAt    DateTime
+  endsAt      DateTime
+  status      RouteStatus @default(PLANNED)
+  vehicleId   String?
+  vehicle     Vehicle?    @relation(fields: [vehicleId], references: [id])
+  driverId    String?
+  driver      Party?      @relation("RouteDriver", fields: [driverId], references: [id])
+  /// The vehicle's owner, paid for its trips.
+  supplierId  String?
+  supplier    Party?      @relation("RouteSupplier", fields: [supplierId], references: [id])
+  note        String?
+  cancelNote  String?
+  createdById String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  stops       RouteStop[]
+  orders      Order[]
+  trips       Trip[]
+
+  @@index([hubId, date])
+  @@index([driverId, status])
+  @@index([supplierId, status])
+}
+
+/// A pickup or drop of one order on a route, in the route's order (seq, first is 1).
+model RouteStop {
+  id        String    @id @default(uuid())
+  routeId   String
+  route     Route     @relation(fields: [routeId], references: [id])
+  orderId   String
+  order     Order     @relation(fields: [orderId], references: [id])
+  kind      StopKind
+  seq       Int
+  /// When the driver is expected there; set by route planning (task L30).
+  plannedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@unique([routeId, orderId, kind])
+  @@index([routeId, seq])
+  @@index([orderId])
 }

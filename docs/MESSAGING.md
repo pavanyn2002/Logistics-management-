@@ -101,6 +101,7 @@ WhatsApp. Variables are in braces. The Hindi and Kannada wording is in `apps/api
 | `DELIVERY_CODE` ★ | Consignee | Delivery code for {tripNo}: {code}. Share it with the driver only after you receive the goods. |
 | `PARTNER_NUMBER` | A partner's number used on the booking sign-in | This number has a partner login, so it cannot sign in to book. Use another number. |
 | `TRIP_ASSIGNED` | Driver (SMS and push) | Trip {tripNo}: {from} to {to}, vehicle {vehicle}. Report at {pickupName} by {reportBy}. |
+| `ROUTE_ASSIGNED` | Driver (SMS and push), once per route (L29) | Route {routeNo}: {stops} deliveries from {hub}, vehicle {vehicle}. Report at {hub} by {reportBy}. |
 | `IN_TRANSIT` | Consignee and customer (SMS); customer (push) | Consignment {consignment} from {from} is on its way in vehicle {vehicle}. Expected by {expectedBy}. Track: {trackUrl} |
 | `DELIVERED` | Customer (SMS and push) | Delivered: order {orderNo} ({from} to {to}), consignment {consignment}. Proof of delivery is available in your account. |
 | `DOCUMENT_EXPIRING` | Document holder | Reminder: {document} of {subject} expires in {days} day(s). Please renew it and share the new copy, or trips cannot be assigned. |

@@ -161,6 +161,7 @@ export class CarriersService {
   private async refuseIneligible(order: Order) {
     if (order.status !== 'OPEN') throw new DomainError('ORDER_NOT_OPEN', `Order is ${order.status}`, 409);
     if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first', 409);
+    if (order.routeId) throw new DomainError('ORDER_ON_ROUTE', 'This order is a stop of a route: take it off the route first', 409);
     if (order.paymentMode === 'CASH') throw new DomainError('CASH_NOT_FOR_CARRIERS', 'Cash orders go to our own drivers: a carrier cannot collect for us', 422);
     const { eway } = await this.settings.get();
     if (ewayRequired(order.declaredValueRupees, eway.thresholdRupees)) {

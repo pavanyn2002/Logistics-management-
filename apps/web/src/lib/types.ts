@@ -177,6 +177,8 @@ export interface Order {
   hub?: { id: string; code: string; name: string; kind: string } | null;
   /** The delivery slot it is booked in (PRD SLT-3). */
   slot?: BookedSlot | null;
+  /** The route the order is a stop of (task L29). */
+  route?: { id: string; routeNo: string; date: string } | null;
   /** Where the order came from: the console, the customer app, a marketplace. */
   channel?: string;
   /** INTERCITY_FTL, CITY_ON_DEMAND or CITY_SCHEDULED. */

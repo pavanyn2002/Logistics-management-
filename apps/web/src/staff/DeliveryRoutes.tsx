@@ -1,0 +1,361 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useUser } from '../auth';
+import { api } from '../lib/api';
+import { fmtDateTime, fmtTime, label, toDateInput } from '../lib/format';
+import type { Hub } from '../lib/hubs';
+import { parseRupees, rupeesError } from '../lib/money';
+import { can } from '../lib/perm';
+import {
+  ROUTE_STATUS_TEXT, STOP_KIND_TEXT, STOP_STATUS_TEXT, blankRoute, editable, moveStop, routeBody, validateRoute,
+  type RouteCandidate, type RouteForm, type RouteStop, type RouteView,
+} from '../lib/routes';
+import { slotLabel } from '../lib/slots';
+import type { EligibleVehicle, Page } from '../lib/types';
+import {
+  ActionButton, Badge, Button, Card, CheckField, ConfirmButton, Empty, ErrorBanner, Info, PageHeader, QueryView, SelectField, Table, TextField,
+  useAction, useForm,
+} from '../ui';
+
+const today = () => toDateInput(new Date());
+
+function useOpenHubs() {
+  return useQuery({ queryKey: ['hubs', 'all-open'], queryFn: () => api.get<Page<Hub>>('/hubs', { active: true, pageSize: 100 }), staleTime: 60_000 });
+}
+
+function NewRoute() {
+  const navigate = useNavigate();
+  const hubs = useOpenHubs();
+  const form = useForm<RouteForm>(blankRoute(today()), (v) => validateRoute(v, today()));
+  const create = useAction((v: RouteForm) => api.post<RouteView>('/routes', routeBody(v)), {
+    success: (r) => `Route ${r.routeNo} planned`,
+    onSuccess: (r) => navigate(`/routes/${r.id}`),
+  });
+  const v = form.values;
+  return (
+    <Card title="Plan a route" testId="new-route">
+      <form noValidate onSubmit={form.submit(create.run)} className="stack">
+        <div className="form-grid form-grid-3">
+          <SelectField
+            label="Hub" required placeholder="Choose the hub" options={(hubs.data?.items ?? []).map((h) => ({ value: h.id, label: `${h.code} · ${h.name}` }))}
+            value={v.hubId} onChange={(e) => form.set('hubId', e.target.value)} error={form.errors.hubId} hint="Where the van starts and ends."
+          />
+          <TextField label="Day" type="date" required value={v.date} min={today()} onChange={(e) => form.set('date', e.target.value)} error={form.errors.date} />
+          <div className="form-grid">
+            <TextField label="Shift from" required value={v.from} onChange={(e) => form.set('from', e.target.value)} error={form.errors.from} maxLength={5} placeholder="08:00" />
+            <TextField label="to" required value={v.to} onChange={(e) => form.set('to', e.target.value)} error={form.errors.to} maxLength={5} placeholder="20:00" />
+          </div>
+          <TextField label="Note" value={v.note} onChange={(e) => form.set('note', e.target.value)} error={form.errors.note} maxLength={300} />
+        </div>
+        <ErrorBanner error={create.error ?? hubs.error} />
+        <div className="form-actions">
+          <Button type="submit" className="btn btn-primary" pending={create.pending}>
+            Plan route
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Routes by hub and day (PRD RTS-1). */
+export function RoutesList() {
+  const user = useUser();
+  const hubs = useOpenHubs();
+  const [hubId, setHubId] = useState('');
+  const [date, setDate] = useState(today());
+  const routes = useQuery({ queryKey: ['routes', hubId, date], queryFn: () => api.get<{ items: RouteView[] }>('/routes', { hubId: hubId || undefined, date: date || undefined }) });
+  return (
+    <>
+      <PageHeader title="Routes" sub="One vehicle and driver working a hub's orders through a shift: a pickup and a drop for each order, each with its own proof of delivery." />
+      <div className="stack">
+        {can(user.role, 'route.manage') && <NewRoute />}
+        <div className="filters">
+          <SelectField label="Hub" placeholder="All hubs" options={(hubs.data?.items ?? []).map((h) => ({ value: h.id, label: `${h.code} · ${h.name}` }))} value={hubId} onChange={(e) => setHubId(e.target.value)} />
+          <TextField label="Day" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </div>
+        <QueryView query={routes} empty="No routes for this day.">
+          {(data) => (
+            <Table>
+              <thead>
+                <tr>
+                  <th>Route</th>
+                  <th>Hub</th>
+                  <th>Shift</th>
+                  <th className="num">Orders</th>
+                  <th>Vehicle</th>
+                  <th>Driver</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((r) => (
+                  <tr key={r.id}>
+                    <td className="mono">
+                      <Link to={`/routes/${r.id}`}>{r.routeNo}</Link>
+                    </td>
+                    <td>{r.hub.code}</td>
+                    <td className="mono">
+                      {r.date} {r.from}–{r.to}
+                    </td>
+                    <td className="num">{r.orders}</td>
+                    <td className="mono">{r.vehicle?.regNo ?? '—'}</td>
+                    <td>{r.driver?.name ?? '—'}</td>
+                    <td>
+                      <Badge code={r.status} text={ROUTE_STATUS_TEXT[r.status]} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </QueryView>
+      </div>
+    </>
+  );
+}
+
+function windowText(s: RouteStop): string {
+  if (s.slot) return slotLabel(s.slot);
+  if (s.window.from && s.window.to) return `${fmtDateTime(s.window.from)}–${fmtTime(s.window.to)}`;
+  if (s.window.from) return `from ${fmtDateTime(s.window.from)}`;
+  if (s.window.to) return `by ${fmtDateTime(s.window.to)}`;
+  return '—';
+}
+
+function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
+  const move = useAction((stopIds: string[]) => api.put(`/routes/${route.id}/stops`, { stopIds }), { errorToast: true });
+  const assigned = route.status !== 'PLANNED';
+  const changeable = canEdit && editable(route.status);
+  if (route.stops.length === 0) return <Empty>No stops yet. Add orders below.</Empty>;
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <th className="num">#</th>
+          <th>Stop</th>
+          <th>Order</th>
+          <th>Place</th>
+          <th>Window</th>
+          <th className="num">Parcels</th>
+          <th>Status</th>
+          <th>Trip</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {route.stops.map((s, i) => {
+          const up = moveStop(route.stops, i, -1);
+          const down = moveStop(route.stops, i, 1);
+          return (
+            <tr key={s.id} data-testid="route-stop">
+              <td className="num">{s.seq}</td>
+              <td>{STOP_KIND_TEXT[s.kind]}</td>
+              <td className="mono">
+                <Link to={`/orders/${s.order.id}`}>{s.order.orderNo}</Link>
+              </td>
+              <td className="small">
+                {s.place.name}
+                <div className="muted">
+                  {s.place.address}
+                  {s.place.pincode ? `, ${s.place.pincode}` : ''}
+                </div>
+              </td>
+              <td className="small">{windowText(s)}</td>
+              <td className="num">{s.order.parcels ?? '—'}</td>
+              <td>
+                <Badge code={s.status} text={STOP_STATUS_TEXT[s.status]} testId="stop-status" />
+              </td>
+              <td className="mono">{s.trip ? <Link to={`/trips/${s.trip.id}`}>{s.trip.tripNo}</Link> : '—'}</td>
+              <td>
+                {changeable && (
+                  <div className="row-actions">
+                    <button type="button" className="btn btn-small" aria-label={`Move stop ${s.seq} up`} disabled={!up || move.pending} onClick={() => up && move.run(up)}>
+                      ↑
+                    </button>
+                    <button type="button" className="btn btn-small" aria-label={`Move stop ${s.seq} down`} disabled={!down || move.pending} onClick={() => down && move.run(down)}>
+                      ↓
+                    </button>
+                    {s.kind === 'DROP' && (!assigned || s.trip?.status === 'ASSIGNED') && (
+                      <ConfirmButton
+                        label="Take off"
+                        title={`Take ${s.order.orderNo} off ${route.routeNo}?`}
+                        message={assigned ? 'Its trip is cancelled and the order is open again, for a carrier or another route.' : 'The order stays open for another route or a single trip.'}
+                        reason={assigned ? { label: 'Why', min: 3, max: 300 } : undefined}
+                        confirmLabel="Take off"
+                        danger
+                        action={(note) => api.post(`/routes/${route.id}/remove-order`, { orderId: s.order.id, ...(assigned ? { note } : {}) })}
+                        success={`${s.order.orderNo} taken off`}
+                      />
+                    )}
+                  </div>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </Table>
+  );
+}
+
+function AddOrders({ route }: { route: RouteView }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const candidates = useQuery({ queryKey: ['route-candidates', route.id], queryFn: () => api.get<{ items: RouteCandidate[] }>(`/routes/${route.id}/candidates`) });
+  // Only orders still listed: one taken elsewhere since it was ticked drops out of the list and of the request.
+  const live = picked.filter((id) => candidates.data?.items.some((o) => o.id === id));
+  const add = useAction(() => api.post(`/routes/${route.id}/orders`, { orderIds: live }), { success: `${live.length} added`, onSuccess: () => setPicked([]) });
+  return (
+    <Card title="Add orders" testId="route-add-orders">
+      <QueryView query={candidates} empty="No open orders from this hub, or from no hub, are waiting for a vehicle.">
+        {(data) => (
+          <div className="stack">
+            <Table>
+              <thead>
+                <tr>
+                  <th />
+                  <th>Order</th>
+                  <th>Customer</th>
+                  <th>Drop</th>
+                  <th>Slot or reporting</th>
+                  <th>Vehicle</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((o) => (
+                  <tr key={o.id}>
+                    <td>
+                      <CheckField label={`Add ${o.orderNo}`} checked={picked.includes(o.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, o.id] : p.filter((x) => x !== o.id)))} />
+                    </td>
+                    <td className="mono">
+                      <Link to={`/orders/${o.id}`}>{o.orderNo}</Link>
+                      {!o.fromHub && <div className="muted small">own pickup</div>}
+                    </td>
+                    <td>{o.customer.name}</td>
+                    <td className="small">
+                      {o.dropName}, {o.dropCity} {o.dropPincode ?? ''}
+                    </td>
+                    <td className="small">{o.slot ? slotLabel(o.slot) : fmtDateTime(o.reportingAt)}</td>
+                    <td>{label(o.vehicleType)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <ErrorBanner error={add.error} />
+            <div className="form-actions">
+              <Button className="btn btn-primary" pending={add.pending} disabled={live.length === 0} onClick={() => add.run()}>
+                Add {live.length || ''} to the route
+              </Button>
+            </div>
+          </div>
+        )}
+      </QueryView>
+    </Card>
+  );
+}
+
+function AssignRoute({ route }: { route: RouteView }) {
+  const user = useUser();
+  const canOverride = can(user.role, 'order.override');
+  const firstOrder = route.stops[0]?.order.id;
+  const vehicles = useQuery({ queryKey: ['eligible-vehicles', firstOrder], queryFn: () => api.get<EligibleVehicle[]>(`/orders/${firstOrder}/eligible-vehicles`), enabled: !!firstOrder });
+  const form = useForm({ vehicleId: '', driverId: '', hire: '', overrideReason: '' }, (v) => ({
+    ...(v.vehicleId ? {} : { vehicleId: 'Choose a vehicle' }),
+    ...(v.driverId ? {} : { driverId: 'Choose a driver' }),
+    ...(rupeesError(v.hire) ? { hire: rupeesError(v.hire)! } : {}),
+    ...(v.overrideReason.trim() && v.overrideReason.trim().length < 10 ? { overrideReason: 'At least 10 characters' } : {}),
+  }));
+  const v = form.values;
+  const chosen = vehicles.data?.find((x) => x.vehicle.id === v.vehicleId);
+  const assign = useAction(
+    () => api.post<RouteView>(`/routes/${route.id}/assign`, {
+      vehicleId: v.vehicleId, driverId: v.driverId,
+      ...(v.hire.trim() ? { hirePricePaise: parseRupees(v.hire) } : {}),
+      ...(canOverride && v.overrideReason.trim() ? { overrideReason: v.overrideReason.trim() } : {}),
+    }),
+    { success: (r) => `${r.routeNo} assigned: ${r.orders} trips created` },
+  );
+  return (
+    <Card title="Assign the route" testId="route-assign">
+      <form noValidate onSubmit={form.submit(() => assign.run())} className="stack">
+        <p className="hint">Every order gets its own trip with this vehicle and driver, or none does if one fails a check.</p>
+        <div className="form-grid form-grid-3">
+          <SelectField
+            label="Vehicle" required placeholder="Choose a free vehicle"
+            options={(vehicles.data ?? []).map((x) => ({ value: x.vehicle.id, label: `${x.vehicle.regNo} · ${x.vehicle.owner.name}${x.dispatchable ? '' : ' (has compliance issues)'}` }))}
+            value={v.vehicleId}
+            onChange={(e) => {
+              form.set('vehicleId', e.target.value);
+              form.set('driverId', '');
+            }}
+            error={form.errors.vehicleId}
+          />
+          <SelectField label="Driver" required placeholder="Choose the driver" options={(chosen?.drivers ?? []).map((d) => ({ value: d.id, label: d.name }))} value={v.driverId} onChange={(e) => form.set('driverId', e.target.value)} error={form.errors.driverId} />
+          <TextField label="Hire for the route (₹)" inputMode="decimal" value={v.hire} onChange={(e) => form.set('hire', e.target.value)} error={form.errors.hire} hint="Split over the orders. Leave empty to pay each by the driver earning rule." />
+          {canOverride && <TextField label="Override reason" value={v.overrideReason} onChange={(e) => form.set('overrideReason', e.target.value)} error={form.errors.overrideReason} hint="Only to dispatch despite a failed compliance check." maxLength={500} />}
+        </div>
+        <ErrorBanner error={assign.error ?? vehicles.error} />
+        <div className="form-actions">
+          <Button type="submit" className="btn btn-primary" pending={assign.pending}>
+            Assign route
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** One route: its stops in order, adding and moving them, assigning and cancelling (PRD RTS-1, RTS-2, RTS-6). */
+export function RouteDetail() {
+  const { id = '' } = useParams();
+  const user = useUser();
+  const canEdit = can(user.role, 'route.manage');
+  const route = useQuery({ queryKey: ['route', id], queryFn: () => api.get<RouteView>(`/routes/${id}`) });
+  return (
+    <QueryView query={route}>
+      {(r) => (
+        <>
+          <PageHeader
+            title={`Route ${r.routeNo}`}
+            sub={`${r.hub.code} · ${r.hub.name}, ${r.date} ${r.from}–${r.to}`}
+            actions={
+              canEdit && (r.status === 'PLANNED' || r.status === 'ASSIGNED') ? (
+                <ConfirmButton
+                  label="Cancel route" title={`Cancel ${r.routeNo}?`} danger confirmLabel="Cancel route" reason={{ label: 'Why', min: 3, max: 300 }}
+                  message="Its trips are cancelled and its orders are open again. A route whose driver has started cannot be cancelled."
+                  action={(note) => api.post(`/routes/${r.id}/cancel`, { note })} success="Route cancelled"
+                />
+              ) : null
+            }
+          />
+          <div className="stack">
+            <Card title="Route" testId="route-summary">
+              <div className="info-grid">
+                <Info label="Status" testId="route-status">
+                  <Badge code={r.status} text={ROUTE_STATUS_TEXT[r.status]} />
+                </Info>
+                <Info label="Orders">{r.orders}</Info>
+                <Info label="Vehicle">{r.vehicle?.regNo ?? '—'}</Info>
+                <Info label="Driver">{r.driver?.name ?? '—'}</Info>
+                <Info label="Starts and ends at">{r.hub.addressLine}</Info>
+                {r.note && <Info label="Note">{r.note}</Info>}
+                {r.cancelNote && <Info label="Cancelled because">{r.cancelNote}</Info>}
+              </div>
+            </Card>
+            <Card title="Stops" testId="route-stops">
+              <Stops route={r} canEdit={canEdit} />
+            </Card>
+            {canEdit && r.status === 'PLANNED' && <AddOrders route={r} />}
+            {r.status === 'PLANNED' && r.stops.length > 0 && can(user.role, 'order.assign') && <AssignRoute route={r} />}
+            {r.status === 'ASSIGNED' && canEdit && (
+              <p className="hint">
+                To hand one order to a carrier, take it off the route, then book it from its order page. <ActionButton action={() => route.refetch()}>Refresh</ActionButton>
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </QueryView>
+  );
+}

@@ -155,3 +155,11 @@ export function lanePricePaise(basis: RateBasis, ratePaise: number, weightKg: nu
   if (distanceKm == null) return null;
   return ratePaise * distanceKm;
 }
+
+/** A total split into n whole-paise shares that add up to it, the remainder on the first shares. */
+export function splitPaise(total: number, n: number): number[] {
+  if (!Number.isInteger(total) || !Number.isInteger(n) || n < 1 || total < 0) throw new RangeError(`Cannot split ${total} into ${n}`);
+  const base = Math.floor(total / n);
+  const rest = total - base * n;
+  return Array.from({ length: n }, (_v, i) => base + (i < rest ? 1 : 0));
+}

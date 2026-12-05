@@ -1,0 +1,97 @@
+import type { TripStatus } from '@prisma/client';
+import { splitPaise } from './money';
+import { OrderedStop, routeStatus, shiftOf, stopOrderProblem, stopStatus } from './routes';
+
+const trip = (status: TripStatus, returnToSender = false) => ({ status, returnToSender });
+
+describe('route shifts', () => {
+  it('reads a shift on one day, up to midnight', () => {
+    expect(shiftOf('08:00', '20:00')).toEqual({ ok: true, startMin: 480, endMin: 1200 });
+    expect(shiftOf('18:00', '24:00')).toEqual({ ok: true, startMin: 1080, endMin: 1440 });
+  });
+
+  it('refuses a backwards, empty, overnight or malformed shift', () => {
+    expect(shiftOf('20:00', '08:00').ok).toBe(false);
+    expect(shiftOf('10:00', '10:00').ok).toBe(false);
+    expect(shiftOf('24:00', '24:00').ok).toBe(false);
+    expect(shiftOf('8:00', '12:00').ok).toBe(false);
+  });
+});
+
+describe('a stop reads its status from its order trip', () => {
+  it('is PLANNED before the route has a driver, and CANCELLED with its trip', () => {
+    expect(stopStatus('DROP', null)).toBe('PLANNED');
+    expect(stopStatus('PICKUP', trip('CANCELLED'))).toBe('CANCELLED');
+    expect(stopStatus('DROP', trip('CANCELLED'))).toBe('CANCELLED');
+  });
+
+  it('a pickup is pending, then arrived, then done from loading on', () => {
+    expect(stopStatus('PICKUP', trip('ASSIGNED'))).toBe('PENDING');
+    expect(stopStatus('PICKUP', trip('AT_PICKUP'))).toBe('ARRIVED');
+    for (const s of ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'HELD', 'RETURNED', 'POD_VERIFIED', 'CLOSED'] as const) expect(stopStatus('PICKUP', trip(s))).toBe('DONE');
+  });
+
+  it('a drop is pending until the driver is there, done once unloaded, and failed when held or sent back', () => {
+    for (const s of ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'] as const) expect(stopStatus('DROP', trip(s))).toBe('PENDING');
+    expect(stopStatus('DROP', trip('AT_DROP'))).toBe('ARRIVED');
+    for (const s of ['UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED'] as const) expect(stopStatus('DROP', trip(s))).toBe('DONE');
+    for (const s of ['HELD', 'RETURNING', 'RETURNED'] as const) expect(stopStatus('DROP', trip(s, s !== 'HELD'))).toBe('FAILED');
+  });
+
+  it('a drop that went back to its hub stays failed after its return is proven', () => {
+    expect(stopStatus('DROP', trip('POD_SUBMITTED', true))).toBe('FAILED');
+    expect(stopStatus('DROP', trip('POD_VERIFIED', true))).toBe('FAILED');
+  });
+});
+
+describe('the route status', () => {
+  const stops = (...s: [OrderedStop['kind'], OrderedStop['status']][]) => s.map(([kind, status]) => ({ kind, status }));
+
+  it('is the stored one before assignment and after cancelling', () => {
+    expect(routeStatus('PLANNED', stops(['PICKUP', 'PLANNED'], ['DROP', 'PLANNED']))).toBe('PLANNED');
+    expect(routeStatus('CANCELLED', [])).toBe('CANCELLED');
+  });
+
+  it('goes from assigned to in progress at the first move, and completes when every drop is finished', () => {
+    expect(routeStatus('ASSIGNED', stops(['PICKUP', 'PENDING'], ['DROP', 'PENDING']))).toBe('ASSIGNED');
+    expect(routeStatus('ASSIGNED', stops(['PICKUP', 'ARRIVED'], ['DROP', 'PENDING']))).toBe('IN_PROGRESS');
+    expect(routeStatus('ASSIGNED', stops(['PICKUP', 'DONE'], ['DROP', 'DONE'], ['PICKUP', 'DONE'], ['DROP', 'ARRIVED']))).toBe('IN_PROGRESS');
+    expect(routeStatus('ASSIGNED', stops(['PICKUP', 'DONE'], ['DROP', 'DONE'], ['PICKUP', 'DONE'], ['DROP', 'FAILED'], ['PICKUP', 'CANCELLED'], ['DROP', 'CANCELLED']))).toBe('COMPLETED');
+  });
+});
+
+describe('reordering stops', () => {
+  const s = (id: string, orderId: string, kind: OrderedStop['kind'], status: OrderedStop['status'] = 'PENDING'): OrderedStop => ({ id, orderId, kind, status });
+  const current = [s('p1', 'o1', 'PICKUP'), s('p2', 'o2', 'PICKUP'), s('d1', 'o1', 'DROP'), s('d2', 'o2', 'DROP')];
+
+  it('accepts any order that picks up before it drops', () => {
+    expect(stopOrderProblem(current, ['p2', 'p1', 'd2', 'd1'])).toBeNull();
+    expect(stopOrderProblem(current, ['p1', 'd1', 'p2', 'd2'])).toBeNull();
+  });
+
+  it('refuses a drop before its pickup, a missing, extra or repeated stop', () => {
+    expect(stopOrderProblem(current, ['d1', 'p1', 'p2', 'd2'])).toMatch(/picked up before/);
+    expect(stopOrderProblem(current, ['p1', 'p2', 'd1'])).toMatch(/every stop/);
+    expect(stopOrderProblem(current, ['p1', 'p2', 'd1', 'd1'])).toMatch(/every stop/);
+    expect(stopOrderProblem(current, ['p1', 'p2', 'd1', 'x9'])).toMatch(/every stop/);
+  });
+
+  it('keeps a stop the driver reached or finished where it is', () => {
+    const started = [s('p1', 'o1', 'PICKUP', 'DONE'), s('p2', 'o2', 'PICKUP', 'ARRIVED'), s('d1', 'o1', 'DROP'), s('d2', 'o2', 'DROP')];
+    expect(stopOrderProblem(started, ['p1', 'p2', 'd2', 'd1'])).toBeNull();
+    expect(stopOrderProblem(started, ['p2', 'p1', 'd1', 'd2'])).toMatch(/stays where it is/);
+  });
+});
+
+describe('splitting a route hire over its orders', () => {
+  it('gives whole paise that add up to the total, the remainder first', () => {
+    expect(splitPaise(100_000, 3)).toEqual([33_334, 33_333, 33_333]);
+    expect(splitPaise(5, 5)).toEqual([1, 1, 1, 1, 1]);
+    expect(splitPaise(7, 1)).toEqual([7]);
+  });
+
+  it('refuses nothing to split into, or a fraction', () => {
+    expect(() => splitPaise(100, 0)).toThrow(RangeError);
+    expect(() => splitPaise(10.5, 2)).toThrow(RangeError);
+  });
+});

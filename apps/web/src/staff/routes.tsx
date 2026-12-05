@@ -19,6 +19,7 @@ import { Dispatch } from './Dispatch';
 import { DriverTerms } from './DriverTerms';
 import { Fares } from './Fares';
 import { Hubs } from './Hubs';
+import { RouteDetail, RoutesList } from './DeliveryRoutes';
 import { Invoices, Ledger, Settlements, TrialBalance } from './Finance';
 import { GigReport } from './GigReport';
 import { LaneRates } from './LaneRates';
@@ -68,6 +69,8 @@ export default function StaffApp() {
         <Route path="orders/new" element={<Guard needs="order.create"><OrderNew /></Guard>} />
         <Route path="orders/:id" element={<OrderDetail />} />
         <Route path="dispatch" element={<Guard needs="dispatch.view"><Dispatch /></Guard>} />
+        <Route path="routes" element={<RoutesList />} />
+        <Route path="routes/:id" element={<RouteDetail />} />
         <Route path="trips" element={<TripsList />} />
         <Route path="trips/:id" element={<TripDetail />} />
         <Route path="parties" element={<PartiesList />} />

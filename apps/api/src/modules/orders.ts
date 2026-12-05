@@ -308,6 +308,7 @@ export class OrdersService {
         trips: { select: { id: true, tripNo: true, status: true }, orderBy: { createdAt: 'desc' } },
         hub: { select: { id: true, code: true, name: true, kind: true } },
         slotBookings: CURRENT_SLOT,
+        route: { select: { id: true, routeNo: true, date: true } },
       },
     });
     if (!order) throw notFound('Order');

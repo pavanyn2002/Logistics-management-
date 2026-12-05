@@ -28,6 +28,8 @@ export const TEMPLATES = {
   PARTNER_NUMBER: t([], 'Sign-in refused', () => 'This number has a partner login, so it cannot sign in to book. Use another number.'),
   TRIP_ASSIGNED: t(['tripNo', 'from', 'to', 'vehicle', 'pickupName', 'reportBy'], 'New trip',
     (p) => `Trip ${p.tripNo}: ${p.from} to ${p.to}, vehicle ${p.vehicle}. Report at ${p.pickupName} by ${p.reportBy}.`),
+  ROUTE_ASSIGNED: t(['routeNo', 'hub', 'stops', 'vehicle', 'reportBy'], 'New route',
+    (p) => `Route ${p.routeNo}: ${p.stops} deliveries from ${p.hub}, vehicle ${p.vehicle}. Report at ${p.hub} by ${p.reportBy}.`),
   IN_TRANSIT: t(['consignment', 'from', 'vehicle', 'expectedBy', 'trackUrl'], 'On its way',
     (p) => `Consignment ${p.consignment} from ${p.from} is on its way in vehicle ${p.vehicle}. Expected by ${p.expectedBy}.${p.trackUrl ? ` Track: ${p.trackUrl}` : ''}`),
   DELIVERED: t(['orderNo', 'from', 'to', 'consignment'], 'Delivered',

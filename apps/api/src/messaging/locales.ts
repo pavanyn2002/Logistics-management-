@@ -18,6 +18,7 @@ const hi: Record<TranslatedKind, LocalText> = {
   DELIVERY_CODE: { title: 'डिलीवरी कोड', render: (p) => `${p.tripNo} का डिलीवरी कोड: ${p.code}। सामान मिलने के बाद ही इसे ड्राइवर को बताएं।` },
   PARTNER_NUMBER: { title: 'साइन इन नहीं हुआ', render: () => 'यह नंबर पार्टनर लॉगिन से जुड़ा है, इसलिए इससे बुकिंग के लिए साइन इन नहीं हो सकता। कोई दूसरा नंबर इस्तेमाल करें।' },
   TRIP_ASSIGNED: { title: 'नई ट्रिप', render: (p) => `ट्रिप ${p.tripNo}: ${p.from} से ${p.to}, वाहन ${p.vehicle}। ${p.reportBy} तक ${p.pickupName} पहुंचें।` },
+  ROUTE_ASSIGNED: { title: 'नया रूट', render: (p) => `रूट ${p.routeNo}: ${p.hub} से ${p.stops} डिलीवरी, वाहन ${p.vehicle}। ${p.reportBy} तक ${p.hub} पहुंचें।` },
   IN_TRANSIT: {
     title: 'रास्ते में',
     render: (p) => `कंसाइनमेंट ${p.consignment} ${p.from} से वाहन ${p.vehicle} में रवाना हो गया है। ${p.expectedBy} तक पहुंचने की उम्मीद है।${p.trackUrl ? ` ट्रैक करें: ${p.trackUrl}` : ''}`,
@@ -53,6 +54,7 @@ const kn: Record<TranslatedKind, LocalText> = {
   DELIVERY_CODE: { title: 'ಡೆಲಿವರಿ ಕೋಡ್', render: (p) => `${p.tripNo} ಡೆಲಿವರಿ ಕೋಡ್: ${p.code}. ಸರಕು ಕೈಸೇರಿದ ನಂತರವೇ ಇದನ್ನು ಚಾಲಕರಿಗೆ ತಿಳಿಸಿ.` },
   PARTNER_NUMBER: { title: 'ಸೈನ್ ಇನ್ ಆಗಲಿಲ್ಲ', render: () => 'ಈ ಸಂಖ್ಯೆಗೆ ಪಾಲುದಾರ ಲಾಗಿನ್ ಇದೆ, ಆದ್ದರಿಂದ ಬುಕಿಂಗ್‌ಗಾಗಿ ಸೈನ್ ಇನ್ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಬೇರೆ ಸಂಖ್ಯೆಯನ್ನು ಬಳಸಿ.' },
   TRIP_ASSIGNED: { title: 'ಹೊಸ ಟ್ರಿಪ್', render: (p) => `ಟ್ರಿಪ್ ${p.tripNo}: ${p.from} ರಿಂದ ${p.to}, ವಾಹನ ${p.vehicle}. ${p.reportBy} ರೊಳಗೆ ${p.pickupName} ತಲುಪಿ.` },
+  ROUTE_ASSIGNED: { title: 'ಹೊಸ ರೂಟ್', render: (p) => `ರೂಟ್ ${p.routeNo}: ${p.hub} ನಿಂದ ${p.stops} ಡೆಲಿವರಿಗಳು, ವಾಹನ ${p.vehicle}. ${p.reportBy} ರೊಳಗೆ ${p.hub} ತಲುಪಿ.` },
   IN_TRANSIT: {
     title: 'ದಾರಿಯಲ್ಲಿದೆ',
     render: (p) => `ಕನ್ಸೈನ್‌ಮೆಂಟ್ ${p.consignment} ${p.from} ರಿಂದ ವಾಹನ ${p.vehicle} ನಲ್ಲಿ ಹೊರಟಿದೆ. ${p.expectedBy} ರೊಳಗೆ ತಲುಪುವ ನಿರೀಕ್ಷೆ ಇದೆ.${p.trackUrl ? ` ಟ್ರ್ಯಾಕ್ ಮಾಡಿ: ${p.trackUrl}` : ''}`,

@@ -433,6 +433,11 @@ export function OrderDetail() {
                     {slotLabel(o.slot)}
                   </Info>
                 )}
+                {o.route && (
+                  <Info label="Route" testId="order-route">
+                    <Link to={`/routes/${o.route.id}`}>{o.route.routeNo}</Link> · {o.route.date}
+                  </Info>
+                )}
                 <Info label="Distance">{o.distanceKm ? `${o.distanceKm} km` : '—'}</Info>
                 <Info label="Price" testId="order-price">
                   <strong>{formatPaise(o.pricePaise)}</strong>

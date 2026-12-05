@@ -32,7 +32,7 @@ export class MockDeviceTransport implements DeviceTransport {
 const SEND_TIMEOUT_MS = 10_000;
 
 /** Kinds that ring on the app's urgent Android channel (sound, heads-up): new offers and new trips. */
-const URGENT = new Set(['NEW_OFFER', 'TRIP_ASSIGNED']);
+const URGENT = new Set(['NEW_OFFER', 'TRIP_ASSIGNED', 'ROUTE_ASSIGNED']);
 /** An offer lasts seconds; one delivered after the phone comes back from a dead zone would ring for nothing. */
 const SHORT_LIVED: Record<string, number> = { NEW_OFFER: 60 };
 const DEFAULT_TTL_SEC = 3600;
