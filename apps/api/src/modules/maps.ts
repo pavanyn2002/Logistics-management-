@@ -12,7 +12,7 @@ import { AppConfig, CONFIG } from '../config';
 import { LIVE_STATUSES, LiveStatus, RouteProfile, byRisk, delayRisk, roadKey, routeProfile } from '../domain/maps';
 import { MapplsMaps } from '../maps/mappls';
 import { TestMaps } from '../maps/mock';
-import { LatLng, MapsAdapter, MapsConfig, MapsError, Place, RoadRoute, inIndia } from '../maps/types';
+import { LatLng, MapsAdapter, MapsConfig, MapsError, Place, RoadMatrix, RoadRoute, inIndia } from '../maps/types';
 import { SettingsService } from './settings';
 
 /** The maps providers this build carries (task L17). */
@@ -31,6 +31,23 @@ const SEARCH_LIMIT = 8;
 const ETA_CONCURRENCY = 8;
 const LIVE_LIMIT = 200;
 const CARRYING: LiveStatus[] = ['LOADED', 'IN_TRANSIT'];
+/** Road matrix cells (one point to another) are kept this long, at most this many: re-planning asks only what is new. */
+const CELL_CACHE_MS = 30 * 60_000;
+const CELL_CACHE_MAX = 400_000;
+/** A plan waits this long for road times at most, then uses estimates. */
+const MATRIX_BUDGET_MS = 25_000;
+const MATRIX_GRACE_MS = 5_000;
+
+/** Road times between points for planning, with how many cells the provider answered. */
+export interface PlanningMatrix {
+  distances: (number | null)[][];
+  durations: (number | null)[][];
+  /** Cells the provider answered, of all cells between different points; 0 when there is no provider. */
+  answered: number;
+  of: number;
+  /** Why road times were not used, when a provider is on but failed. */
+  failure: string | null;
+}
 
 class ConfigureMapsDto {
   @IsOptional() @IsString() @Length(2, 100) name?: string;
@@ -66,6 +83,7 @@ export class MapsService {
   private readonly adapters = new Map(MAPS_ADAPTERS.map((a) => [a.code, a]));
   private readonly roads = new Map<string, { at: number; road: RoadRoute | null }>();
   private readonly etas = new Map<string, { at: number; seconds: number | null }>();
+  private readonly cells = new Map<string, { at: number; m: number | null; s: number | null }>();
   private downUntil = 0;
 
   constructor(
@@ -121,6 +139,7 @@ export class MapsService {
     // Roads from the old settings or provider are not reused.
     this.roads.clear();
     this.etas.clear();
+    this.cells.clear();
     this.downUntil = 0;
     return this.view(saved);
   }
@@ -176,6 +195,83 @@ export class MapsService {
   /** The road for a vehicle type, by its code. */
   async roadFor(points: LatLng[], vehicle: { code: string; payloadKg: number }) {
     return this.road(points, routeProfile(vehicle));
+  }
+
+  /**
+   * Road distance and time between every two points for route planning (PRD RTS-4), from the provider's distance
+   * matrix: cells asked for in the last half hour are not asked again, so re-planning and applying a plan cost little.
+   * Cells the provider could not answer are null (the planner estimates them). `cachedOnly` reads the cache and asks
+   * nothing. Never throws.
+   */
+  async matrix(points: LatLng[], profile: RouteProfile, opts: { cachedOnly?: boolean } = {}): Promise<PlanningMatrix> {
+    const n = points.length;
+    const empty = (): PlanningMatrix => ({ distances: points.map(() => points.map(() => null)), durations: points.map(() => points.map(() => null)), answered: 0, of: n * (n - 1), failure: null });
+    const out = empty();
+    if (n < 2 || !points.every(inIndia)) return out;
+    const live = await this.activeOrNull();
+    if (!live?.adapter.matrix) return out;
+    const key = (p: LatLng) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
+    const keys = points.map(key);
+    // Two stops at one place are 0 apart: not a leg to ask for, nor one left to estimate (review of L30b).
+    out.of = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (keys[i] !== keys[j]) out.of++;
+    // Reading the cache inside a transaction does not wait out a failure of some other maps call (review of L30b).
+    if (!opts.cachedOnly && Date.now() < this.downUntil) return { ...out, failure: 'the maps provider failed a moment ago' };
+    const cellKey = (i: number, j: number) => `${profile}:${keys[i]}>${keys[j]}`;
+    const fresh = (i: number, j: number) => {
+      const hit = this.cells.get(cellKey(i, j));
+      return hit && Date.now() - hit.at < CELL_CACHE_MS ? hit : null;
+    };
+    const missing = points.map((_p, i) => i).filter((i) => points.some((_q, j) => i !== j && keys[i] !== keys[j] && !fresh(i, j)));
+    // Inside a transaction only what was just asked is read: the provider is never waited on while rows are locked.
+    let failure: string | null = null;
+    if (missing.length && !opts.cachedOnly) {
+      // Each block is kept as it arrives; at the time limit no new request starts and the legs not answered are
+      // estimated (review of L30b: a big plan's matrix used to be thrown away whole, its requests still running).
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), MATRIX_BUDGET_MS);
+      timer.unref();
+      const onBlock = (s0: number, d0: number, block: RoadMatrix) => {
+        block.distances.forEach((row, r) => row.forEach((m, c) => this.rememberCell(cellKey(missing[s0 + r], d0 + c), m, block.durations[r][c])));
+      };
+      try {
+        const asked = live.adapter.matrix(missing.map((i) => points[i]), points, profile, live.config, { signal: stop.signal, onBlock });
+        // A provider that does not watch the signal is not waited on much longer.
+        await Promise.race([asked, new Promise<never>((_r, reject) => setTimeout(() => reject(new MapsError('it took too long', false)), MATRIX_BUDGET_MS + MATRIX_GRACE_MS).unref())]);
+      } catch (err) {
+        if (stop.signal.aborted) {
+          this.logger.warn(`Maps provider ${live.adapter.code} took too long for the whole road matrix; the legs not answered are estimates`);
+          failure = 'the maps provider took too long for the whole plan';
+        } else {
+          this.downUntil = Date.now() + BACKOFF_MS;
+          this.logger.warn(`Maps provider ${live.adapter.code} gave no road matrix; planning with estimates for a minute: ${(err as Error).message}`);
+          return { ...out, failure: `the maps provider gave no road times (${(err as Error).message})` };
+        }
+      } finally {
+        clearTimeout(timer);
+        stop.abort();
+      }
+    }
+    out.failure = failure;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        if (i === j || keys[i] === keys[j]) { out.distances[i][j] = 0; out.durations[i][j] = 0; continue; }
+        const c = fresh(i, j);
+        out.distances[i][j] = c?.m ?? null;
+        out.durations[i][j] = c?.s ?? null;
+        if (c?.m != null && c.s != null) out.answered++;
+      }
+    }
+    return out;
+  }
+
+  private rememberCell(key: string, m: number | null, s: number | null) {
+    if (this.cells.size >= CELL_CACHE_MAX) {
+      // Drop the oldest tenth at once rather than one at a time.
+      let drop = Math.ceil(CELL_CACHE_MAX / 10);
+      for (const k of this.cells.keys()) { this.cells.delete(k); if (--drop <= 0) break; }
+    }
+    this.cells.set(key, { at: Date.now(), m, s });
   }
 
   private remember(key: string, road: RoadRoute | null) {

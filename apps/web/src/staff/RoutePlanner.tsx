@@ -5,29 +5,41 @@ import { api } from '../lib/api';
 import { fmtDateTime, fmtTime, toDateInput } from '../lib/format';
 import type { Hub } from '../lib/hubs';
 import {
-  MAX_PLAN_ORDERS, ROUTE_COLOURS, SOLVER_TEXT, applyBody, blankFleetRow, fleetBody, fleetValid, planRequestKey, planTotals, validateFleet,
+  MAX_PLAN_ORDERS, ROUTE_COLOURS, SOLVER_TEXT, TRAVEL_TEXT, applyBody, blankFleetRow, fleetBody, fleetValid, planRequestKey, planTotals, validateFleet, vehicleLabel,
   type FleetRow, type Plan, type PlanCandidate,
 } from '../lib/route-plan';
 import { STOP_KIND_TEXT, validateRoute, type RouteView } from '../lib/routes';
 import { slotLabel } from '../lib/slots';
-import type { Page } from '../lib/types';
+import type { Page, VehicleType } from '../lib/types';
 import { Button, Card, CheckField, Empty, ErrorBanner, Info, Notice, PageHeader, QueryView, SelectField, Table, TextField, useAction } from '../ui';
+import { useVehicleTypes } from './Orders';
 
 const RoutePlanMapCanvas = lazy(() => import('./RoutePlanMapCanvas'));
 const today = () => toDateInput(new Date());
 const hours = (min: number) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
 
-/** The fleet to plan with: kinds of vehicle, what each carries, how many. */
-function FleetEditor({ rows, onChange }: { rows: FleetRow[]; onChange: (rows: FleetRow[]) => void }) {
+/** The fleet to plan with: kinds of vehicle (a type from the catalogue, or values typed in), how many. */
+function FleetEditor({ rows, types, onChange }: { rows: FleetRow[]; types: VehicleType[]; onChange: (rows: FleetRow[]) => void }) {
   const v = validateFleet(rows);
   const set = (i: number, key: keyof FleetRow, value: string) => onChange(rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)));
+  // Choosing a type empties the payload, so the type's own is used unless one is typed over it.
+  const pick = (i: number, code: string) => onChange(rows.map((r, j) => (j === i ? { ...r, vehicleType: code, payloadKg: code ? '' : r.payloadKg || '750' } : r)));
   return (
     <div className="stack" data-testid="plan-fleet">
       {rows.map((r, i) => (
         <div className="form-grid form-grid-4" key={i}>
-          <TextField label="Payload (kg)" inputMode="numeric" value={r.payloadKg} onChange={(e) => set(i, 'payloadKg', e.target.value)} error={v.rows[i]?.payloadKg} />
-          <TextField label="Parcels at most" inputMode="numeric" value={r.maxParcels} onChange={(e) => set(i, 'maxParcels', e.target.value)} error={v.rows[i]?.maxParcels} hint="Empty: weight only." />
+          <SelectField
+            label="Vehicle type" placeholder="Any (type the payload)" value={r.vehicleType} onChange={(e) => pick(i, e.target.value)}
+            options={types.filter((t) => t.active || t.code === r.vehicleType).map((t) => ({ value: t.code, label: `${t.name} · ${t.payloadKg} kg` }))}
+          />
+          <TextField label="Payload (kg)" inputMode="numeric" value={r.payloadKg} onChange={(e) => set(i, 'payloadKg', e.target.value)} error={v.rows[i]?.payloadKg} hint={r.vehicleType ? 'Empty: the type\'s.' : undefined} />
+          <TextField label="Parcels at most" inputMode="numeric" value={r.maxParcels} onChange={(e) => set(i, 'maxParcels', e.target.value)} error={v.rows[i]?.maxParcels} hint="Empty: not counted." />
           <TextField label="Vehicles" inputMode="numeric" value={r.count} onChange={(e) => set(i, 'count', e.target.value)} error={v.rows[i]?.count} />
+          <TextField label="Load space (litres)" inputMode="numeric" value={r.volumeL} onChange={(e) => set(i, 'volumeL', e.target.value)} error={v.rows[i]?.volumeL} hint={r.vehicleType ? 'Empty: from the type\'s body size.' : 'Empty: not counted.'} />
+          <TextField
+            label="Gross weight (kg)" inputMode="numeric" value={r.gvwKg} onChange={(e) => set(i, 'gvwKg', e.target.value)} error={v.rows[i]?.gvwKg}
+            hint={r.vehicleType ? 'Empty: the type\'s. Unknown: every entry rule binds it.' : 'For city entry rules; empty: every rule binds it.'}
+          />
           <div className="form-actions">
             {rows.length > 1 && (
               <button type="button" className="btn btn-small" onClick={() => onChange(rows.filter((_r, j) => j !== i))}>
@@ -75,6 +87,7 @@ function OrdersToPlan({ items, picked, onPick }: { items: PlanCandidate[]; picke
             <th>Drop</th>
             <th>Slot or reporting</th>
             <th className="num">Weight</th>
+            <th className="num">Volume</th>
             <th className="num">Parcels</th>
           </tr>
         </thead>
@@ -95,6 +108,7 @@ function OrdersToPlan({ items, picked, onPick }: { items: PlanCandidate[]; picke
               </td>
               <td className="small">{o.slot ? slotLabel(o.slot) : fmtDateTime(o.reportingAt)}</td>
               <td className="num">{o.weightKg} kg</td>
+              <td className="num">{o.volumeL != null ? `${o.volumeL} L` : '—'}</td>
               <td className="num">{o.packages ?? '—'}</td>
             </tr>
           ))}
@@ -104,7 +118,7 @@ function OrdersToPlan({ items, picked, onPick }: { items: PlanCandidate[]; picke
   );
 }
 
-function PlanView({ plan, onCreate, creating, error }: { plan: Plan; onCreate: () => void; creating: boolean; error: unknown }) {
+function PlanView({ plan, typeName, onCreate, creating, error }: { plan: Plan; typeName: (code: string) => string | undefined; onCreate: () => void; creating: boolean; error: unknown }) {
   const t = planTotals(plan);
   return (
     <Card title="The plan" testId="plan-result">
@@ -117,7 +131,13 @@ function PlanView({ plan, onCreate, creating, error }: { plan: Plan; onCreate: (
           <Info label="Planned by">{SOLVER_TEXT[plan.solver]}</Info>
         </div>
         {plan.note && <Notice tone="warn">{plan.note}</Notice>}
-        <p className="hint">Travel times are estimated from straight-line distances at the city speed (Settings → routing, fares). Nothing is saved until you create the routes.</p>
+        {plan.travelNote && <Notice tone="warn">{plan.travelNote}</Notice>}
+        {plan.entryNote && <Notice tone="warn">{plan.entryNote}</Notice>}
+        <p className="hint" data-testid="plan-travel">
+          {TRAVEL_TEXT[plan.travel]}{' '}
+          {plan.entryRules > 0 ? `${plan.entryRules} goods-vehicle entry rule${plan.entryRules === 1 ? '' : 's'} of the city kept each vehicle out of its bans by its gross weight. ` : ''}
+          Nothing is saved until you create the routes.
+        </p>
         {plan.tiles ? (
           <Suspense fallback={<p className="muted">Loading the map…</p>}>
             <RoutePlanMapCanvas plan={plan} tiles={plan.tiles} />
@@ -128,8 +148,8 @@ function PlanView({ plan, onCreate, creating, error }: { plan: Plan; onCreate: (
         {plan.routes.map((r, i) => (
           <div key={i} className="stack" data-testid="plan-route">
             <h3>
-              <span className={`route-swatch route-colour-${i % ROUTE_COLOURS.length}`} aria-hidden="true" /> Route {i + 1}: a {r.payloadKg} kg vehicle · {r.stops.length / 2} orders · {r.distanceKm} km ·{' '}
-              {hours(r.minutes)} · at most {r.peakKg} kg on board · back by {fmtTime(r.endsAt)}
+              <span className={`route-swatch route-colour-${i % ROUTE_COLOURS.length}`} aria-hidden="true" /> Route {i + 1}: {vehicleLabel(r, r.vehicleType ? typeName(r.vehicleType) : undefined)} · {r.stops.length / 2} orders · {r.distanceKm} km ·{' '}
+              {hours(r.minutes)} · at most {r.peakKg} kg{r.peakVolumeL > 0 ? ` and ${r.peakVolumeL.toLocaleString('en-IN')} litres` : ''} on board · back by {fmtTime(r.endsAt)}
             </h3>
             <Table>
               <thead>
@@ -192,6 +212,8 @@ function PlanView({ plan, onCreate, creating, error }: { plan: Plan; onCreate: (
 /** Plans a hub's orders for a day into routes for a fleet (PRD RTS-4), then creates them. */
 export function RoutePlanner() {
   const navigate = useNavigate();
+  const types = useVehicleTypes();
+  const typeName = (code: string) => types.data?.find((t) => t.code === code)?.name;
   const hubs = useQuery({ queryKey: ['hubs', 'all-open'], queryFn: () => api.get<Page<Hub>>('/hubs', { active: true, pageSize: 100 }), staleTime: 60_000 });
   const [shift, setShift] = useState({ hubId: '', date: today(), from: '08:00', to: '20:00', note: '' });
   const [fleet, setFleet] = useState<FleetRow[]>([blankFleetRow()]);
@@ -241,7 +263,8 @@ export function RoutePlanner() {
           <ErrorBanner error={hubs.error} />
         </Card>
         <Card title="Fleet">
-          <FleetEditor rows={fleet} onChange={(rows) => { setFleet(rows); setAnswer(null); }} />
+          <FleetEditor rows={fleet} types={types.data ?? []} onChange={(rows) => { setFleet(rows); setAnswer(null); }} />
+          <ErrorBanner error={types.error} />
         </Card>
         <Card title="Orders to plan" testId="plan-orders">
           {ready ? (
@@ -258,7 +281,7 @@ export function RoutePlanner() {
             </Button>
           </div>
         </Card>
-        {plan && <PlanView plan={plan} onCreate={() => creating.run()} creating={creating.pending} error={creating.error} />}
+        {plan && <PlanView plan={plan} typeName={typeName} onCreate={() => creating.run()} creating={creating.pending} error={creating.error} />}
       </div>
     </>
   );

@@ -1,4 +1,4 @@
-import { FetchLike, LatLng, MapsAdapter, MapsConfig, MapsError, Place, RoadRoute, RouteProfile, inIndia, num } from './types';
+import { FetchLike, LatLng, MapsAdapter, MapsConfig, MapsError, MatrixOptions, Place, RoadMatrix, RoadRoute, RouteProfile, inIndia, num } from './types';
 
 /**
  * Mappls (MapmyIndia) REST APIs (PRD RTE-1; TRD 16.9: the only provider with confirmed truck routing in India).
@@ -11,6 +11,14 @@ import { FetchLike, LatLng, MapsAdapter, MapsConfig, MapsError, Place, RoadRoute
 const HOSTS = { route: 'https://route.mappls.com', search: 'https://search.mappls.com' } as const;
 const TIMEOUT_MS = 6_000;
 const PROFILES: Record<RouteProfile, string> = { TRUCK: 'trucking', CAR: 'driving', TWO_WHEELER: 'biking' };
+/**
+ * The Distance Matrix API takes at most 100 points a request, sources and destinations together (docs read 5 Dec 2026:
+ * developer.mappls.com "Distance Matrix API", `route/dm/distance_matrix/{profile}/{points}?sources=&destinations=`,
+ * answers `results.distances` in metres and `results.durations` in seconds, rows by source). Bigger matrices go in
+ * blocks of 50 sources by 50 destinations, a few at a time.
+ */
+const MATRIX_BLOCK = 50;
+const MATRIX_CONCURRENCY = 4;
 
 interface MapplsConfig {
   accessToken: string;
@@ -39,10 +47,11 @@ export class MapplsMaps implements MapsAdapter {
     return { accessToken: token, truckProfile: config.truckProfile !== false };
   }
 
-  private async get(url: string): Promise<Json | null> {
+  private async get(url: string, stop?: AbortSignal): Promise<Json | null> {
     let res: { status: number; text(): Promise<string> };
     try {
-      res = await this.http(url, { method: 'GET', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const signal = stop ? AbortSignal.any([stop, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+      res = await this.http(url, { method: 'GET', headers: { Accept: 'application/json' }, signal });
     } catch (err) {
       throw new MapsError(`Mappls did not answer: ${(err as Error).message}`, false);
     }
@@ -73,6 +82,42 @@ export class MapplsMaps implements MapsAdapter {
     const durationS = num(first?.duration);
     if (distanceM == null || durationS == null || distanceM < 0 || durationS < 0) return null;
     return { distanceM: Math.round(distanceM), durationS: Math.round(durationS) };
+  }
+
+  async matrix(sources: LatLng[], destinations: LatLng[], profile: RouteProfile, config: MapsConfig, opts: MatrixOptions = {}): Promise<RoadMatrix> {
+    const c = config as unknown as MapplsConfig;
+    const mode = profile === 'TRUCK' && !c.truckProfile ? 'driving' : PROFILES[profile];
+    const out: RoadMatrix = { distances: sources.map(() => destinations.map(() => null)), durations: sources.map(() => destinations.map(() => null)) };
+    const blocks: [number, number][] = [];
+    for (let s = 0; s < sources.length; s += MATRIX_BLOCK) for (let d = 0; d < destinations.length; d += MATRIX_BLOCK) blocks.push([s, d]);
+    const one = async ([s0, d0]: [number, number]) => {
+      const src = sources.slice(s0, s0 + MATRIX_BLOCK);
+      const dst = destinations.slice(d0, d0 + MATRIX_BLOCK);
+      const path = [...src, ...dst].map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
+      const q = `sources=${src.map((_p, i) => i).join(';')}&destinations=${dst.map((_p, i) => src.length + i).join(';')}`;
+      const body = await this.get(`${this.hosts.route}/route/dm/distance_matrix/${mode}/${path}?${q}&access_token=${encodeURIComponent(c.accessToken)}`, opts.signal);
+      const results = body?.results as Json | undefined;
+      const code = String(results?.code ?? body?.responseCode ?? 'ok').toLowerCase();
+      if (!results || (code !== 'ok' && code !== '200')) return;
+      const cell = (grid: unknown, i: number, j: number) => {
+        const row = Array.isArray(grid) ? grid[i] : undefined;
+        const v = Array.isArray(row) ? num(row[j]) : null;
+        return v != null && v >= 0 ? Math.round(v) : null;
+      };
+      const block: RoadMatrix = { distances: src.map((_a, i) => dst.map((_b, j) => cell(results.distances, i, j))), durations: src.map((_a, i) => dst.map((_b, j) => cell(results.durations, i, j))) };
+      for (let i = 0; i < src.length; i++) {
+        for (let j = 0; j < dst.length; j++) {
+          out.distances[s0 + i][d0 + j] = block.distances[i][j];
+          out.durations[s0 + i][d0 + j] = block.durations[i][j];
+        }
+      }
+      opts.onBlock?.(s0, d0, block);
+    };
+    for (let k = 0; k < blocks.length; k += MATRIX_CONCURRENCY) {
+      if (opts.signal?.aborted) throw new MapsError('Mappls took too long for the whole matrix', false);
+      await Promise.all(blocks.slice(k, k + MATRIX_CONCURRENCY).map(one));
+    }
+    return out;
   }
 
   async search(query: string, near: LatLng | null, limit: number, config: MapsConfig): Promise<Place[]> {

@@ -499,6 +499,7 @@ async function main() {
       await staff.getByLabel('Distance (km)').fill('840');
       await staff.getByLabel('Material').fill('Groceries');
       await staff.getByLabel('Weight (kg)').fill('500');
+      await staff.getByLabel('Volume (litres)').fill('800');
       await staff.getByLabel('Vehicle type').selectOption('TATA_ACE');
       await staff.getByLabel('Price (₹)').fill('25000');
       await staff.getByRole('button', { name: 'Create order' }).click();
@@ -522,6 +523,7 @@ async function main() {
       await staff.getByTestId('route-stop').nth(1).waitFor();
       await expectText(staff.getByTestId('stop-status').first(), 'Planned', 'Stop status');
       await expectText(staff.getByTestId('route-load'), 'kg on board', 'Route load');
+      await expectText(staff.getByTestId('route-load'), '800 litres', 'Route load in litres');
       await staff.goto(orderUrl);
       await expectText(staff.getByTestId('order-route'), 'RUT/', 'Order route');
       // The day's board lists the route; the planner page opens with the fleet form.
@@ -530,6 +532,13 @@ async function main() {
       await expectText(staff.getByTestId('board-punctuality').first(), 'Not assigned', 'Route board punctuality');
       await staff.goto(`${BASE}/routes/plan`);
       await staff.getByTestId('plan-fleet').getByLabel('Payload (kg)').first().waitFor();
+      await staff.getByTestId('plan-fleet').getByLabel('Vehicle type').first().selectOption('TATA_ACE');
+      // The city's goods-vehicle entry rules: Bengaluru's heavy-vehicle ban, each rule to verify (added once).
+      await staff.goto(`${BASE}/cities`);
+      await staff.getByRole('link', { name: 'Bengaluru', exact: true }).click();
+      await staff.getByTestId('entry-rules-pack').click();
+      await expectText(staff.getByTestId('entry-rule').first(), 'Heavy goods vehicles', 'Entry rules');
+      await expectText(staff.getByTestId('entry-rule').first(), 'to verify', 'Entry rule to verify');
     });
 
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.

@@ -17,11 +17,16 @@ export interface RouteStop {
   plannedAt: string | null;
   /** Locked by a planner: re-planning keeps it in its place among the fixed stops. */
   locked: boolean;
-  order: { id: string; orderNo: string; status: string; parcels: number | null; weightKg: number; consigneePhone?: string | null };
+  order: { id: string; orderNo: string; status: string; parcels: number | null; weightKg: number; volumeL?: number | null; consigneePhone?: string | null };
   trip: { id: string; tripNo: string; status: TripStatus } | null;
   place: { name: string; address: string; city: string; pincode: string | null; lat: number | null; lng: number | null };
   window: { from: string | null; to: string | null };
   slot: BookedSlot | null;
+  /**
+   * The city entry rule the assigned vehicle would break at this stop at its planned time (PRD CTY-1), for stops still
+   * to come; null when none does or no vehicle is assigned.
+   */
+  entryBan?: { ruleId: string; name: string; verify: boolean } | null;
 }
 
 export interface RouteView {
@@ -40,7 +45,7 @@ export interface RouteView {
   cancelNote: string | null;
   orders: number;
   /** Everything it carries, and the most on board at once in the stop order. */
-  load: { totalKg: number; peakKg: number };
+  load: { totalKg: number; peakKg: number; peakVolumeL?: number };
   /** The fixed hire for the whole route (staff only); null when each trip is paid by the earning rule. */
   hirePricePaise?: number | null;
   stops: RouteStop[];
@@ -141,3 +146,18 @@ export function takesOrders(r: Pick<RouteView, 'status' | 'endsAt'>, now: Date):
 /** The weight of the ticked orders, to set against what the vehicle has left. */
 export const pickedKg = (items: readonly Pick<RouteCandidate, 'id' | 'weightKg'>[], picked: readonly string[]): number =>
   items.filter((o) => picked.includes(o.id)).reduce((kg, o) => kg + o.weightKg, 0);
+
+/** Orders of a route that can move to another route: any on a planned route; on an assigned one, those not yet started. */
+export function movableOrders(route: Pick<RouteView, 'status' | 'stops'>): { id: string; orderNo: string }[] {
+  const out = new Map<string, string>();
+  for (const s of route.stops) {
+    if (s.kind !== 'DROP') continue;
+    if (route.status === 'PLANNED' || (route.status === 'ASSIGNED' && s.trip?.status === 'ASSIGNED')) out.set(s.order.id, s.order.orderNo);
+  }
+  return [...out.entries()].map(([id, orderNo]) => ({ id, orderNo }));
+}
+
+/** Routes an order can move to: the same hub and day, planned, or assigned with its shift not over. */
+export function moveTargets<R extends Pick<RouteView, 'id' | 'status' | 'endsAt'>>(from: Pick<RouteView, 'id'>, routes: readonly R[], now: Date): R[] {
+  return routes.filter((r) => r.id !== from.id && (r.status === 'PLANNED' || (r.status === 'ASSIGNED' && new Date(r.endsAt) > now)));
+}

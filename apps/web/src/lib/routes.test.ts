@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blankRoute, editable, moveStop, pickedKg, routeBody, takesOrders, validateRoute, type RouteStop } from './routes';
+import { blankRoute, editable, moveStop, pickedKg, routeBody, takesOrders, validateRoute, type RouteStop, movableOrders, moveTargets } from './routes';
 
 describe('the new route form', () => {
   it('passes a complete route and trims what it sends', () => {
@@ -60,5 +60,28 @@ describe('adding orders to a route', () => {
     expect(pickedKg(items, ['a', 'c'])).toBe(350);
     expect(pickedKg(items, [])).toBe(0);
     expect(pickedKg(items, ['gone'])).toBe(0);
+  });
+});
+
+describe('moving an order between routes', () => {
+  const drop = (orderId: string, trip: string | null) => ({ kind: 'DROP' as const, order: { id: orderId, orderNo: orderId.toUpperCase() }, trip: trip ? { status: trip } : null });
+  const pick = (orderId: string) => ({ kind: 'PICKUP' as const, order: { id: orderId, orderNo: orderId.toUpperCase() }, trip: null });
+
+  it('moves any order of a planned route, and only orders not yet started off an assigned one', () => {
+    expect(movableOrders({ status: 'PLANNED', stops: [pick('a'), drop('a', null), drop('b', null)] } as never)).toEqual([{ id: 'a', orderNo: 'A' }, { id: 'b', orderNo: 'B' }]);
+    expect(movableOrders({ status: 'ASSIGNED', stops: [drop('a', 'ASSIGNED'), drop('b', 'IN_TRANSIT')] } as never)).toEqual([{ id: 'a', orderNo: 'A' }]);
+    expect(movableOrders({ status: 'IN_PROGRESS', stops: [drop('a', 'ASSIGNED')] } as never)).toEqual([]);
+  });
+
+  it('moves onto planned routes and assigned ones whose shift is not over, never the same route', () => {
+    const now = new Date('2026-12-08T06:00:00Z');
+    const routes = [
+      { id: 'self', status: 'PLANNED' as const, endsAt: '2026-12-08T12:00:00Z' },
+      { id: 'planned', status: 'PLANNED' as const, endsAt: '2026-12-08T05:00:00Z' },
+      { id: 'running', status: 'ASSIGNED' as const, endsAt: '2026-12-08T12:00:00Z' },
+      { id: 'over', status: 'ASSIGNED' as const, endsAt: '2026-12-08T05:00:00Z' },
+      { id: 'out', status: 'IN_PROGRESS' as const, endsAt: '2026-12-08T12:00:00Z' },
+    ];
+    expect(moveTargets({ id: 'self' }, routes, now).map((r) => r.id)).toEqual(['planned', 'running']);
   });
 });

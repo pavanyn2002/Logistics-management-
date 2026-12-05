@@ -1,5 +1,5 @@
 import { haversineKm } from '../domain/eway';
-import { LatLng, MapsAdapter, MapsConfig, MapsError, Place, RoadRoute, RouteProfile } from './types';
+import { LatLng, MapsAdapter, MapsConfig, MapsError, MatrixOptions, Place, RoadMatrix, RoadRoute, RouteProfile } from './types';
 
 /** A few Bengaluru places the test provider knows, so search and the booking app's address field can be tried. */
 export const TEST_PLACES: Place[] = [
@@ -50,6 +50,14 @@ export class TestMaps implements MapsAdapter {
     for (let i = 1; i < points.length; i++) km += haversineKm(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng);
     const distanceM = Math.round(km * TEST_ROAD_FACTOR * 1000);
     return { distanceM, durationS: Math.round((distanceM / 1000 / TEST_SPEED_KMPH) * 3600) };
+  }
+
+  async matrix(sources: LatLng[], destinations: LatLng[], _profile: RouteProfile, config: MapsConfig, opts: MatrixOptions = {}): Promise<RoadMatrix> {
+    const noRoute = this.reach(config).noRoute;
+    const distances = sources.map((a) => destinations.map((b) => (noRoute ? null : Math.round(haversineKm(a.lat, a.lng, b.lat, b.lng) * TEST_ROAD_FACTOR * 1000))));
+    const m = { distances, durations: distances.map((row) => row.map((d) => (d == null ? null : Math.round((d / 1000 / TEST_SPEED_KMPH) * 3600)))) };
+    opts.onBlock?.(0, 0, m);
+    return m;
   }
 
   async search(query: string, near: LatLng | null, limit: number, config: MapsConfig): Promise<Place[]> {

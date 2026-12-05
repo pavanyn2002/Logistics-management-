@@ -16,6 +16,20 @@ export interface RoadRoute {
   durationS: number;
 }
 
+/**
+ * Road distances and times between points (rows: sources, columns: destinations); a cell is null when the provider
+ * found no road for it. Used for route planning (PRD RTS-4).
+ */
+export interface RoadMatrix {
+  distances: (number | null)[][];
+  durations: (number | null)[][];
+}
+
+export interface MatrixOptions {
+  signal?: AbortSignal;
+  onBlock?: (s0: number, d0: number, block: RoadMatrix) => void;
+}
+
 /** A place a search or reverse geocode found. */
 export interface Place {
   name: string;
@@ -39,6 +53,12 @@ export interface MapsAdapter {
   checkConfig(config: MapsConfig): MapsConfig;
   /** The road from the first point to the last through the others; null when the provider finds no road. */
   route(points: LatLng[], profile: RouteProfile, config: MapsConfig): Promise<RoadRoute | null>;
+  /**
+   * Road distance and time from each source to each destination; throws MapsError when the provider fails. A provider
+   * that answers in blocks hands each block to `onBlock` as it arrives (rows and columns from `s0`, `d0`) and starts no
+   * new request once `signal` is aborted, so what arrived before a time limit is kept.
+   */
+  matrix?(sources: LatLng[], destinations: LatLng[], profile: RouteProfile, config: MapsConfig, opts?: MatrixOptions): Promise<RoadMatrix>;
   /** Places matching what was typed, nearest to `near` first when given. At most `limit`. */
   search(query: string, near: LatLng | null, limit: number, config: MapsConfig): Promise<Place[]>;
   /** The address at a point, or null. */

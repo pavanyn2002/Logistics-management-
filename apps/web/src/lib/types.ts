@@ -120,6 +120,8 @@ export interface VehicleType {
   bodyLengthMm: number | null;
   bodyWidthMm: number | null;
   bodyHeightMm: number | null;
+  /** Gross vehicle weight, laden, for city entry rules (PRD CTY-1); null where not entered. */
+  gvwKg: number | null;
   photoFileId: string | null;
   serviceTypes: ('INTERCITY_FTL' | 'CITY_ON_DEMAND' | 'CITY_SCHEDULED')[];
   active: boolean;
@@ -200,6 +202,8 @@ export interface Order {
   material: string;
   weightKg: number;
   packages: number | null;
+  /** Litres the goods take; null when not given. */
+  volumeL?: number | null;
   /** Hidden from drivers and suppliers. */
   declaredValueRupees?: number;
   isHazmat: boolean;

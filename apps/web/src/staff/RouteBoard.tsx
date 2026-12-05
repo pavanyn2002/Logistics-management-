@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { fmtDateTime, fmtTime, toDateInput } from '../lib/format';
 import type { Hub } from '../lib/hubs';
 import { can } from '../lib/perm';
-import { progressOf, punctuality, type Board } from '../lib/route-plan';
+import { ETA_FROM_TEXT, progressOf, punctuality, type Board } from '../lib/route-plan';
 import { ROUTE_STATUS_TEXT, STOP_KIND_TEXT } from '../lib/routes';
 import type { Page } from '../lib/types';
 import { Badge, Info, PageHeader, QueryView, SelectField, Table, TextField } from '../ui';
@@ -54,7 +54,10 @@ export function RouteBoard() {
                 <Info label="Failed">{b.totals.failed}</Info>
                 <Info label="Late stops">{b.totals.late}</Info>
               </div>
-              <p className="hint">A stop is late once it is more than {b.graceMinutes} minutes past its planned time.{b.today ? ' Refreshed every 30 seconds.' : ''}</p>
+              <p className="hint">
+                A stop is late once it is more than {b.graceMinutes} minutes past its planned time. For a route on the road, each stop ahead is expected by driving on from the driver now; one expected late counts
+                as behind before it is missed.{b.today ? ' Refreshed every 30 seconds.' : ''}
+              </p>
               {b.items.length === 0 ? (
                 <p className="muted">No routes for this day.</p>
               ) : (
@@ -103,10 +106,14 @@ export function RouteBoard() {
                             <span className={`badge badge-${TONE_BADGE[on.tone]}`} data-testid="board-punctuality">
                               {on.text}
                             </span>
+                            {r.expectedLate > 0 && <div className="small field-error">{r.expectedLate} stop{r.expectedLate === 1 ? '' : 's'} expected late</div>}
                           </td>
                           <td className="num">{r.late}</td>
                           <td className="num">{r.failed}</td>
-                          <td className="small">{r.next ? `${STOP_KIND_TEXT[r.next.kind]} ${r.next.orderNo}${r.next.plannedAt ? ` at ${fmtTime(r.next.plannedAt)}` : ''}` : '—'}</td>
+                          <td className="small" data-testid="board-next">
+                            {r.next ? `${STOP_KIND_TEXT[r.next.kind]} ${r.next.orderNo}${r.next.plannedAt ? ` at ${fmtTime(r.next.plannedAt)}` : ''}` : '—'}
+                            {r.next?.etaAt && r.etaFrom && <div className="muted">expected {fmtTime(r.next.etaAt)}, {ETA_FROM_TEXT[r.etaFrom]}</div>}
+                          </td>
                           <td className="small">{r.lastSeenAt ? fmtDateTime(r.lastSeenAt) : '—'}</td>
                         </tr>
                       );

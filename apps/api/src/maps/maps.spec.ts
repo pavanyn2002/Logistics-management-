@@ -97,6 +97,58 @@ describe('MapplsMaps', () => {
   });
 });
 
+describe('MapplsMaps distance matrix', () => {
+  const config = new MapplsMaps().checkConfig({ accessToken: TOKEN });
+
+  it('asks the distance matrix with sources and destinations, longitude first, and reads rows by source', async () => {
+    const f = fake({ status: 200, body: { results: { code: 'Ok', distances: [[0, 6890.4], [6901, 0]], durations: [[0, 1210.6], [1220, 0]] } } });
+    expect(await f.adapter.matrix([PEENYA, MALLESWARAM], [PEENYA, MALLESWARAM], 'TRUCK', config)).toEqual({ distances: [[0, 6890], [6901, 0]], durations: [[0, 1211], [1220, 0]] });
+    expect(f.urls[0]).toBe(`https://route.test/route/dm/distance_matrix/trucking/77.519700,13.028500;77.570900,13.003500;77.519700,13.028500;77.570900,13.003500?sources=0;1&destinations=2;3&access_token=${TOKEN}`);
+  });
+
+  it('leaves a cell it has no road for empty, and a whole block empty when the answer is not ok', async () => {
+    const f = fake({ status: 200, body: { results: { code: 'Ok', distances: [[null, -1]], durations: [['x', 30]] } } }, { status: 200, body: { results: { code: 'NoRoute' } } });
+    expect(await f.adapter.matrix([PEENYA], [PEENYA, MALLESWARAM], 'CAR', config)).toEqual({ distances: [[null, null]], durations: [[null, 30]] });
+    expect(await f.adapter.matrix([PEENYA], [MALLESWARAM], 'TWO_WHEELER', config)).toEqual({ distances: [[null]], durations: [[null]] });
+    expect(f.urls[1]).toContain('/distance_matrix/biking/');
+  });
+
+  it('splits a big matrix into blocks of 50 by 50 and puts each answer in its place', async () => {
+    const points = Array.from({ length: 60 }, (_v, i) => ({ lat: 12.9 + i / 1000, lng: 77.5 }));
+    const replies = Array.from({ length: 4 }, (_v, b) => ({ status: 200, body: { results: { code: 'Ok', distances: Array.from({ length: 60 }, () => Array.from({ length: 60 }, () => b + 1)), durations: Array.from({ length: 60 }, () => Array.from({ length: 60 }, () => 10)) } } }));
+    const f = fake(...replies);
+    const m = await f.adapter.matrix(points, points, 'CAR', config);
+    expect(f.urls).toHaveLength(4);
+    expect(new Set(f.urls.map((u) => u.split('/distance_matrix/')[1])).size).toBe(4);
+    expect(m.distances).toHaveLength(60);
+    expect(m.distances[59]).toHaveLength(60);
+    expect(m.distances.flat().every((d) => d != null && d >= 1 && d <= 4)).toBe(true);
+  });
+
+  it('hands each block over as it arrives and starts no new request once told to stop (review of L30b)', async () => {
+    const points = Array.from({ length: 110 }, (_v, i) => ({ lat: 12.9 + i / 1000, lng: 77.5 }));
+    const grid = (v: number) => Array.from({ length: 50 }, () => Array.from({ length: 50 }, () => v));
+    const stop = new AbortController();
+    const urls: string[] = [];
+    const http: FetchLike = async (url) => {
+      urls.push(url);
+      // The time limit passes while the first four blocks are out.
+      if (urls.length === 4) stop.abort();
+      return { status: 200, text: async () => JSON.stringify({ results: { code: 'Ok', distances: grid(5), durations: grid(9) } }) };
+    };
+    const blocks: [number, number][] = [];
+    const adapter = new MapplsMaps(http, { route: 'https://route.test', search: 'https://search.test' });
+    await expect(adapter.matrix(points, points, 'CAR', config, { signal: stop.signal, onBlock: (s0, d0) => blocks.push([s0, d0]) })).rejects.toMatchObject({ refused: false });
+    expect(urls).toHaveLength(4);
+    expect(blocks).toEqual([[0, 0], [0, 50], [0, 100], [50, 0]]);
+  });
+
+  it('tells a refusal from an unreachable service', async () => {
+    await expect(fake({ status: 401, body: {} }).adapter.matrix([PEENYA], [MALLESWARAM], 'CAR', config)).rejects.toMatchObject({ refused: true });
+    await expect(fake(new Error('ECONNRESET')).adapter.matrix([PEENYA], [MALLESWARAM], 'CAR', config)).rejects.toMatchObject({ refused: false });
+  });
+});
+
 describe('TestMaps', () => {
   const t = new TestMaps();
   const config = t.checkConfig({});
@@ -115,6 +167,15 @@ describe('TestMaps', () => {
     expect(await t.search('mumbai', null, 5, config)).toEqual([]);
     expect(await t.reverse({ lat: 13.029, lng: 77.52 }, config)).toMatchObject({ name: 'Peenya 2nd Stage', pincode: '560058', lat: 13.029 });
     expect(await t.reverse({ lat: 15, lng: 75 }, config)).toBeNull();
+  });
+
+  it('gives a road matrix at the same speed and stretch, and none on request', async () => {
+    const m = await t.matrix([PEENYA], [PEENYA, MALLESWARAM], 'CAR', config);
+    const r = await t.route([PEENYA, MALLESWARAM], 'CAR', config);
+    expect(m.distances[0][0]).toBe(0);
+    expect(m.distances[0][1]).toBe(r!.distanceM);
+    expect(m.durations[0][1]).toBe(r!.durationS);
+    expect(await t.matrix([PEENYA], [MALLESWARAM], 'CAR', t.checkConfig({ noRoute: true }))).toEqual({ distances: [[null]], durations: [[null]] });
   });
 
   it('tries the failure paths on request and refuses unknown settings', async () => {

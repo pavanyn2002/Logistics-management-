@@ -78,7 +78,7 @@ describe('editableConfig', () => {
 });
 
 describe('vehicleTypeBody', () => {
-  const f = { code: ' ev_three_wheeler ', name: ' EV three-wheeler ', payloadKg: '500', bodyLengthMm: '', bodyWidthMm: '', bodyHeightMm: '', serviceTypes: ['CITY_ON_DEMAND'], sortOrder: '' };
+  const f = { code: ' ev_three_wheeler ', name: ' EV three-wheeler ', payloadKg: '500', bodyLengthMm: '', bodyWidthMm: '', bodyHeightMm: '', gvwKg: '', serviceTypes: ['CITY_ON_DEMAND'], sortOrder: '' };
 
   it('makes an entry with an upper-cased code, and leaves the code out of a change', () => {
     expect(vehicleTypeBody(f, true)).toEqual({ body: { code: 'EV_THREE_WHEELER', name: 'EV three-wheeler', payloadKg: 500, serviceTypes: ['CITY_ON_DEMAND'] }, errors: null });
@@ -87,6 +87,14 @@ describe('vehicleTypeBody', () => {
     expect(vehicleTypeBody(f, true).body).not.toHaveProperty('bodyLengthMm');
     expect(vehicleTypeBody({ ...f, bodyWidthMm: '1400' }, false).body).toMatchObject({ bodyLengthMm: null, bodyWidthMm: 1400, bodyHeightMm: null });
     expect(vehicleTypeBody({ ...f, bodyLengthMm: '2100', bodyWidthMm: '1400', bodyHeightMm: '100', sortOrder: '5' }, true).body).toMatchObject({ bodyLengthMm: 2100, bodyWidthMm: 1400, bodyHeightMm: 100, sortOrder: 5 });
+  });
+
+  it('takes a gross weight, leaves it out of a new entry when blank, and clears it on a change', () => {
+    expect(vehicleTypeBody({ ...f, gvwKg: '16000' }, true).body).toMatchObject({ gvwKg: 16000 });
+    expect(vehicleTypeBody(f, true).body).not.toHaveProperty('gvwKg');
+    expect(vehicleTypeBody(f, false).body).toMatchObject({ gvwKg: null });
+    expect(vehicleTypeBody({ ...f, gvwKg: '99' }, true).errors?.gvwKg).toBeTruthy();
+    expect(vehicleTypeBody({ ...f, gvwKg: '60001' }, true).errors?.gvwKg).toBeTruthy();
   });
 
   it('refuses a bad code, payload, size or no service type', () => {

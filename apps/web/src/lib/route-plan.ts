@@ -15,6 +15,7 @@ export interface PlanCandidate {
   reportingAt: string;
   packages: number | null;
   weightKg: number;
+  volumeL: number | null;
   dropName: string;
   dropCity: string;
   dropPincode: string | null;
@@ -25,14 +26,34 @@ export interface PlanCandidate {
   slot: BookedSlot | null;
 }
 
-export type UnplannedReason = 'TOO_HEAVY' | 'TOO_MANY_PARCELS' | 'NO_FIT' | 'NOT_AVAILABLE' | 'NO_LOCATION' | 'OUTSIDE_SHIFT';
+export type UnplannedReason = 'TOO_HEAVY' | 'TOO_MANY_PARCELS' | 'TOO_BULKY' | 'ENTRY_BLOCKED' | 'NO_FIT' | 'NOT_AVAILABLE' | 'NO_LOCATION' | 'OUTSIDE_SHIFT';
 
 export interface PlanStop { orderId: string; orderNo: string; kind: StopKind; plannedAt: string; place: string; lat: number; lng: number }
-export interface PlanRoute { payloadKg: number; maxParcels: number | null; distanceKm: number; minutes: number; peakKg: number; endsAt: string; stops: PlanStop[] }
+export interface PlanRoute {
+  vehicleType: string | null;
+  payloadKg: number;
+  maxParcels: number | null;
+  volumeL: number | null;
+  gvwKg: number | null;
+  distanceKm: number;
+  minutes: number;
+  peakKg: number;
+  peakVolumeL: number;
+  endsAt: string;
+  stops: PlanStop[];
+}
+/** Where travel times came from: the maps provider's roads, partly, or straight-line estimates. */
+export type Travel = 'ROAD' | 'MIXED' | 'ESTIMATE';
 export interface Plan {
   solver: 'VROOM' | 'BUILTIN';
   note: string | null;
-  travel: 'ESTIMATE';
+  travel: Travel;
+  /** Why road times were not (all) used; null when they were, or when no maps provider is set. */
+  travelNote: string | null;
+  /** Set when a kind of vehicle has no gross weight while the city has weight-banded entry rules (they then keep it out). */
+  entryNote?: string | null;
+  /** The city's goods-vehicle entry rules in force that day, which the plan kept to. */
+  entryRules: number;
   startsAt: string;
   endsAt: string;
   tiles: { url: string; attribution: string } | null;
@@ -54,21 +75,35 @@ export function planRequestKey(r: { hubId: string; date: string; from: string; t
 
 export const SOLVER_TEXT: Record<Plan['solver'], string> = { VROOM: 'VROOM route planner', BUILTIN: 'built-in planner' };
 
-/** One kind of vehicle in the fleet: how many, what each carries. Text as typed. */
-export interface FleetRow { payloadKg: string; maxParcels: string; count: string }
+export const TRAVEL_TEXT: Record<Travel, string> = {
+  ROAD: 'Travel times are road times from the maps provider.',
+  MIXED: 'Travel times are road times from the maps provider, with straight-line estimates where it had no road.',
+  ESTIMATE: 'Travel times are estimated from straight-line distances at the city speed (Settings → routing, fares); set up a maps provider for road times.',
+};
+
+/**
+ * One kind of vehicle in the fleet: a vehicle type (its payload, load space and gross weight) or values typed in, any
+ * of which count over the type's; how many. Text as typed.
+ */
+export interface FleetRow { vehicleType: string; payloadKg: string; maxParcels: string; volumeL: string; gvwKg: string; count: string }
 export type FleetErrors = Partial<Record<keyof FleetRow, string>>[];
 
-export const blankFleetRow = (): FleetRow => ({ payloadKg: '750', maxParcels: '', count: '2' });
+export const blankFleetRow = (): FleetRow => ({ vehicleType: '', payloadKg: '750', maxParcels: '', volumeL: '', gvwKg: '', count: '2' });
 
 const WHOLE = /^\d+$/;
 const whole = (v: string, min: number, max: number): number | null => (WHOLE.test(v.trim()) && Number(v) >= min && Number(v) <= max ? Number(v) : null);
 
-/** What the API refuses in a fleet: a payload 1–80,000 kg, parcels empty or 1–10,000, 1–30 vehicles in all. */
+/**
+ * What the API refuses in a fleet: a vehicle type or a payload 1–80,000 kg, parcels empty or 1–10,000, litres empty or
+ * 1–200,000, gross weight empty or 100–60,000 kg, 1–30 vehicles in all.
+ */
 export function validateFleet(rows: readonly FleetRow[]): { rows: FleetErrors; total: string | null } {
   const errors = rows.map((r) => {
     const e: Partial<Record<keyof FleetRow, string>> = {};
-    if (whole(r.payloadKg, 1, 80_000) == null) e.payloadKg = 'Kilograms, 1 to 80,000';
+    if (r.payloadKg.trim() ? whole(r.payloadKg, 1, 80_000) == null : !r.vehicleType) e.payloadKg = r.vehicleType ? 'Empty for the type\'s, or 1 to 80,000' : 'Kilograms, 1 to 80,000';
     if (r.maxParcels.trim() && whole(r.maxParcels, 1, 10_000) == null) e.maxParcels = 'Empty, or 1 to 10,000';
+    if (r.volumeL.trim() && whole(r.volumeL, 1, 200_000) == null) e.volumeL = 'Empty, or 1 to 200,000';
+    if (r.gvwKg.trim() && whole(r.gvwKg, 100, 60_000) == null) e.gvwKg = 'Empty, or 100 to 60,000';
     if (whole(r.count, 1, MAX_PLAN_VEHICLES) == null) e.count = `1 to ${MAX_PLAN_VEHICLES}`;
     return e;
   });
@@ -78,13 +113,34 @@ export function validateFleet(rows: readonly FleetRow[]): { rows: FleetErrors; t
 
 export const fleetValid = (v: ReturnType<typeof validateFleet>): boolean => !v.total && v.rows.every((e) => Object.keys(e).length === 0);
 
-export function fleetBody(rows: readonly FleetRow[]): { payloadKg: number; maxParcels?: number; count: number }[] {
-  return rows.map((r) => ({ payloadKg: Number(r.payloadKg), ...(r.maxParcels.trim() ? { maxParcels: Number(r.maxParcels) } : {}), count: Number(r.count) }));
+export interface VehicleFields { vehicleType?: string; payloadKg?: number; maxParcels?: number; volumeL?: number; gvwKg?: number }
+
+export function fleetBody(rows: readonly FleetRow[]): (VehicleFields & { count: number })[] {
+  const n = (v: string) => (v.trim() ? Number(v) : undefined);
+  return rows.map((r) => {
+    const fields: VehicleFields = { vehicleType: r.vehicleType || undefined, payloadKg: n(r.payloadKg), maxParcels: n(r.maxParcels), volumeL: n(r.volumeL), gvwKg: n(r.gvwKg) };
+    return { ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), count: Number(r.count) };
+  });
 }
 
-/** The plan's routes as the API creates them: each route's stops in order. */
-export function applyBody(plan: Pick<Plan, 'routes'>): { routes: { stops: { orderId: string; kind: StopKind }[] }[] } {
-  return { routes: plan.routes.map((r) => ({ stops: r.stops.map(({ orderId, kind }) => ({ orderId, kind })) })) };
+/** The plan's routes as the API creates them: each route's stops in order, and the vehicle it was planned for (its timing). */
+export function applyBody(plan: Pick<Plan, 'routes'>): { routes: (VehicleFields & { stops: { orderId: string; kind: StopKind }[] })[] } {
+  return {
+    routes: plan.routes.map((r) => ({
+      ...(r.vehicleType ? { vehicleType: r.vehicleType } : {}),
+      payloadKg: r.payloadKg,
+      ...(r.maxParcels != null ? { maxParcels: r.maxParcels } : {}),
+      ...(r.volumeL != null ? { volumeL: r.volumeL } : {}),
+      ...(r.gvwKg != null ? { gvwKg: r.gvwKg } : {}),
+      stops: r.stops.map(({ orderId, kind }) => ({ orderId, kind })),
+    })),
+  };
+}
+
+/** A plan route's vehicle in a few words: "a 750 kg Tata Ace, 2,000 litres". */
+export function vehicleLabel(r: Pick<PlanRoute, 'vehicleType' | 'payloadKg' | 'volumeL'>, typeName?: string): string {
+  const kind = r.vehicleType ? `${r.payloadKg} kg ${typeName ?? r.vehicleType}` : `${r.payloadKg} kg vehicle`;
+  return r.volumeL != null ? `a ${kind}, ${r.volumeL.toLocaleString('en-IN')} litres` : `a ${kind}`;
 }
 
 /** Orders on a plan's routes, and the kilograms they carry. */
@@ -96,7 +152,19 @@ export function planTotals(plan: Pick<Plan, 'routes' | 'unassigned'>): { routes:
 
 // ---------- the board ----------
 
-export interface BoardStop { id: string; kind: StopKind; orderNo: string; status: StopStatus; plannedAt: string | null; doneAt: string | null; minutesLate: number }
+export interface BoardStop {
+  id: string;
+  kind: StopKind;
+  orderNo: string;
+  status: StopStatus;
+  plannedAt: string | null;
+  doneAt: string | null;
+  minutesLate: number;
+  /** When the stop is expected, for a route on the road (from the driver's position now); null otherwise. */
+  etaAt: string | null;
+  /** Minutes past its planned time (and the grace) it is expected; 0 when on time. */
+  expectedLateMinutes: number;
+}
 export interface BoardRoute {
   id: string;
   routeNo: string;
@@ -112,7 +180,11 @@ export interface BoardRoute {
   failed: number;
   late: number;
   behindMinutes: number;
-  next: { kind: StopKind; orderNo: string; plannedAt: string | null } | null;
+  /** Stops ahead expected after their planned time and the grace. */
+  expectedLate: number;
+  /** Where the expected times are driven from: the driver's live position, the last stop made, or the hub. */
+  etaFrom: 'LIVE' | 'LAST_STOP' | 'HUB' | null;
+  next: { kind: StopKind; orderNo: string; plannedAt: string | null; etaAt: string | null } | null;
   lastSeenAt: string | null;
   detail: BoardStop[];
 }
@@ -126,6 +198,12 @@ export interface Board {
 
 /** Drops finished (delivered or failed) of all. */
 export const progressOf = (r: Pick<BoardRoute, 'drops' | 'delivered' | 'failed'>): { done: number; of: number } => ({ done: r.delivered + r.failed, of: r.drops });
+
+export const ETA_FROM_TEXT: Record<NonNullable<BoardRoute['etaFrom']>, string> = {
+  LIVE: 'from the driver\'s live position',
+  LAST_STOP: 'from the last stop made (no fresh position)',
+  HUB: 'from the hub (no stop made, no fresh position)',
+};
 
 /** How a route reads against its plan: on time, how far behind, or done. */
 const behind = (min: number) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min behind` : `${min} min behind`);

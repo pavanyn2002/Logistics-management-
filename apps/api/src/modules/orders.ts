@@ -70,6 +70,8 @@ export class OrderFieldsDto {
   @IsString() @MinLength(2) @MaxLength(160) material: string;
   @IsInt() @Min(1) @Max(80000) weightKg: number;
   @IsOptional() @IsInt() @Min(1) @Max(100000) packages?: number;
+  /** Litres the goods take, for route planning by load space (PRD RTS-4); a 32 ft truck holds about 70,000. */
+  @IsOptional() @IsInt() @Min(1) @Max(200_000) volumeL?: number;
   @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) declaredValueRupees?: number;
   @IsOptional() @IsBoolean() isHazmat?: boolean;
   @IsOptional() @IsBoolean() isOdc?: boolean;
@@ -216,7 +218,7 @@ export class OrdersService {
           pickupPincode: dto.pickupPincode, pickupLat: dto.pickupLat, pickupLng: dto.pickupLng,
           dropName: dto.dropName, dropAddress: place.dropAddress, dropCity: place.dropCity, dropState: dto.dropState,
           dropPincode: dto.dropPincode, dropLat: dto.dropLat, dropLng: dto.dropLng, consigneePhone,
-          material: dto.material, weightKg: dto.weightKg, packages: dto.packages, declaredValueRupees: dto.declaredValueRupees ?? 0,
+          material: dto.material, weightKg: dto.weightKg, packages: dto.packages, volumeL: dto.volumeL ?? null, declaredValueRupees: dto.declaredValueRupees ?? 0,
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,

@@ -90,7 +90,7 @@ const PLATFORM_ORDER_SELECT = {
   id: true, orderNo: true, externalRef: true, status: true, serviceType: true, pricePaise: true, pricing: true, fareLines: true, quoteId: true, helpers: true,
   pickupName: true, pickupAddress: true, pickupCity: true, pickupState: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropCity: true, dropState: true, dropPincode: true, dropLat: true, dropLng: true,
-  material: true, weightKg: true, packages: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
+  material: true, weightKg: true, packages: true, volumeL: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
   externalRequestHash: true, createdAt: true, updatedAt: true,
   hub: { select: { code: true } },
   slotBookings: CURRENT_SLOT,
@@ -135,6 +135,7 @@ export interface PlatformOrderView {
   material: string;
   weightKg: number;
   packages: number | null;
+  volumeL: number | null;
   vehicleType: string;
   reportingAt: Date;
   expectedDeliveryAt: Date | null;
@@ -156,7 +157,7 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
     slot: o.slotBookings[0] ? bookedSlotView(o.slotBookings[0]) : null,
     pickup: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, state: o.pickupState, pincode: o.pickupPincode, lat: o.pickupLat, lng: o.pickupLng },
     drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, pincode: o.dropPincode, lat: o.dropLat, lng: o.dropLng },
-    material: o.material, weightKg: o.weightKg, packages: o.packages, vehicleType: o.vehicleType,
+    material: o.material, weightKg: o.weightKg, packages: o.packages, volumeL: o.volumeL, vehicleType: o.vehicleType,
     reportingAt: o.reportingAt, expectedDeliveryAt: o.expectedDeliveryAt,
     trip: t
       ? {

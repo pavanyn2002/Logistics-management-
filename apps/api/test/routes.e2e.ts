@@ -402,7 +402,7 @@ describe('routes and stops', () => {
       const r = await route();
       const [big, small] = [await hubOrder(BTM, { weightKg: 300 }), await hubOrder(KORAMANGALA, { vehicleType: 'TATA_ACE', weightKg: 200 })];
       const planned = (await add(r.id, [big.id, small.id]).expect(200)).body;
-      expect(planned.load).toEqual({ totalKg: 500, peakKg: 500 });
+      expect(planned.load).toEqual({ totalKg: 500, peakKg: 500, peakVolumeL: 0 });
       const owner = await world.ownerDriver();
       const tiny = await world.vehicle(owner.id, { over: { payloadKg: 400 } });
       const fits = await world.vehicle(owner.id, { over: { payloadKg: 600 } });
@@ -414,7 +414,7 @@ describe('routes and stops', () => {
       expect((await A().post(`/routes/${r.id}/assign`, { vehicleId: tiny.id, driverId: owner.id, hirePricePaise: 900_00 }).expect(422)).body).toMatchObject({ code: 'OVER_CAPACITY', details: { peakKg: 500, payloadKg: 400 } });
       // Picking up on the way: drop the first before loading the second, and the heaviest moment is less.
       const [p1, p2, d1, d2] = planned.stops.map((s: { id: string }) => s.id);
-      expect((await A().put(`/routes/${r.id}/stops`, { stopIds: [p1, d1, p2, d2] }).expect(200)).body.load).toEqual({ totalKg: 500, peakKg: 300 });
+      expect((await A().put(`/routes/${r.id}/stops`, { stopIds: [p1, d1, p2, d2] }).expect(200)).body.load).toEqual({ totalKg: 500, peakKg: 300, peakVolumeL: 0 });
       await A().post(`/routes/${r.id}/assign`, { vehicleId: tiny.id, driverId: owner.id, hirePricePaise: 900_00 }).expect(200);
       // Once assigned, a new order of stops must still fit the vehicle.
       expect((await A().put(`/routes/${r.id}/stops`, { stopIds: [p1, p2, d1, d2] }).expect(422)).body.code).toBe('OVER_CAPACITY');

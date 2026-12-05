@@ -123,6 +123,7 @@ interface OrderForm {
   material: string;
   weightKg: string;
   packages: string;
+  volumeL: string;
   declaredValue: string;
   isHazmat: boolean;
   isOdc: boolean;
@@ -140,7 +141,7 @@ function initialOrder(): OrderForm {
   return {
     customer: null, hubCode: '', slotId: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
     pickupLat: '', pickupLng: '', dropLat: '', dropLng: '',
-    consigneePhone: '', material: '', weightKg: '', packages: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
+    consigneePhone: '', material: '', weightKg: '', packages: '', volumeL: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
     reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', notes: '',
   };
 }
@@ -202,6 +203,7 @@ export function OrderNew() {
       material: textError(v.material, 2, 160),
       weightKg: intError(v.weightKg, 1, 80000) ?? (type && weight > type.payloadKg ? `A ${type.name} carries at most ${type.payloadKg.toLocaleString('en-IN')} kg` : undefined),
       packages: intError(v.packages, 1, 100000, false),
+      volumeL: intError(v.volumeL, 1, 200000, false),
       declaredValue: intError(v.declaredValue, 0, 2_000_000_000, false),
       vehicleType: !v.vehicleType && 'Choose a vehicle type',
       reportingAt: !reporting && 'Enter the reporting date and time',
@@ -253,6 +255,7 @@ export function OrderNew() {
           material: f.material.trim(),
           weightKg: Number(f.weightKg),
           packages: f.packages ? Number(f.packages) : undefined,
+          volumeL: f.volumeL ? Number(f.volumeL) : undefined,
           declaredValueRupees: f.declaredValue ? Number(f.declaredValue) : undefined,
           isHazmat: f.isHazmat, isOdc: f.isOdc,
           vehicleType: f.vehicleType,
@@ -354,6 +357,7 @@ export function OrderNew() {
             <TextField label="Material" required value={v.material} onChange={(e) => form.set('material', e.target.value)} error={form.errors.material} maxLength={160} />
             <TextField label="Weight (kg)" required inputMode="numeric" value={v.weightKg} onChange={(e) => form.set('weightKg', e.target.value)} error={form.errors.weightKg} />
             <TextField label="Packages" inputMode="numeric" value={v.packages} onChange={(e) => form.set('packages', e.target.value)} error={form.errors.packages} />
+            <TextField label="Volume (litres)" inputMode="numeric" value={v.volumeL} onChange={(e) => form.set('volumeL', e.target.value)} error={form.errors.volumeL} hint="The space the goods take; route planning fits it to each vehicle's load space. 1 m³ is 1,000 litres." />
             <SelectField label="Vehicle type" required options={typeOptions} placeholder={types.isPending ? 'Loading…' : 'Choose…'} value={v.vehicleType} onChange={(e) => form.set('vehicleType', e.target.value)} error={form.errors.vehicleType} />
             <TextField label="Declared value (₹)" inputMode="numeric" value={v.declaredValue} onChange={(e) => form.set('declaredValue', e.target.value)} error={form.errors.declaredValue} hint="Whole rupees. Decides whether an e-way bill is required." />
             <div className="checks">

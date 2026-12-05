@@ -198,6 +198,8 @@ model VehicleType {
   bodyLengthMm Int?
   bodyWidthMm  Int?
   bodyHeightMm Int?
+  /// Gross vehicle weight (laden), for city entry rules by weight (PRD CTY-1); null where not entered.
+  gvwKg        Int?
   /// A StoredFile shown in the booking app (an image).
   photoFileId  String?
   /// The service types this vehicle is offered for; new orders and quotes of other types do not use it.
@@ -293,45 +295,73 @@ enum ZoneKind {
   EXCLUDED
 }
 
+/// A goods-vehicle entry restriction of a city (PRD CTY-1): goods vehicles of at least `minGvwKg` gross weight (all
+/// goods vehicles when null) may not be in the zone (the whole city when null) on these weekdays between the two local
+/// times. Values from news or a draft carry `verify` until confirmed; ended by `validTo`, never edited in place.
+model EntryRule {
+  id          String   @id @default(uuid())
+  cityId      String
+  city        City     @relation(fields: [cityId], references: [id])
+  zoneId      String?
+  zone        Zone?    @relation(fields: [zoneId], references: [id])
+  name        String
+  minGvwKg    Int?
+  /// ISO weekdays, 1 Monday to 7 Sunday.
+  weekdays    Int[]
+  /// Minutes from local midnight; `toMinute` after `fromMinute` (a ban past midnight is two rules).
+  fromMinute  Int
+  toMinute    Int
+  source      String?
+  verify      Boolean  @default(true)
+  validFrom   String
+  validTo     String?
+  createdAt   DateTime @default(now())
+  createdById String
+
+  @@index([cityId])
+}
+
 /// A city the install serves same-city (PRD SVC-2, TRD 16.5). Adding a city is data, not code.
 model City {
-  id                   String     @id @default(uuid())
+  id                   String      @id @default(uuid())
   /// Lowercase slug, e.g. "bengaluru"; stable in APIs and reports.
-  code                 String     @unique
+  code                 String      @unique
   /// The name lane rates and orders use, e.g. "Bengaluru".
-  name                 String     @unique
+  name                 String      @unique
   /// GST state code, e.g. "29" for Karnataka.
   stateCode            String
-  timezone             String     @default("Asia/Kolkata")
+  timezone             String      @default("Asia/Kolkata")
   centreLat            Float?
   centreLng            Float?
   /// Days a same-city scheduled order takes from pickup, as quoted to platforms.
-  scheduledTransitDays Int        @default(1)
-  active               Boolean    @default(true)
-  createdAt            DateTime   @default(now())
-  updatedAt            DateTime   @updatedAt
+  scheduledTransitDays Int         @default(1)
+  active               Boolean     @default(true)
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
   zones                Zone[]
   orders               Order[]
   fareRules            FareRule[]
   hubs                 Hub[]
+  entryRules           EntryRule[]
 }
 
 /// Where a city is served: a polygon, a list of PIN codes, or both (see src/domain/zones.ts).
 model Zone {
-  id        String   @id @default(uuid())
-  cityId    String
-  city      City     @relation(fields: [cityId], references: [id])
-  name      String
-  kind      ZoneKind @default(SERVICEABLE)
+  id         String      @id @default(uuid())
+  cityId     String
+  city       City        @relation(fields: [cityId], references: [id])
+  name       String
+  kind       ZoneKind    @default(SERVICEABLE)
   /// GeoJSON Polygon or MultiPolygon, coordinates [longitude, latitude].
-  geometry  Json?
+  geometry   Json?
   /// PIN codes or 3 to 5 digit PIN code prefixes.
-  pincodes  String[] @default([])
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  pincodes   String[]    @default([])
+  active     Boolean     @default(true)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
   /// Hubs that deliver to this zone (PRD HUB-2).
-  hubs      Hub[]
+  hubs       Hub[]
+  entryRules EntryRule[]
 
   @@unique([cityId, name])
   @@index([cityId, active])
@@ -630,6 +660,8 @@ model Order {
   material            String
   weightKg            Int
   packages            Int?
+  /// Space the goods take, in litres; null when not given (route planning then counts none, PRD RTS-4).
+  volumeL             Int?
   declaredValueRupees Int                 @default(0)
   /// The customer chose carrier's risk for a declared value above the standard cap (PRD BKG-12); never pre-selected.
   carrierRisk         Boolean             @default(false)

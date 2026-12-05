@@ -8,7 +8,7 @@ import type { Hub } from '../lib/hubs';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
 import {
-  ROUTE_STATUS_TEXT, STOP_KIND_TEXT, STOP_STATUS_TEXT, blankRoute, editable, moveStop, pickedKg, routeBody, takesOrders, validateRoute,
+  ROUTE_STATUS_TEXT, STOP_KIND_TEXT, STOP_STATUS_TEXT, blankRoute, editable, moveStop, moveTargets, movableOrders, pickedKg, routeBody, takesOrders, validateRoute,
   type RouteCandidate, type RouteForm, type RouteStop, type RouteVehicle, type RouteView,
 } from '../lib/routes';
 import { slotLabel } from '../lib/slots';
@@ -167,6 +167,12 @@ function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
               <td className="mono" data-testid="stop-planned">
                 {s.plannedAt ? fmtTime(s.plannedAt) : '—'}
                 {s.locked && <span className="muted small"> · locked</span>}
+                {s.entryBan && (
+                  <div className="small field-error" data-testid="stop-entry-ban">
+                    In a city entry ban: {s.entryBan.name}
+                    {s.entryBan.verify ? ' (rule to verify)' : ''}
+                  </div>
+                )}
               </td>
               <td className="num">{s.order.parcels ?? '—'}</td>
               <td>
@@ -344,30 +350,53 @@ function AssignRoute({ route }: { route: RouteView }) {
   );
 }
 
-/** Moves one order of a planned route to another planned route of the same hub and day (PRD RTS-5). */
+/**
+ * Moves one order to another route of the same hub and day (PRD RTS-5), planned or assigned: off an assigned route its
+ * trip is cancelled (with the reason); onto one it is given to the driver at once, with an optional hire.
+ */
 function MoveOrder({ route }: { route: RouteView }) {
   const [orderId, setOrderId] = useState('');
   const [toRouteId, setToRouteId] = useState('');
+  const [note, setNote] = useState('');
+  const [hire, setHire] = useState('');
   const others = useQuery({
-    queryKey: ['routes', route.hub.id, route.date, 'PLANNED'],
-    queryFn: () => api.get<{ items: RouteView[] }>('/routes', { hubId: route.hub.id, date: route.date, status: 'PLANNED' }),
+    queryKey: ['routes', route.hub.id, route.date],
+    queryFn: () => api.get<{ items: RouteView[] }>('/routes', { hubId: route.hub.id, date: route.date }),
   });
-  const targets = (others.data?.items ?? []).filter((x) => x.id !== route.id);
-  const orders = [...new Map(route.stops.map((s) => [s.order.id, s.order.orderNo])).entries()];
-  const moving = useAction(() => api.post(`/routes/${route.id}/move-order`, { orderId, toRouteId }), {
-    success: 'Order moved',
-    onSuccess: () => setOrderId(''),
-  });
-  if (targets.length === 0) return null;
+  const targets = moveTargets(route, others.data?.items ?? [], new Date());
+  const target = targets.find((x) => x.id === toRouteId);
+  const orders = movableOrders(route);
+  const leavingAssigned = route.status === 'ASSIGNED';
+  const toAssigned = target?.status === 'ASSIGNED';
+  const noteError = leavingAssigned && note.trim().length < 3 ? 'Say why (its trip on this route is cancelled)' : null;
+  const hireError = toAssigned ? rupeesError(hire, { required: false }) : null;
+  const moving = useAction(
+    () => api.post(`/routes/${route.id}/move-order`, {
+      orderId, toRouteId, ...(leavingAssigned ? { note: note.trim() } : {}), ...(toAssigned && hire.trim() ? { hirePricePaise: parseRupees(hire) } : {}),
+    }),
+    { success: 'Order moved', onSuccess: () => { setOrderId(''); setNote(''); setHire(''); } },
+  );
+  if (targets.length === 0 || orders.length === 0) return null;
   return (
     <Card title="Move an order to another route" testId="route-move-order">
       <div className="form-grid form-grid-3">
-        <SelectField label="Order" placeholder="Choose the order" options={orders.map(([value, label]) => ({ value, label }))} value={orderId} onChange={(e) => setOrderId(e.target.value)} />
-        <SelectField label="To route" placeholder="Choose the route" options={targets.map((x) => ({ value: x.id, label: `${x.routeNo} · ${x.from}–${x.to} · ${x.orders} orders` }))} value={toRouteId} onChange={(e) => setToRouteId(e.target.value)} />
+        <SelectField label="Order" placeholder="Choose the order" options={orders.map((o) => ({ value: o.id, label: o.orderNo }))} value={orderId} onChange={(e) => setOrderId(e.target.value)} />
+        <SelectField
+          label="To route" placeholder="Choose the route" value={toRouteId} onChange={(e) => setToRouteId(e.target.value)}
+          options={targets.map((x) => ({ value: x.id, label: `${x.routeNo} · ${x.from}–${x.to} · ${x.orders} orders${x.status === 'ASSIGNED' ? ` · ${x.driver?.name ?? 'assigned'}` : ''}` }))}
+        />
+        {leavingAssigned && <TextField label="Why" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} error={orderId ? noteError ?? undefined : undefined} hint="Its trip on this route is cancelled." />}
+        {toAssigned && (
+          <TextField
+            label="Hire for the order (₹)" inputMode="decimal" value={hire} onChange={(e) => setHire(e.target.value)} error={hireError ?? undefined}
+            hint={target?.hirePricePaise != null ? 'Added to the route hire.' : 'Empty: paid by the driver earning rule.'}
+          />
+        )}
       </div>
+      {toAssigned && <p className="hint">On an assigned route the order goes to its driver at once, within the vehicle's load.</p>}
       <ErrorBanner error={moving.error ?? others.error} />
       <div className="form-actions">
-        <Button className="btn" pending={moving.pending} disabled={!orderId || !toRouteId} onClick={() => moving.run()}>
+        <Button className="btn" pending={moving.pending} disabled={!orderId || !toRouteId || !!noteError || !!hireError} onClick={() => moving.run()}>
           Move
         </Button>
       </div>
@@ -407,6 +436,7 @@ export function RouteDetail() {
                 <Info label="Orders">{r.orders}</Info>
                 <Info label="Load" testId="route-load">
                   {r.load.totalKg} kg, at most {r.load.peakKg} kg on board{r.vehicle ? ` of ${r.vehicle.payloadKg} kg` : ''}
+                  {r.load.peakVolumeL ? `; at most ${r.load.peakVolumeL.toLocaleString('en-IN')} litres` : ''}
                 </Info>
                 <Info label="Vehicle">{r.vehicle ? `${r.vehicle.regNo} · ${label(r.vehicle.vehicleType)}` : '—'}</Info>
                 <Info label="Driver">{r.driver?.name ?? '—'}</Info>
@@ -426,10 +456,13 @@ export function RouteDetail() {
                 ) : null
               }
             >
-              <p className="hint">Re-planning puts the stops in the cheapest order within their windows and the vehicle's load; stops the driver has reached stay first, and locked stops keep their place among them.</p>
+              <p className="hint">
+                Re-planning puts the stops in the cheapest order within their windows, the vehicle's load and the city's entry rules; stops the driver has reached stay first, and locked stops keep their place
+                among them. A route on the road is timed again from the driver's live position.
+              </p>
               <Stops route={r} canEdit={canEdit} />
             </Card>
-            {canEdit && r.status === 'PLANNED' && r.stops.length > 0 && <MoveOrder route={r} />}
+            {canEdit && (r.status === 'PLANNED' || r.status === 'ASSIGNED') && r.stops.length > 0 && <MoveOrder route={r} />}
             {canEdit && takesOrders(r, new Date()) && <AddOrders route={r} />}
             {r.status === 'PLANNED' && r.stops.length > 0 && can(user.role, 'order.assign') && <AssignRoute route={r} />}
             {r.status === 'ASSIGNED' && canEdit && (

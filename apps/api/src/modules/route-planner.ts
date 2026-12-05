@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AppConfig, CONFIG } from '../config';
-import { PlanProblem, PlanResult, fromVroom, planGreedy, splitUnplannable, toVroom } from '../domain/route-plan';
+import { PlanProblem, PlanResult, fromVroom, planGreedy, splitUnplannable, toVroom, vroomCannot } from '../domain/route-plan';
 
 /** A planner may think this long; the planner's page waits for it. */
 const VROOM_TIMEOUT_MS = 30_000;
@@ -66,6 +66,8 @@ export class RoutePlannerService {
     const merge = (r: PlanResult) => ({ routes: r.routes, unassigned: [...unassigned, ...r.unassigned] });
     if (problem.orders.length === 0) return { routes: [], unassigned, solver: 'BUILTIN', note: null };
     if (this.vroom) {
+      const cannot = vroomCannot(problem);
+      if (cannot) return { ...merge(await this.builtin.solve(problem)), solver: 'BUILTIN', note: `Planned with the built-in planner: ${cannot}.` };
       try {
         return { ...merge(await this.vroom.solve(problem)), solver: this.vroom.code, note: null };
       } catch (err) {

@@ -20,6 +20,8 @@ class VehicleTypeFields {
   @IsOptional() @IsInt() @Min(100) @Max(25000) bodyLengthMm?: number | null;
   @IsOptional() @IsInt() @Min(100) @Max(5000) bodyWidthMm?: number | null;
   @IsOptional() @IsInt() @Min(100) @Max(5000) bodyHeightMm?: number | null;
+  /** Gross vehicle weight, laden, for city entry rules by weight (PRD CTY-1); null clears it. */
+  @IsOptional() @IsInt() @Min(100) @Max(60000) gvwKg?: number | null;
   @OptionalOnUpdate() @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsEnum(ServiceType, { each: true }) serviceTypes?: ServiceType[];
   @IsOptional() @IsInt() @Min(0) @Max(100000) sortOrder?: number;
 }

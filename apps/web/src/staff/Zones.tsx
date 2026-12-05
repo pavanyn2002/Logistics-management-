@@ -10,6 +10,7 @@ import {
   Badge, Button, Card, CheckField, Empty, ErrorBanner, Info, Loading, PageHeader, QueryView, SelectField, Table, TextAreaField, TextField, options, useAction, useForm,
 } from '../ui';
 import { CityFormFields, useCities } from './Cities';
+import { EntryRulesCard } from './EntryRules';
 
 const blankZone = (): ZoneForm => ({ name: '', kind: 'SERVICEABLE', pincodes: '', geometry: '', active: true });
 
@@ -192,6 +193,7 @@ export function CityDetail() {
             {(list) => <ZonesTable zones={list} canEdit={canEdit} onEdit={setEditing} />}
           </QueryView>
         </Card>
+        <EntryRulesCard cityId={city.id} zones={zones.data ?? []} />
       </div>
     </>
   );

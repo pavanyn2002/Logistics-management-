@@ -139,6 +139,7 @@ export interface VehicleTypeForm {
   bodyLengthMm: string;
   bodyWidthMm: string;
   bodyHeightMm: string;
+  gvwKg: string;
   serviceTypes: string[];
   sortOrder: string;
 }
@@ -151,6 +152,8 @@ export interface VehicleTypeBody {
   bodyLengthMm?: number | null;
   bodyWidthMm?: number | null;
   bodyHeightMm?: number | null;
+  /** Gross vehicle weight, laden (city entry rules by weight); null clears it on a change. */
+  gvwKg?: number | null;
   serviceTypes: string[];
   sortOrder?: number;
 }
@@ -178,6 +181,13 @@ export function vehicleTypeBody(f: VehicleTypeForm, creating: boolean): Result<V
     const v = whole(raw);
     if (v === null || v < 100 || v > max) errors[key] = `100 to ${max.toLocaleString('en-IN')} mm, or empty`;
     else (sizes as Record<string, number>)[key] = v;
+  }
+  if (!f.gvwKg.trim()) {
+    if (!creating) sizes.gvwKg = null;
+  } else {
+    const gvw = whole(f.gvwKg);
+    if (gvw === null || gvw < 100 || gvw > 60_000) errors.gvwKg = '100 to 60,000 kg, or empty';
+    else sizes.gvwKg = gvw;
   }
   const services = f.serviceTypes.filter((s) => (SERVICE_TYPES as readonly string[]).includes(s));
   if (!services.length) errors.serviceTypes = 'Choose at least one service type';

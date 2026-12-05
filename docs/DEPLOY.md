@@ -192,6 +192,11 @@ docker compose --profile planner up -d
 The plan page then shows "Planned by: VROOM route planner". If VROOM stops answering, plans are made by the built-in planner and the
 page says so; nothing else depends on it. Leave `ROUTE_PLANNER_URL` empty to turn it off.
 
+Travel times come from the maps provider's distance matrix when one is configured (section on maps): each plan asks for
+the cells between its stops it has not seen in the last 30 minutes, at most 50×50 a request, so a plan of 200 orders
+costs up to 16 requests the first time. Without a provider, or for legs it cannot answer, times are straight-line
+estimates and the plan says so.
+
 ## 9. Testing the stack locally
 
 ```bash

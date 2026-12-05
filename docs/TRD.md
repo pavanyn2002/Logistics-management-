@@ -582,6 +582,24 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   the route's lock first, so a driver reaching a stop waits for a re-plan or reorder in progress. `POST /routes/:id/move-order` moves an order between two planned routes of one hub, both under
   `lockRoute` in id order. `GET /route-planning/board` (staff) gives each route's drops, delivered, failed, late stops
   (past `plannedAt` plus `routing.lateGraceMinutes`), minutes behind, next stop and the driver's last position time.
+- **Route planning, as fleets plan (task L30b).** *Road times:* `MapsService.matrix(points, profile)` asks the maps
+  provider's distance matrix (Mappls `route/dm/distance_matrix/{driving|biking|trucking}`, at most 50×50 a request, 4
+  at a time) for the cells it does not have, caches each cell 30 minutes, and leaves a cell the provider cannot answer to
+  the straight-line estimate; plans report `travel` (ROAD, MIXED or ESTIMATE) and a `travelNote`. Applying or re-planning
+  fetches the matrix before its transaction and reads only the cache inside it (`cachedOnly`), so no provider call is
+  made while rows are locked. The profile comes from the vehicle type (`routeProfile`: TRUCK, CAR, TWO_WHEELER).
+  *Capacity:* weight, parcels and litres (`Order.volumeL`, the vehicle type's or fleet row's `volumeL`); VROOM gets
+  `[kg, parcels, litres]`. A vehicle goes back to the hub for another load only when no vehicle takes the order on the
+  load it has. *Entry rules (CTY-1):* `EntryRule` (city, optional zone, weekdays, `fromMinute`-`toMinute`, `minGvwKg`,
+  `validFrom`/`validTo`, `source`, `verify`) are pure in `src/domain/entry.ts`; a rule binds a vehicle of at least its
+  weight, and one of unknown weight always (fails closed). A stop's drop or pickup may not fall in a ban binding the
+  vehicle (`allowedWindows` cuts the windows); VROOM is used only when all vehicles share one entry class. Rules are
+  ended (`POST /entry-rules/:id/end`), never edited; `POST /cities/:id/entry-rules` and the Bengaluru pack need ADMIN or
+  COMPLIANCE, the list is staff-only. An assigned route's stops carry `entryBan` when planned inside one. *On the road:*
+  `POST /routes/:id/move-order` moves an order onto or off an assigned route (its trip made or cancelled, `note` needed
+  leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
+  last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
+  still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
 
 ### 16.6 Fares
 

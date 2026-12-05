@@ -1,5 +1,6 @@
 import {
-  Matrix, PlanOrder, PlanProblem, PlanVehicle, ReplanStop, estimateMatrix, fromVroom, haversineM, planGreedy, planStopsProblem, replanRoute, timeline, toVroom,
+  Matrix, PlanOrder, PlanProblem, PlanVehicle, ReplanStop, allowedWindows, clearOfBlocks, estimateMatrix, etasFrom, fromVroom, haversineM, planGreedy, planStopsProblem,
+  replanRoute, splitUnplannable, timeline, toVroom, vroomCannot,
 } from './route-plan';
 
 /** Points on a line, 1 km and 10 minutes apart: point i is i km from the hub (point 0). */
@@ -123,6 +124,23 @@ describe('the built-in solver', () => {
   });
 });
 
+describe('a second load from the hub', () => {
+  it('loads an afternoon order after a full morning load of several hub orders, back at the hub (review of L30b)', () => {
+    const morning = [1, 2, 3, 4].map((p) => order(`m${p}`, p, { dropWindow: [0, 2 * HOUR] }));
+    const p = problem([...morning, order('pm', 2, { dropWindow: [6 * HOUR, 8 * HOUR] })], [van('v', { payloadKg: 400 })]);
+    const plan = planGreedy(p);
+    expect(plan.unassigned).toEqual([]);
+    const seq = plan.routes[0].stops.map((s) => `${s.kind[0]}:${s.orderId}`);
+    // The four morning orders fill the first load; the van goes back to the hub for the afternoon one once a drop has
+    // made room, and delivers it last.
+    expect(seq.slice(0, 4).sort()).toEqual(['P:m1', 'P:m2', 'P:m3', 'P:m4']);
+    expect(seq.indexOf('P:pm')).toBeGreaterThan(seq.indexOf('D:m1'));
+    expect(seq[seq.length - 1]).toBe('D:pm');
+    const tl = timeline(plan.routes[0].stops, van('v', { payloadKg: 400 }), p);
+    expect(tl.fits && tl.lateS === 0 && tl.peakKg === 400).toBe(true);
+  });
+});
+
 describe('re-planning one route', () => {
   const stop = (orderId: string, kind: 'PICKUP' | 'DROP', over: Partial<ReplanStop> = {}): ReplanStop => ({ orderId, kind, reached: false, locked: false, ...over });
   const p = problem([order('a', 5), order('b', 1), order('c', 3)], [van('v')]);
@@ -169,16 +187,16 @@ describe('checking a plan sent back', () => {
 describe('VROOM', () => {
   const p = problem([order('a', 2, { weightKg: 300, parcels: 2, dropWindow: [HOUR, 2 * HOUR] }), order('b', 4, { pickup: 3, pickupFrom: 600 })], [van('v1', { maxParcels: 20 }), van('v2')], 5);
 
-  it('sends shipments with capacity in kg and parcels, and our own matrix', () => {
+  it('sends shipments with capacity in kg, parcels and litres, and our own matrix', () => {
     const input = toVroom(p);
     expect(input.vehicles).toEqual([
-      { id: 1, profile: 'car', start_index: 0, end_index: 0, capacity: [1000, 20], time_window: SHIFT },
-      { id: 2, profile: 'car', start_index: 0, end_index: 0, capacity: [1000, 1_000_000], time_window: SHIFT },
+      { id: 1, profile: 'car', start_index: 0, end_index: 0, capacity: [1000, 20, 1e9], time_window: SHIFT },
+      { id: 2, profile: 'car', start_index: 0, end_index: 0, capacity: [1000, 1e9, 1e9], time_window: SHIFT },
     ]);
     // The orders a route carries reach VROOM as tasks, two an order (bug 246).
     expect(toVroom({ ...p, vehicles: [van('v1', { maxOrders: 80 })] }).vehicles[0]).toMatchObject({ max_tasks: 160 });
     expect(input.shipments[0]).toEqual({
-      amount: [300, 2],
+      amount: [300, 2, 0],
       pickup: { id: 1, location_index: 0, service: 300, time_windows: [[0, 2 * HOUR]] },
       delivery: { id: 2, location_index: 2, service: 300, time_windows: [[HOUR, 2 * HOUR]] },
     });
@@ -203,5 +221,117 @@ describe('VROOM', () => {
     expect(() => fromVroom({ code: 0, routes: [{ vehicle: 9, steps: [] }] }, p)).toThrow(/vehicle we did not send/);
     expect(() => fromVroom({ code: 0, routes: [{ vehicle: 1, steps: [{ type: 'pickup', id: 99 }] }] }, p)).toThrow(/stop we did not send/);
     expect(() => fromVroom({ code: 0, routes: [{ vehicle: 1, steps: [{ type: 'delivery', id: 2 }, { type: 'pickup', id: 1 }] }] }, p)).toThrow(/not valid/);
+  });
+});
+
+describe('volume', () => {
+  it('counts litres on board and refuses a vehicle too small for them', () => {
+    const p = problem([order('a', 2, { volumeL: 600 }), order('b', 3, { volumeL: 600 })], [van('v', { volumeL: 1000 })]);
+    const both = [{ orderId: 'a', kind: 'PICKUP' as const }, { orderId: 'b', kind: 'PICKUP' as const }, { orderId: 'a', kind: 'DROP' as const }, { orderId: 'b', kind: 'DROP' as const }];
+    expect(timeline(both, p.vehicles[0], p)).toMatchObject({ peakVolumeL: 1200, fits: false });
+    // The built-in planner takes one load out and back before the other, or uses a second vehicle.
+    const plan = planGreedy({ ...p, vehicles: [van('v', { volumeL: 1000 }), van('w', { volumeL: 1000 })] });
+    expect(plan.unassigned).toEqual([]);
+    for (const r of plan.routes) expect(timeline(r.stops, van(r.vehicle, { volumeL: 1000 }), p).fits).toBe(true);
+  });
+
+  it('leaves out an order bulkier than any vehicle holds; a vehicle of unknown space takes it', () => {
+    const p = problem([order('big', 2, { volumeL: 5000 })], [van('v', { volumeL: 1000 })]);
+    expect(splitUnplannable(p).unassigned).toEqual([{ orderId: 'big', reason: 'TOO_BULKY' }]);
+    expect(splitUnplannable({ ...p, vehicles: [...p.vehicles, van('open')] }).unassigned).toEqual([]);
+    expect(toVroom({ ...p, vehicles: [van('v', { volumeL: 1000 })] }).shipments[0].amount).toEqual([100, 1, 5000]);
+  });
+});
+
+describe('city entry rules', () => {
+  const BAN: [number, number][] = [[HOUR, 3 * HOUR]];
+
+  it('waits outside until a ban ends, and starts no stop it could not finish before one begins', () => {
+    expect(clearOfBlocks(1800, BAN, 300)).toBe(1800);
+    expect(clearOfBlocks(HOUR - 200, BAN, 300)).toBe(3 * HOUR);
+    expect(clearOfBlocks(2 * HOUR, BAN, 300)).toBe(3 * HOUR);
+    expect(clearOfBlocks(3 * HOUR, BAN, 300)).toBe(3 * HOUR);
+    expect(clearOfBlocks(2 * HOUR, [[HOUR, 3 * HOUR], [3 * HOUR + 100, 4 * HOUR]], 300)).toBe(4 * HOUR);
+    expect(clearOfBlocks(2 * HOUR, undefined, 300)).toBe(2 * HOUR);
+  });
+
+  it('turns a window less its bans into the times a stop may begin', () => {
+    expect(allowedWindows(SHIFT, BAN, 300)).toEqual([[0, HOUR - 300], [3 * HOUR, 8 * HOUR]]);
+    expect(allowedWindows([2 * HOUR, 2.5 * HOUR], BAN, 300)).toEqual([]);
+    expect(allowedWindows(SHIFT, undefined, 300)).toEqual([SHIFT]);
+  });
+
+  it('times a bound vehicle around the ban at a point, and leaves an unbound one alone', () => {
+    const p: PlanProblem = { ...problem([order('a', 2, { dropWindow: [HOUR, 8 * HOUR] })], [van('heavy', { entry: 'hgv' })]), blocked: { hgv: { 2: BAN } } };
+    const seq = [{ orderId: 'a', kind: 'PICKUP' as const }, { orderId: 'a', kind: 'DROP' as const }];
+    expect(timeline(seq, p.vehicles[0], p).arrivals).toEqual([0, 3 * HOUR]);
+    expect(timeline(seq, van('light'), p).arrivals).toEqual([0, HOUR]);
+  });
+
+  it('leaves out an order whose window the ban covers for every vehicle, and plans it on a vehicle the ban does not bind', () => {
+    const o = order('a', 2, { dropWindow: [HOUR, 2 * HOUR] });
+    const p: PlanProblem = { ...problem([o], [van('heavy', { entry: 'hgv' })]), blocked: { hgv: { 2: BAN } } };
+    expect(planGreedy(p).unassigned).toEqual([{ orderId: 'a', reason: 'ENTRY_BLOCKED' }]);
+    const mixed = planGreedy({ ...p, vehicles: [van('heavy', { entry: 'hgv' }), van('light')] });
+    expect(mixed.routes.map((r) => r.vehicle)).toEqual(['light']);
+  });
+
+  it('gives VROOM the open windows of one class, and keeps a fleet bound differently for the built-in planner', () => {
+    const p: PlanProblem = { ...problem([order('a', 2)], [van('heavy', { entry: 'hgv' })]), blocked: { hgv: { 2: BAN } } };
+    expect(vroomCannot(p)).toBeNull();
+    expect(toVroom(p).shipments[0].delivery.time_windows).toEqual([[0, HOUR - 300], [3 * HOUR, 8 * HOUR]]);
+    expect(vroomCannot({ ...p, vehicles: [van('heavy', { entry: 'hgv' }), van('light')] })).toMatch(/different times/);
+    expect(vroomCannot({ ...p, blocked: {}, vehicles: [van('heavy', { entry: 'hgv' }), van('light')] })).toBeNull();
+  });
+});
+
+describe('routing profiles', () => {
+  it('drives each vehicle by its own matrix, and sends VROOM one matrix a profile', () => {
+    const slow: Matrix = { distances: line(5).distances, durations: line(5).durations.map((row) => row.map((t) => t * 2)) };
+    const p: PlanProblem = { ...problem([order('a', 2)], [van('bike', { profile: 'TWO_WHEELER' }), van('truck', { profile: 'TRUCK' })], 5), matrices: { TRUCK: slow } };
+    const seq = [{ orderId: 'a', kind: 'PICKUP' as const }, { orderId: 'a', kind: 'DROP' as const }];
+    expect(timeline(seq, p.vehicles[1], p).arrivals[1]).toBe(300 + 2400);
+    expect(timeline(seq, p.vehicles[0], p).arrivals[1]).toBe(300 + 1200);
+    const input = toVroom(p);
+    expect(input.vehicles.map((v) => v.profile)).toEqual(['TWO_WHEELER', 'TRUCK']);
+    expect(input.matrices.TRUCK.durations).toBe(slow.durations);
+    expect(input.matrices.TWO_WHEELER.durations).toBe(p.matrix.durations);
+  });
+});
+
+describe('re-timing a route on the road', () => {
+  it('drives from where the vehicle is now; the stops made count their load but not their travel', () => {
+    // Point 5 is the driver's live position, 1 km past point 4 on the line.
+    const p = problem([order('a', 2, { weightKg: 600 }), order('b', 4, { weightKg: 300 })], [], 6);
+    const seq = [{ orderId: 'a', kind: 'PICKUP' as const }, { orderId: 'b', kind: 'PICKUP' as const }, { orderId: 'b', kind: 'DROP' as const }, { orderId: 'a', kind: 'DROP' as const }];
+    const v = van('route', { payloadKg: 1000, window: [HOUR, 8 * HOUR], start: 5, skip: 2 });
+    const tl = timeline(seq, v, p);
+    // From point 5 at 1 h: b at point 4 (+10 min), then a at point 2 (+5 min there, +20 min on).
+    expect(tl.arrivals.slice(2)).toEqual([HOUR + 600, HOUR + 600 + 300 + 1200]);
+    expect(tl).toMatchObject({ peakKg: 900, fits: true });
+    expect(timeline(seq, { ...v, payloadKg: 800 }, p).fits).toBe(false);
+    expect(tl.distanceM).toBe(1000 + 2000 + 2000);
+  });
+
+  it('re-plans the stops ahead from the live position, the stops made staying first', () => {
+    const p = problem([order('near', 4), order('far', 1)], [], 6);
+    const stops: ReplanStop[] = [
+      { orderId: 'near', kind: 'PICKUP', reached: true, locked: false },
+      { orderId: 'far', kind: 'PICKUP', reached: true, locked: false },
+      { orderId: 'far', kind: 'DROP', reached: false, locked: false },
+      { orderId: 'near', kind: 'DROP', reached: false, locked: false },
+    ];
+    const v = van('route', { start: 5, skip: 2 });
+    // At point 5, the drop at 4 comes before the one at 1.
+    expect(replanRoute(stops, v, { ...p, vehicles: [v] }).map((s) => `${s.orderId}:${s.kind}`)).toEqual(['near:PICKUP', 'far:PICKUP', 'near:DROP', 'far:DROP']);
+  });
+
+  it('expects each stop ahead in turn from the driver now', () => {
+    const at = { lat: 12.97, lng: 77.59 };
+    const next = { lat: 12.98, lng: 77.59 };
+    const etas = etasFrom(at, [next, at], 1_000_000, 18, 10_000, 300);
+    const leg = Math.round(haversineM(at, next) / 5) * 1000;
+    expect(etas).toEqual([1_000_000 + leg, 1_000_000 + leg + 300_000 + leg]);
+    expect(etasFrom(at, [], 0, 18, 10_000, 300)).toEqual([]);
   });
 });

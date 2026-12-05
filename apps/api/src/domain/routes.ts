@@ -105,19 +105,30 @@ export function stopOrderProblem(current: readonly OrderedStop[], proposed: read
  * against the vehicle's payload when the route is assigned or an order is added to it (PRD RTS-4 capacity).
  */
 export function peakLoadKg(stops: readonly { kind: StopKind; orderId: string; weightKg: number }[]): number {
+  return peakLoad(stops, (s) => s.weightKg);
+}
+
+/** The same walk for any amount: litres of load space (PRD RTS-4 volume), an order without one counting none. */
+export function peakLoad<S extends { kind: StopKind; orderId: string }>(stops: readonly S[], amount: (s: S) => number): number {
   let load = 0;
   let peak = 0;
   const onBoard = new Set<string>();
   for (const s of stops) {
     if (s.kind === 'PICKUP' && !onBoard.has(s.orderId)) {
       onBoard.add(s.orderId);
-      load += s.weightKg;
+      load += amount(s);
       peak = Math.max(peak, load);
     } else if (s.kind === 'DROP' && onBoard.delete(s.orderId)) {
-      load -= s.weightKg;
+      load -= amount(s);
     }
   }
   return peak;
+}
+
+/** Litres of load space a vehicle type's body holds, from its inside length, width and height in mm; null if unknown. */
+export function bodyVolumeL(t: { bodyLengthMm: number | null; bodyWidthMm: number | null; bodyHeightMm: number | null } | null | undefined): number | null {
+  if (!t?.bodyLengthMm || !t.bodyWidthMm || !t.bodyHeightMm) return null;
+  return Math.floor((t.bodyLengthMm * t.bodyWidthMm * t.bodyHeightMm) / 1_000_000);
 }
 
 /** Trip statuses that mean the drop is behind it: handed over, or failed and held or going back. */

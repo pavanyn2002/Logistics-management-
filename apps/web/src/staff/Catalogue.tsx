@@ -9,7 +9,7 @@ import { can } from '../lib/perm';
 import type { VehicleType } from '../lib/types';
 import { ActionButton, Badge, Button, Card, CheckField, ErrorBanner, Modal, PageHeader, QueryView, Table, TextAreaField, TextField, useAction } from '../ui';
 
-const BLANK_TYPE: VehicleTypeForm = { code: '', name: '', payloadKg: '', bodyLengthMm: '', bodyWidthMm: '', bodyHeightMm: '', serviceTypes: [], sortOrder: '' };
+const BLANK_TYPE: VehicleTypeForm = { code: '', name: '', payloadKg: '', bodyLengthMm: '', bodyWidthMm: '', bodyHeightMm: '', gvwKg: '', serviceTypes: [], sortOrder: '' };
 const toForm = (v: VehicleType): VehicleTypeForm => ({
   code: v.code,
   name: v.name,
@@ -17,6 +17,7 @@ const toForm = (v: VehicleType): VehicleTypeForm => ({
   bodyLengthMm: v.bodyLengthMm ? String(v.bodyLengthMm) : '',
   bodyWidthMm: v.bodyWidthMm ? String(v.bodyWidthMm) : '',
   bodyHeightMm: v.bodyHeightMm ? String(v.bodyHeightMm) : '',
+  gvwKg: v.gvwKg ? String(v.gvwKg) : '',
   serviceTypes: [...v.serviceTypes],
   sortOrder: String(v.sortOrder),
 });
@@ -63,7 +64,10 @@ export function VehicleCatalogue() {
                     <div className="mono small muted">{v.code}</div>
                   </td>
                   <td>{v.payloadKg.toLocaleString('en-IN')} kg</td>
-                  <td>{size(v)}</td>
+                  <td>
+                    {size(v)}
+                    {v.gvwKg ? <div className="muted small">GVW {v.gvwKg.toLocaleString('en-IN')} kg</div> : null}
+                  </td>
                   <td className="small">{v.serviceTypes.map(label).join(', ')}</td>
                   <td>{v.photoFileId ? <AuthedFile fileId={v.photoFileId} alt={v.name} /> : '—'}</td>
                   <td>
@@ -139,6 +143,10 @@ function VehicleTypeDialog({ type, onClose }: { type: VehicleType | null; onClos
           <TextField label="Body length (mm)" inputMode="numeric" value={f.bodyLengthMm} onChange={(e) => set('bodyLengthMm', e.target.value)} error={errors.bodyLengthMm} />
           <TextField label="Body width (mm)" inputMode="numeric" value={f.bodyWidthMm} onChange={(e) => set('bodyWidthMm', e.target.value)} error={errors.bodyWidthMm} />
           <TextField label="Body height (mm)" inputMode="numeric" value={f.bodyHeightMm} onChange={(e) => set('bodyHeightMm', e.target.value)} error={errors.bodyHeightMm} />
+          <TextField
+            label="Gross vehicle weight (kg)" inputMode="numeric" value={f.gvwKg} onChange={(e) => set('gvwKg', e.target.value)} error={errors.gvwKg}
+            hint="Laden, as on the RC. Route planning keeps a type out of a city's entry bans by it; empty means every ban binds it."
+          />
         </div>
         <fieldset className="fieldset">
           <legend>Sold for</legend>

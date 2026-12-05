@@ -54,3 +54,22 @@ describe('RoutePlannerService', () => {
     expect(await service(reply(200, solved)).plan({ ...problem, vehicles: [] })).toMatchObject({ routes: [], unassigned: [{ orderId: 'a', reason: 'NO_FIT' }] });
   });
 });
+
+describe('RoutePlannerService with entry rules', () => {
+  it('plans with the built-in planner, saying why, when the rules keep vehicles out at different times', async () => {
+    let asked = 0;
+    const s = service(async () => { asked++; return { ok: true, status: 200, json: async () => solved }; });
+    const bound: PlanProblem = {
+      ...problem,
+      vehicles: [{ ...problem.vehicles[0], key: 'heavy', entry: 'hgv' }, { ...problem.vehicles[0], key: 'light' }],
+      blocked: { hgv: { 1: [[3600, 7200]] } },
+    };
+    const answer = await s.plan(bound);
+    expect(asked).toBe(0);
+    expect(answer).toMatchObject({ solver: 'BUILTIN', note: expect.stringMatching(/entry rules/) });
+    expect(answer.routes).toHaveLength(1);
+    // One class only: VROOM still plans it, with the bans as time windows.
+    await s.plan({ ...bound, vehicles: [bound.vehicles[0]] });
+    expect(asked).toBe(1);
+  });
+});
