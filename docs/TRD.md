@@ -600,6 +600,26 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
   last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
   still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
+- **The own fleet (task L32).** `Party.employment` (GIG, EMPLOYED), `employerId` (a customer; null for the client's own
+  staff), `homeHubId`; `PUT /parties/:id/employment` (ADMIN, OPS, SUPPLY) cancels future shifts when a driver becomes gig; it refuses a suspended driver or one under a deactivation (the notice
+  cannot be skipped), an agency's driver (`AGENCY_DRIVER`) and, when the employment or employer changes, a driver with a
+  live own-fleet trip (`HAS_LIVE_TRIPS`); made employed, the driver's open offers are withdrawn (and `accept` refuses
+  them) and shifts at hubs not the employer's are cancelled.
+  `DriverShift` (driver, hub, `startsAt`/`endsAt`, `cancelledAt`): `POST /shifts` adds one per day of a range and
+  weekdays under `pg_advisory_xact_lock(hashtext(driverId))` (the lock every assignment takes), refusing overlaps and
+  shifts longer than `routing.maxShiftMinutes`; `POST /shifts/:id/cancel` refuses while an own-fleet trip falls in it;
+  `GET /shifts` (staff), `GET /me/shifts` (driver). `SourcingService.assign`, through which every assignment passes
+  (single, route, added to a running route, moved), applies `crewProblem` (employer's orders only, no hire) and, for an
+  employed driver, a shift covering the whole trip (at the route's hub); the trip gets `ownFleet` and hire 0.
+  Dispatch's `canTake` skips employed drivers. The gig report and the late-payout alert leave out `ownFleet` trips; the
+  deactivation-notice rule in `setStatusByStaff` binds gig drivers only. `Party.ownStore` (`PUT /parties/:id/own-store`,
+  ADMIN) is copied to `Order.ownGoods` when an order is taken, and the trip keeps `ownFleetEmployerId` from assignment;
+  from those `transportInvoiceDue` decides whether `createInvoice` runs (`NO_TRANSPORT_INVOICE`); a trip needing none
+  closes when its settlement is paid. `RouteCost` (DRIVER, VEHICLE, FUEL, TOLL, OTHER; negative with a note, total per
+  kind never below zero, under the route lock, only on an ASSIGNED route; the report counts cancelled routes with costs
+  and shows routes with no orders left as `unallocatedPaise`): `GET/POST /routes/:id/costs` and `GET /reports/delivery-cost` (ADMIN,
+  OPS, FINANCE) share each route's hire plus entries over its live trips' orders (`costPerOrder`). Planning returns
+  `onShift` and `shiftNote`.
 - **The driver's route (task L31).** `Parcel` (order, `seq`, unique `code` = order number + `-seq`, `loadedAt`/`droppedAt`
   and who) is made by `POST /orders/:id/labels` (ADMIN, OPS; under the order's lock; one per package, at most
   `MAX_PARCELS`, added later without renumbering). `POST /trips/:id/scans` (driver or supplier of the trip, scoped as

@@ -133,6 +133,7 @@ function PlanView({ plan, typeName, onCreate, creating, error }: { plan: Plan; t
         {plan.note && <Notice tone="warn">{plan.note}</Notice>}
         {plan.travelNote && <Notice tone="warn">{plan.travelNote}</Notice>}
         {plan.entryNote && <Notice tone="warn">{plan.entryNote}</Notice>}
+        {plan.shiftNote && <Notice tone="warn">{plan.shiftNote}</Notice>}
         <p className="hint" data-testid="plan-travel">
           {TRAVEL_TEXT[plan.travel]}{' '}
           {plan.entryRules > 0 ? `${plan.entryRules} goods-vehicle entry rule${plan.entryRules === 1 ? '' : 's'} of the city kept each vehicle out of its bans by its gross weight. ` : ''}

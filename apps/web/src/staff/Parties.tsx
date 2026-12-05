@@ -1,3 +1,4 @@
+import { EmploymentCard, OwnStoreCard } from './Fleet';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -478,7 +479,7 @@ export function PartyDetail() {
                     </ActionButton>
                   )}
                   {/* A platform driver is stopped only by a deactivation notice (PRD GIG-2): the API refuses a plain suspension. */}
-                  {canStatus && p.status !== 'SUSPENDED' && !p.roles.includes('DRIVER') && (
+                  {canStatus && p.status !== 'SUSPENDED' && (!p.roles.includes('DRIVER') || p.employment === 'EMPLOYED') && (
                     <ConfirmButton label="Suspend" title={`Suspend ${p.name}?`} message="They are logged out, cannot log in, and cannot be given new work until activated again." confirmLabel="Suspend" danger className="btn btn-danger" action={() => api.post(`/parties/${p.id}/status`, { status: 'SUSPENDED' })} success={`${p.name} suspended`} />
                   )}
                 </>
@@ -533,6 +534,8 @@ export function PartyDetail() {
                 </Card>
               )}
               <DocumentsPanel documents={p.documents} subject={{ partyId: p.id }} isDriver={p.roles.includes('DRIVER')} />
+              {p.roles.includes('DRIVER') && <EmploymentCard key={`${p.employment ?? 'GIG'}:${p.employerId ?? ''}:${p.homeHubId ?? ''}`} party={p} />}
+              {p.roles.includes('CUSTOMER') && <OwnStoreCard party={p} />}
               {p.roles.includes('DRIVER') && <WorkerIds key={`${p.eshramUan ?? ''}:${p.stateWorkerId ?? ''}`} party={p} />}
               {p.roles.includes('DRIVER') && can(user.role, 'deactivation.list') && <DriverDeactivations party={p} />}
               {p.roles.includes('CUSTOMER') && <BookingAccountCard partyId={p.id} />}

@@ -235,6 +235,32 @@ describe('auto-dispatch', () => {
     await adApi.post('/presence/offline').expect(200);
   });
 
+  it('never offers a job to an employed driver, who is given routes in shifts (PRD FLT-1)', async () => {
+    const employed = await online(NEAR);
+    await A().put(`/parties/${employed.owner.id}/employment`, { employment: 'EMPLOYED' }).expect(200);
+    const gig = await online(PEENYA);
+    const order = await cityOrder();
+    await D().tick();
+    expect(await offersOf(employed)).toEqual([]);
+    expect((await offersOf(gig))[0].order.orderNo).toBe(order.orderNo);
+    await cancel(order.id).expect(201);
+    await D().tick();
+    await offline(employed, gig);
+
+    // A job offered while still a gig driver is withdrawn when they are made employed, and cannot be accepted.
+    const flip = await online(NEAR);
+    const next = await cityOrder();
+    await D().tick();
+    const [offer] = await offersOf(flip);
+    expect(offer.order.orderNo).toBe(next.orderNo);
+    await A().put(`/parties/${flip.owner.id}/employment`, { employment: 'EMPLOYED' }).expect(200);
+    expect((await ctx.prisma.driverOffer.findUniqueOrThrow({ where: { id: offer.id } })).status).toBe('WITHDRAWN');
+    expect((await flip.api.post(`/dispatch/offers/${offer.id}/accept`).expect(409)).body.code).toBe('OFFER_CLOSED');
+    await cancel(next.id).expect(201);
+    await D().tick();
+    await offline(flip);
+  });
+
   it('ends the search when there is no earning rule or after the most offers allowed', async () => {
     const pickup = await online(NEAR, 'PICKUP_8FT');
     const noRule = await cityOrder({ vehicleType: 'PICKUP_8FT' });

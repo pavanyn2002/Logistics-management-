@@ -69,6 +69,12 @@ export interface Party {
   preferredLanguage: string | null;
   status: RecordStatus;
   parentId: string | null;
+  /** PRD FLT-1: a gig driver, or employed by the client (no employerId) or by a merchant. */
+  employment?: 'GIG' | 'EMPLOYED';
+  employerId?: string | null;
+  homeHubId?: string | null;
+  /** PRD FLT-3: the client's own store, whose deliveries raise no transport invoice. */
+  ownStore?: boolean;
   createdAt: string;
 }
 

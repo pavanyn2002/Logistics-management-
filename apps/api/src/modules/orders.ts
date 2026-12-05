@@ -222,7 +222,7 @@ export class OrdersService {
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
-          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT,
+          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT,
           channel: source.channel, serviceType, cityId: place.cityId, hubId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },

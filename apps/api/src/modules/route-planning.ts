@@ -17,6 +17,7 @@ import {
 import { MAX_ROUTE_ORDERS, StopTrip, bodyVolumeL, minutesLate, routeStatus, stopDoneAt, stopStatus } from '../domain/routes';
 import { localDate, localInstant } from '../domain/slots';
 import { PlaceRef } from '../domain/zones';
+import { FleetService } from './fleet';
 import { EntryRulesService } from './entry-rules';
 import { MapsService } from './maps';
 import { RoutePlannerService } from './route-planner';
@@ -243,6 +244,7 @@ export class RoutePlanningService {
     private readonly settings: SettingsService,
     private readonly maps: MapsService,
     private readonly entryRules: EntryRulesService,
+    private readonly fleet: FleetService,
   ) {}
 
   private async routing() {
@@ -405,8 +407,13 @@ export class RoutePlanningService {
     const answer = await this.planner.plan(problem);
     const byId = new Map(rows.map((o) => [o.id, o]));
     const at = (s: number) => new Date(startsAt.getTime() + s * 1000);
+    // Employed drivers with a shift here covering the whole of it (PRD FLT-2): the planner sees when the plan needs more.
+    const onShift = await this.fleet.onShift(hub.id, { startsAt, endsAt });
+    const shiftNote = onShift > 0 && answer.routes.length > onShift
+      ? `The plan makes ${answer.routes.length} routes, and ${onShift} employed driver${onShift === 1 ? ' has a shift' : 's have shifts'} here covering the whole of it: add shifts, or give the rest to gig drivers or a carrier`
+      : null;
     return {
-      solver: answer.solver, note: answer.note, travel: prepared.travel, travelNote: prepared.travelNote, entryRules: prepared.rulesInForce, entryNote: prepared.entryNote,
+      solver: answer.solver, note: answer.note, travel: prepared.travel, travelNote: prepared.travelNote, entryRules: prepared.rulesInForce, entryNote: prepared.entryNote, onShift, shiftNote,
       startsAt, endsAt, tiles: routing.tiles, hub: { id: hub.id, name: hub.name, lat: hub.lat, lng: hub.lng },
       routes: answer.routes.map((r) => {
         const vehicle = vehicles.find((v) => v.key === r.vehicle)!;

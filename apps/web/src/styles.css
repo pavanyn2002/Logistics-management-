@@ -2376,3 +2376,7 @@ progress { width: 100%; max-width: 9rem; height: 0.6rem; accent-color: var(--acc
     border: 1px solid #000;
   }
 }
+
+/* Driver shifts (L32): the weekday choices sit on one line. */
+.weekday-picks { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; border: 0; padding: 0; margin: 0; }
+.weekday-picks legend { width: 100%; margin-bottom: 0.25rem; font-size: 0.875rem; }

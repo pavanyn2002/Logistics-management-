@@ -52,6 +52,9 @@ export interface Plan {
   travelNote: string | null;
   /** Set when a kind of vehicle has no gross weight while the city has weight-banded entry rules (they then keep it out). */
   entryNote?: string | null;
+  /** Employed drivers with a shift at the hub covering the plan, and a note when it needs more routes (PRD FLT-2). */
+  onShift?: number;
+  shiftNote?: string | null;
   /** The city's goods-vehicle entry rules in force that day, which the plan kept to. */
   entryRules: number;
   startsAt: string;

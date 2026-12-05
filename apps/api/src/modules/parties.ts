@@ -194,10 +194,11 @@ export class PartiesService {
    * closing it (PRD GIG-2; Karnataka gig-worker Act 2025, s.14; src/modules/gig.ts).
    */
   async setStatusByStaff(id: string, status: RecordStatus) {
-    const party = await this.prisma.party.findUnique({ where: { id }, select: { roles: true, status: true, erasedAt: true } });
+    const party = await this.prisma.party.findUnique({ where: { id }, select: { roles: true, status: true, erasedAt: true, employment: true } });
     if (!party) throw notFound('Party');
     if (party.erasedAt && status !== 'SUSPENDED') throw new DomainError('ERASED', 'This record was erased and cannot be made active again', 409);
-    if (party.roles.includes('DRIVER')) {
+    // The notice rules are the gig-worker law's; an employed driver's status follows their employment (PRD FLT-1).
+    if (party.roles.includes('DRIVER') && party.employment === 'GIG') {
       // Moving an active driver back to pending would stop their work as surely as a suspension.
       if (status === 'SUSPENDED' || (status === 'PENDING' && party.status === 'ACTIVE')) {
         throw new DomainError('DEACTIVATION_NEEDED', 'Deactivate a driver with a notice on a listed ground (at once only for harm to people)', 422);

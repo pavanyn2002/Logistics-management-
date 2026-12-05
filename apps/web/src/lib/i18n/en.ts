@@ -227,6 +227,8 @@ export const en = {
   routeToday: 'Today\'s route',
   noRouteToday: 'No route today',
   noRouteTodayHint: 'A route given to you for today shows here, its stops in order.',
+  myShifts: 'My shifts',
+  myShiftsHint: 'Your shifts at the hub, from today.',
   routeStops: '{done} of {of} stops done',
   stopNext: 'Next',
   stopPickup: 'Pick up',

@@ -229,6 +229,8 @@ export const hi: Record<Key, string> = {
   routeToday: 'आज का रूट',
   noRouteToday: 'आज कोई रूट नहीं',
   noRouteTodayHint: 'आज के लिए आपको दिया गया रूट यहाँ दिखेगा, उसके स्टॉप क्रम से।',
+  myShifts: 'मेरी शिफ़्टें',
+  myShiftsHint: 'हब पर आपकी शिफ़्टें, आज से।',
   routeStops: '{of} में से {done} स्टॉप पूरे',
   stopNext: 'अगला',
   stopPickup: 'पिकअप',

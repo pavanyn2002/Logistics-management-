@@ -313,6 +313,9 @@ export class DispatchService {
   private async canTake(order: Order, c: NearbyDriver, settings: AppSettings): Promise<boolean> {
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: c.vehicleId }, select: { status: true, vehicleType: true } });
     if (!vehicle || vehicle.status !== 'ACTIVE' || vehicle.vehicleType !== order.vehicleType) return false;
+    // An employed driver is given routes in their shifts, never offered jobs (PRD FLT-1).
+    const driver = await this.prisma.party.findUnique({ where: { id: c.driverId }, select: { employment: true } });
+    if (!driver || driver.employment === 'EMPLOYED') return false;
     if (order.paymentMode === 'CASH' && (await driverCashHeld(this.prisma, c.driverId)) >= settings.cash.driverCashLimitPaise) return false;
     try {
       return gatePasses(await this.sourcing.evaluate(this.prisma, order, c.vehicleId, c.driverId, this.sourcing.plannedEnd(order)));
@@ -365,6 +368,9 @@ export class DispatchService {
   /** Accepting is atomic: the offer must still be open, and the trip is made in the same transaction. */
   async accept(offerId: string, user: AuthUser) {
     const offer = await this.mine(offerId, user);
+    // Made employed since the offer was made: they are given routes now, not jobs (PRD FLT-1).
+    const driver = await this.prisma.party.findUnique({ where: { id: offer.driverId }, select: { employment: true } });
+    if (driver?.employment === 'EMPLOYED') throw new DomainError('OFFER_CLOSED', 'This offer was withdrawn: you are given routes in your shifts now', 409);
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         await lockOrder(tx, offer.orderId);

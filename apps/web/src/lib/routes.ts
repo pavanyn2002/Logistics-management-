@@ -57,7 +57,8 @@ export interface RouteView {
 /** A vehicle free in the route's shift that carries its heaviest moment (GET /routes/:id/vehicles). */
 export interface RouteVehicle {
   vehicle: { id: string; regNo: string; vehicleType: string; payloadKg: number; owner: { id: string; name: string } };
-  drivers: { id: string; name: string }[];
+  /** Employed drivers on shift first; onShift is null for gig drivers (PRD FLT-1, FLT-2). */
+  drivers: { id: string; name: string; employment?: 'GIG' | 'EMPLOYED'; onShift?: boolean | null }[];
 }
 
 /** An open order a route could take. */

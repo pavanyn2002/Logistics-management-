@@ -47,6 +47,10 @@ const RULES = {
   'hub.manage': ['ADMIN', 'OPS'],
   'slot.move': ['ADMIN', 'OPS'],
   'route.manage': ['ADMIN', 'OPS'],
+  // L32: fleet.ts
+  'fleet.manage': ['ADMIN', 'OPS', 'SUPPLY'],
+  'cost.manage': ['ADMIN', 'OPS', 'FINANCE'],
+  'store.manage': ['ADMIN'],
   'apiClient.manage': ['ADMIN'],
   'dispatch.view': ['ADMIN', 'OPS'],
   'deactivation.list': ['ADMIN', 'COMPLIANCE', 'OPS'],

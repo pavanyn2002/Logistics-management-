@@ -285,13 +285,29 @@ export class RoutesService {
       take: 200,
     });
     const ownerIds = [...new Set(vehicles.map((v) => v.ownerId))];
+    const hubOwner = (await this.prisma.hub.findUniqueOrThrow({ where: { id: route.hubId }, select: { ownerId: true } })).ownerId;
     const drivers = await this.prisma.party.findMany({
-      where: { roles: { has: 'DRIVER' }, status: 'ACTIVE', OR: [{ id: { in: ownerIds } }, { parentId: { in: ownerIds } }], driverTrips: { none: free } },
-      select: { id: true, name: true, parentId: true },
+      where: {
+        roles: { has: 'DRIVER' }, status: 'ACTIVE', OR: [{ id: { in: ownerIds } }, { parentId: { in: ownerIds } }], driverTrips: { none: free },
+        // Another merchant's own drivers carry only that merchant's orders (PRD FLT-1).
+        AND: [{ OR: [{ employerId: null }, { employerId: hubOwner }] }],
+      },
+      select: {
+        id: true, name: true, parentId: true, employment: true,
+        shifts: { where: { hubId: route.hubId, cancelledAt: null, startsAt: { lte: route.startsAt }, endsAt: { gte: route.endsAt } }, select: { id: true }, take: 1 },
+      },
     });
+    // Employed drivers on shift here first, then gig drivers; employed drivers off shift are listed but refused on assigning.
+    const rank = (d: (typeof drivers)[number]) => (d.employment === 'EMPLOYED' ? (d.shifts.length ? 0 : 2) : 1);
     return {
       peakKg,
-      items: vehicles.map(({ ownerId, ...v }) => ({ vehicle: v, drivers: drivers.filter((d) => d.id === ownerId || d.parentId === ownerId).map(({ id: driverId, name }) => ({ id: driverId, name })) })),
+      items: vehicles.map(({ ownerId, ...v }) => ({
+        vehicle: v,
+        drivers: drivers
+          .filter((d) => d.id === ownerId || d.parentId === ownerId)
+          .sort((a, b) => rank(a) - rank(b))
+          .map((d) => ({ id: d.id, name: d.name, employment: d.employment, onShift: d.employment === 'EMPLOYED' ? d.shifts.length > 0 : null })),
+      })),
     };
   }
 
@@ -383,7 +399,7 @@ export class RoutesService {
 
   /** Gives each order a trip with the route's vehicle and driver; a refusal names the order. */
   private async assignOrders(
-    tx: Tx, route: { id: string; startsAt: Date; endsAt: Date }, orders: [string, string][], crew: { vehicleId: string; driverId: string },
+    tx: Tx, route: { id: string; hubId: string; startsAt: Date; endsAt: Date }, orders: [string, string][], crew: { vehicleId: string; driverId: string },
     shares: number[] | null, user: AuthUser, overrideReason?: string,
   ) {
     const trips: { id: string; hirePricePaise: number }[] = [];
@@ -392,7 +408,7 @@ export class RoutesService {
         const { trip } = await this.sourcing.assign(
           orderId,
           { ...crew, hirePricePaise: shares?.[i], plannedEndAt: route.endsAt.toISOString(), overrideReason },
-          user, tx, { earningRuleId: null }, { id: route.id, startsAt: route.startsAt },
+          user, tx, { earningRuleId: null }, { id: route.id, startsAt: route.startsAt, hubId: route.hubId },
         );
         trips.push(trip);
       } catch (err) {

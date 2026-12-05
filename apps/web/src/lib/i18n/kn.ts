@@ -229,6 +229,8 @@ export const kn: Record<Key, string> = {
   routeToday: 'ಇಂದಿನ ರೂಟ್',
   noRouteToday: 'ಇಂದು ಯಾವುದೇ ರೂಟ್ ಇಲ್ಲ',
   noRouteTodayHint: 'ಇಂದಿಗೆ ನಿಮಗೆ ನೀಡಿದ ರೂಟ್ ಇಲ್ಲಿ ಕಾಣುತ್ತದೆ, ಅದರ ಸ್ಟಾಪ್‌ಗಳು ಕ್ರಮವಾಗಿ.',
+  myShifts: 'ನನ್ನ ಶಿಫ್ಟ್‌ಗಳು',
+  myShiftsHint: 'ಹಬ್‌ನಲ್ಲಿ ನಿಮ್ಮ ಶಿಫ್ಟ್‌ಗಳು, ಇಂದಿನಿಂದ.',
   routeStops: '{of} ರಲ್ಲಿ {done} ಸ್ಟಾಪ್ ಮುಗಿದಿದೆ',
   stopNext: 'ಮುಂದಿನದು',
   stopPickup: 'ಪಿಕಪ್',

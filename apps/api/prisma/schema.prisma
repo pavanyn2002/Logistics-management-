@@ -156,6 +156,17 @@ model Party {
   preferredLanguage        String?
   /// A simulated driver of demo mode (PRD ADM-5, task L26); never on a production install.
   isDemo                   Boolean      @default(false)
+  /// A driver's employment (PRD FLT-1): a gig driver is offered jobs and has the gig-worker duties (GIG-2); an employed
+  /// driver works shifts at a hub and is given routes. employerId is the merchant (a customer party) employing them,
+  /// null for the client's own staff; homeHubId is the hub they report to.
+  employment               Employment   @default(GIG)
+  employerId               String?
+  employer                 Party?       @relation("PartyEmployer", fields: [employerId], references: [id])
+  employees                Party[]      @relation("PartyEmployer")
+  homeHubId                String?
+  homeHub                  Hub?         @relation("HubDrivers", fields: [homeHubId], references: [id])
+  /// A customer that is the client's own store (PRD FLT-3): delivering its goods raises no transport invoice.
+  ownStore                 Boolean      @default(false)
   status                   RecordStatus @default(PENDING)
   /// Set when the party was erased on request (DPDP); an erased party is never reinstated.
   erasedAt                 DateTime?
@@ -184,6 +195,7 @@ model Party {
   invoices       Invoice[]
   apiClients     ApiClient[]
   hubs           Hub[]
+  shifts         DriverShift[]
 
   @@index([phone])
   @@index([parentId])
@@ -410,6 +422,8 @@ model Hub {
   orders        Order[]
   slotTemplates SlotTemplate[]
   routes        Route[]
+  drivers       Party[]        @relation("HubDrivers")
+  shifts        DriverShift[]
 
   @@unique([ownerId, code])
   @@index([cityId, active])
@@ -688,6 +702,8 @@ model Order {
   helpers             Int                 @default(0)
   /// Fixed when the order is created; its invoice follows it.
   taxMode             TaxMode             @default(GTA)
+  /// The client's own store's goods (PRD FLT-3): no transport invoice. Fixed when the order is created, as the tax mode is.
+  ownGoods            Boolean             @default(false)
   paymentMode         OrderPaymentMode    @default(CREDIT)
   /// An online order is not dispatched, assigned or handed to a carrier until it is PAID (task L16).
   paymentStatus       OrderPaymentStatus  @default(NOT_DUE)
@@ -998,6 +1014,11 @@ model Trip {
   supplier           Party       @relation("TripSupplier", fields: [supplierId], references: [id])
   customerPricePaise Int
   hirePricePaise     Int
+  /// Driven by an employed driver (PRD FLT-1): no hire (they are paid a wage), and not a gig-platform transaction.
+  ownFleet           Boolean     @default(false)
+  /// The merchant employing that driver when the trip was assigned (null: the client's own staff); decides, with the
+  /// order's ownGoods, whether the delivery is billed (PRD FLT-3). Fixed at assignment, as prices are.
+  ownFleetEmployerId String?
   /// Set when the hire price came from the driver earning rule rather than being entered.
   earningRuleId      String?
   status             TripStatus  @default(ASSIGNED)
@@ -1963,6 +1984,7 @@ model Route {
   stops          RouteStop[]
   orders         Order[]
   trips          Trip[]
+  costs          RouteCost[]
 
   @@index([hubId, date])
   @@index([driverId, status])
@@ -2015,4 +2037,50 @@ model Parcel {
   createdAt   DateTime  @default(now())
 
   @@unique([orderId, seq])
+}
+
+enum Employment {
+  GIG
+  EMPLOYED
+}
+
+/// An employed driver's shift at a hub (PRD FLT-1, FLT-2): routes are given to them inside it. Cancelled, never edited.
+model DriverShift {
+  id          String    @id @default(uuid())
+  driverId    String
+  driver      Party     @relation(fields: [driverId], references: [id])
+  hubId       String
+  hub         Hub       @relation(fields: [hubId], references: [id])
+  startsAt    DateTime
+  endsAt      DateTime
+  note        String?
+  createdById String
+  createdAt   DateTime  @default(now())
+  cancelledAt DateTime?
+
+  @@index([driverId, startsAt])
+  @@index([hubId, startsAt])
+}
+
+enum RouteCostKind {
+  DRIVER
+  VEHICLE
+  FUEL
+  TOLL
+  OTHER
+}
+
+/// What running a route cost beyond its trips' hire (PRD FLT-3): the driver's wage for the shift, the vehicle, fuel,
+/// tolls. Entered after the route, never edited; a wrong entry is reversed by a negative one with a note.
+model RouteCost {
+  id          String        @id @default(uuid())
+  routeId     String
+  route       Route         @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  kind        RouteCostKind
+  amountPaise Int
+  note        String?
+  createdById String
+  createdAt   DateTime      @default(now())
+
+  @@index([routeId])
 }

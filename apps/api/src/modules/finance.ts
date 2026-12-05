@@ -8,6 +8,7 @@ import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { financialYear, financialYearBounds, seriesNumber } from '../domain/eway';
 import { deductionNeedsNote } from '../domain/gig';
+import { transportInvoiceDue } from '../domain/fleet';
 import { TdsReason, computeSettlement } from '../domain/money';
 import { refundDue, refundedSoFar } from '../domain/payments';
 import type { AppSettings } from '../domain/settings';
@@ -292,9 +293,19 @@ export class FinanceService {
         ]);
       }
       await this.trips.move(tx, s.trip, 'SETTLED', user.id, { note: `Settled, ref ${dto.reference}` });
-      if (s.trip.invoice) await this.trips.move(tx, { id: s.tripId, status: 'SETTLED' }, 'CLOSED', user.id, {}, { trackingExpiresAt: new Date() });
+      // Invoiced already, or no transport invoice to raise (PRD FLT-3): nothing is left open on the trip.
+      if (s.trip.invoice || !(await this.invoiceDue(tx, s.tripId))) await this.trips.move(tx, { id: s.tripId, status: 'SETTLED' }, 'CLOSED', user.id, {}, { trackingExpiresAt: new Date() });
       return tx.settlement.findUnique({ where: { id } });
     });
+  }
+
+  /** Whether the trip's delivery is billed with a transport invoice (PRD FLT-3; src/domain/fleet.ts). */
+  async invoiceDue(tx: Tx, tripId: string): Promise<boolean> {
+    const t = await tx.trip.findUniqueOrThrow({
+      where: { id: tripId },
+      select: { ownFleet: true, ownFleetEmployerId: true, order: { select: { customerId: true, ownGoods: true } } },
+    });
+    return transportInvoiceDue({ customerId: t.order.customerId, ownGoods: t.order.ownGoods, ownFleet: t.ownFleet, ownFleetEmployerId: t.ownFleetEmployerId });
   }
 
   async createInvoice(tripId: string, user: AuthUser) {
@@ -304,6 +315,9 @@ export class FinanceService {
       if (!trip) throw notFound('Trip');
       if (trip.invoice) throw new DomainError('INVOICE_EXISTS', `Invoice ${trip.invoice.invoiceNo} already exists for this trip`, 409);
       if (trip.status !== 'POD_VERIFIED' && trip.status !== 'SETTLED') throw new DomainError('POD_NOT_VERIFIED', 'An invoice can be raised once the POD is verified', 409);
+      if (!(await this.invoiceDue(tx, tripId))) {
+        throw new DomainError('NO_TRANSPORT_INVOICE', "This is the merchant's own goods carried by its own fleet: the delivery is part of the store's sale and raises no transport invoice", 409);
+      }
       const customer = trip.order.customer;
       // The order's tax mode, fixed when it was created (PRD TAX-1), decides the GST.
       const { chargesPaise, taxablePaise, gst } = await this.invoiceFigures(tx, trip);

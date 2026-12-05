@@ -18,6 +18,7 @@ import { HelpDesk, TicketPage } from './HelpDesk';
 import { Dispatch } from './Dispatch';
 import { DriverTerms } from './DriverTerms';
 import { Fares } from './Fares';
+import { DeliveryCost, Shifts } from './Fleet';
 import { Hubs } from './Hubs';
 import { RouteDetail, RoutesList } from './DeliveryRoutes';
 import { RouteBoard } from './RouteBoard';
@@ -77,6 +78,8 @@ export default function StaffApp() {
         <Route path="routes/plan" element={<Guard needs="route.manage"><RoutePlanner /></Guard>} />
         <Route path="routes/board" element={<RouteBoard />} />
         <Route path="routes/:id" element={<RouteDetail />} />
+        <Route path="shifts" element={<Shifts />} />
+        <Route path="reports/delivery-cost" element={<Guard needs="cost.manage"><DeliveryCost /></Guard>} />
         <Route path="trips" element={<TripsList />} />
         <Route path="trips/:id" element={<TripDetail />} />
         <Route path="parties" element={<PartiesList />} />

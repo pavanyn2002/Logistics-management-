@@ -556,6 +556,15 @@ async function main() {
       await expectText(staff.getByTestId('entry-rule').first(), 'to verify', 'Entry rule to verify');
     });
 
+    await step("staff open the driver shifts and the delivery cost report", async () => {
+      // Employed drivers' shifts at hubs, and what routes cost per merchant (L32).
+      await staff.goto(`${BASE}/shifts`);
+      await staff.getByTestId('shift-add').waitFor();
+      await staff.getByTestId('shifts').waitFor();
+      await staff.goto(`${BASE}/reports/delivery-cost`);
+      await expectText(staff.getByTestId('delivery-cost-total'), '₹', 'Delivery cost total');
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

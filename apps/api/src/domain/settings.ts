@@ -45,9 +45,10 @@ export interface AppSettings {
   /**
    * Route planning (PRD RTS-4, RTS-7): minutes at each stop (loading at a pickup, handing over at a drop), how much longer
    * roads are than straight lines (basis points, 13000 = 1.3, until a maps provider gives road times; speed is
-   * fares.citySpeedKmph), and how late a stop may be before the route board calls it late.
+   * fares.citySpeedKmph), and how late a stop may be before the route board calls it late. An employed driver's shift
+   * is at most maxShiftMinutes from start to end (PRD FLT-2; the State's limit on hours and spread-over, ⚠ verify).
    */
-  routing: { serviceMinutes: number; roadFactorBp: number; lateGraceMinutes: number };
+  routing: { serviceMinutes: number; roadFactorBp: number; lateGraceMinutes: number; maxShiftMinutes: number };
   /** Where each channel's same-city prices come from (CHN-5). */
   channelPricing: { console: PricingRule; api: PricingRule; booking: PricingRule; upload: PricingRule };
   eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
@@ -173,7 +174,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   taxModesUnregistered: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
   fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
   slots: { holdMinutes: 10, horizonDays: 14 },
-  routing: { serviceMinutes: 5, roadFactorBp: 13_000, lateGraceMinutes: 15 },
+  routing: { serviceMinutes: 5, roadFactorBp: 13_000, lateGraceMinutes: 15, maxShiftMinutes: 600 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
   cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00 },
@@ -238,6 +239,7 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'routing.serviceMinutes': { min: 0, max: 120 },
   'routing.roadFactorBp': { min: 10_000, max: 30_000 },
   'routing.lateGraceMinutes': { min: 0, max: 240 },
+  'routing.maxShiftMinutes': { min: 60, max: 960 },
   'presence.pingIntervalSec': { min: 3, max: 300 },
   'presence.timeoutSec': { min: 15, max: 3600 },
   'dispatch.leadMinutes': { min: 5, max: 1440 },

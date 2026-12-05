@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
-import { fmtTime, toDateInput } from '../lib/format';
+import { fmtDate, fmtTime, toDateInput } from '../lib/format';
 import { useLang, type Key } from '../lib/i18n';
 import { directionsUrl, nextStopIndex, routesOfDay } from '../lib/parcels';
 import type { RouteStop, RouteView, StopStatus } from '../lib/routes';
@@ -80,6 +80,36 @@ function RouteCard({ route }: { route: RouteView }) {
   );
 }
 
+interface MyShift {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  hub: { name: string };
+}
+
+/** An employed driver's shifts from today (PRD FLT-2); nothing for a gig driver, who has none. */
+function MyShifts() {
+  const { t } = useLang();
+  const shifts = useQuery({ queryKey: ['me', 'shifts'], queryFn: () => api.get<{ items: MyShift[] }>('/me/shifts'), staleTime: 300_000 });
+  if (!shifts.data?.items.length) return null;
+  return (
+    <section className="dcard" data-testid="my-shifts">
+      <h2 className="dh2">{t('myShifts')}</h2>
+      <span className="muted small">{t('myShiftsHint')}</span>
+      <ul className="scan-list">
+        {shifts.data.items.slice(0, 7).map((s) => (
+          <li key={s.id} className="scan-item">
+            <span>{fmtDate(s.startsAt)}</span>
+            <span className="mono">
+              {fmtTime(s.startsAt)}–{fmtTime(s.endsAt)} · {s.hub.name}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * The driver's route for today (PRD RTS-2; task L31): its stops in order, the next one marked, each opening its own
  * trip for the steps, scans and proof, with directions in the phone's maps app.
@@ -111,6 +141,7 @@ export function RouteToday() {
       ) : (
         routes.map((r) => <RouteCard key={r.id} route={r} />)
       )}
+      <MyShifts />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../domain/compliance';
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
+import { covering, crewProblem } from '../domain/fleet';
 import { newPickupCode } from '../domain/safeguards';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { driverCashHeld } from './cash';
@@ -24,6 +25,8 @@ const DRIVER_ONLY_CHECKS = new Set(['LICENCE_CLASS', 'HAZMAT_ENDORSEMENT']);
 export interface RouteAssignment {
   id: string;
   startsAt: Date;
+  /** The route's hub: an employed driver takes it only in a shift there (PRD FLT-2). */
+  hubId?: string;
 }
 /** Leaves out a route's own trips (a null routeId must be kept explicitly: `not` alone drops it in SQL). */
 const notOn = (route?: RouteAssignment): Prisma.TripWhereInput => (route ? { OR: [{ routeId: null }, { routeId: { not: route.id } }] } : {});
@@ -183,12 +186,27 @@ export class SourcingService {
       const plannedEndAt = this.plannedEnd(order, dto.plannedEndAt);
       if (plannedEndAt <= order.reportingAt) throw new DomainError('BAD_DATES', 'Planned end must be after the reporting time', 400);
       const busy = busyIn(route?.startsAt ?? order.reportingAt, plannedEndAt, route);
-      const [vehicle, vehicleBusy, driverBusy] = await Promise.all([
+      const [vehicle, vehicleBusy, driverBusy, driver] = await Promise.all([
         db.vehicle.findUnique({ where: { id: dto.vehicleId } }),
         db.trip.findFirst({ where: { vehicleId: dto.vehicleId, ...busy }, select: { tripNo: true } }),
         db.trip.findFirst({ where: { driverId: dto.driverId, ...busy }, select: { tripNo: true } }),
+        db.party.findUnique({ where: { id: dto.driverId }, select: { employment: true, employerId: true } }),
       ]);
       if (!vehicle) throw notFound('Vehicle');
+      // An employed driver (PRD FLT-1): their employer's orders only, no hire, and only inside a shift (at the route's hub).
+      const ownFleet = driver?.employment === 'EMPLOYED';
+      if (driver) {
+        const problem = crewProblem(driver, order, dto.hirePricePaise);
+        if (problem) throw new DomainError(problem.code, problem.message, 422);
+      }
+      if (ownFleet) {
+        const span = { startsAt: route?.startsAt ?? order.reportingAt, endsAt: plannedEndAt };
+        const shifts = await db.driverShift.findMany({
+          where: { driverId: dto.driverId, cancelledAt: null, startsAt: { lte: span.startsAt }, endsAt: { gte: span.endsAt }, ...(route?.hubId ? { hubId: route.hubId } : {}) },
+          select: { startsAt: true, endsAt: true },
+        });
+        if (!covering(shifts, span)) throw new DomainError('NOT_ON_SHIFT', route?.hubId ? 'This driver has no shift at the hub covering the whole route' : 'This driver has no shift covering the whole trip', 422);
+      }
       // A route's vehicle is chosen by the load it carries (checked by the routes module), not by each order's type.
       if (!route && vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
       if (vehicleBusy) throw new DomainError('VEHICLE_BUSY', `Vehicle is already on trip ${vehicleBusy.tripNo}`, 409);
@@ -210,7 +228,9 @@ export class SourcingService {
         override = { byId: user.id, byName: user.name, reason: dto.overrideReason, at: new Date().toISOString(), failedRules: failed.map((f) => f.ruleCode) };
       }
 
-      const hire = dto.hirePricePaise != null ? { hirePricePaise: dto.hirePricePaise, earningRuleId: from?.earningRuleId ?? null } : await this.fares.hireFromEarningRule(order);
+      const hire = ownFleet
+        ? { hirePricePaise: 0, earningRuleId: null }
+        : dto.hirePricePaise != null ? { hirePricePaise: dto.hirePricePaise, earningRuleId: from?.earningRuleId ?? null } : await this.fares.hireFromEarningRule(order);
 
       // Also guarded on the route: an order a planner put on a route meanwhile is not assigned singly (bug 233).
       const claimed = await db.order.updateMany({ where: { id: orderId, status: 'OPEN', routeId: route?.id ?? null }, data: { status: 'ASSIGNED' } });
@@ -221,7 +241,7 @@ export class SourcingService {
       const trip = await db.trip.create({
         data: {
           tripNo, orderId, vehicleId: dto.vehicleId, driverId: dto.driverId, supplierId: vehicle.ownerId,
-          customerPricePaise: order.pricePaise, hirePricePaise: hire.hirePricePaise, earningRuleId: hire.earningRuleId,
+          customerPricePaise: order.pricePaise, hirePricePaise: hire.hirePricePaise, earningRuleId: hire.earningRuleId, ownFleet, ownFleetEmployerId: ownFleet ? (driver?.employerId ?? null) : null,
           plannedStartAt: route?.startsAt ?? order.reportingAt, plannedEndAt, trackingToken: randomToken(24), routeId: route?.id ?? null,
           ewayRequired: ewayRequired(order.declaredValueRupees, settings.eway.thresholdRupees),
           complianceOverride: override, createdById: user.id,

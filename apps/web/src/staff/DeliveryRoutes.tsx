@@ -1,3 +1,4 @@
+import { RouteCostsCard } from './Fleet';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -354,8 +355,8 @@ function AssignRoute({ route }: { route: RouteView }) {
             }}
             error={form.errors.vehicleId}
           />
-          <SelectField label="Driver" required placeholder="Choose the driver" options={(chosen?.drivers ?? []).map((d) => ({ value: d.id, label: d.name }))} value={v.driverId} onChange={(e) => form.set('driverId', e.target.value)} error={form.errors.driverId} />
-          <TextField label="Hire for the route (₹)" inputMode="decimal" value={v.hire} onChange={(e) => form.set('hire', e.target.value)} error={form.errors.hire} hint="Split over the orders. Leave empty to pay each by the driver earning rule." />
+          <SelectField label="Driver" required placeholder="Choose the driver" options={(chosen?.drivers ?? []).map((d) => ({ value: d.id, label: d.employment === 'EMPLOYED' ? `${d.name} · employed, ${d.onShift ? 'on shift' : 'no shift then'}` : d.name }))} value={v.driverId} onChange={(e) => form.set('driverId', e.target.value)} error={form.errors.driverId} />
+          <TextField label="Hire for the route (₹)" inputMode="decimal" value={v.hire} onChange={(e) => form.set('hire', e.target.value)} error={form.errors.hire} hint="Split over the orders. Leave empty to pay each by the driver earning rule; none for an employed driver." />
           {canOverride && <TextField label="Override reason" value={v.overrideReason} onChange={(e) => form.set('overrideReason', e.target.value)} error={form.errors.overrideReason} hint="Only to dispatch despite a failed compliance check." maxLength={500} />}
         </div>
         <ErrorBanner error={assign.error ?? vehicles.error} />
@@ -484,6 +485,7 @@ export function RouteDetail() {
             {canEdit && (r.status === 'PLANNED' || r.status === 'ASSIGNED') && r.stops.length > 0 && <MoveOrder route={r} />}
             {canEdit && takesOrders(r, new Date()) && <AddOrders route={r} />}
             {r.status === 'PLANNED' && r.stops.length > 0 && can(user.role, 'order.assign') && <AssignRoute route={r} />}
+            {r.status !== 'PLANNED' && can(user.role, 'cost.manage') && <RouteCostsCard routeId={r.id} />}
             {r.status === 'ASSIGNED' && canEdit && (
               <p className="hint">
                 To hand one order to a carrier, take it off the route, then book it from its order page. <ActionButton action={() => route.refetch()}>Refresh</ActionButton>

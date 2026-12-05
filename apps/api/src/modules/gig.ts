@@ -393,7 +393,8 @@ export class GigService {
     const to = new Date(q.to);
     if (!(to > from) || to.getTime() - from.getTime() > MAX_REPORT_DAYS * DAY) throw new DomainError('BAD_RANGE', `Choose a range of up to ${MAX_REPORT_DAYS} days, ending after it starts`, 400);
     const rows = await this.prisma.settlement.findMany({
-      where: { status: 'PAID', paidAt: { gte: from, lt: to }, supplier: { roles: { has: 'DRIVER' } } },
+      // Platform work only: a trip driven by an employed driver is not a gig transaction (PRD FLT-1).
+      where: { status: 'PAID', paidAt: { gte: from, lt: to }, supplier: { roles: { has: 'DRIVER' } }, trip: { ownFleet: false } },
       include: {
         supplier: { select: { id: true, name: true, eshramUan: true, stateWorkerId: true } },
         trip: { select: { tripNo: true, pod: { select: { submittedAt: true } }, order: { select: { vehicleType: true, pickupState: true } } } },
