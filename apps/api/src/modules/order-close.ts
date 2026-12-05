@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { conflict } from '../common/errors';
 import { settledOnBooking } from '../domain/booking-rules';
+import { recordOrderEvent } from './webhooks';
 
 type Tx = Prisma.TransactionClient;
 
@@ -28,4 +29,6 @@ export async function closeOpenOrder(tx: Tx, id: string, userId: string, refused
   await tx.dispatch.updateMany({ where: { orderId: id, status: { in: ['SEARCHING', 'OFFERED'] } }, data: { status: 'STOPPED', outcome: 'ORDER_CLOSED', endedAt: new Date() } });
   // Open online payment attempts expire: a payment that still arrives is refunded (task L16).
   await tx.payment.updateMany({ where: { orderId: id, status: 'CREATED' }, data: { status: 'EXPIRED' } });
+  // The platform that booked it hears of it with the change (PRD CHN-4).
+  await recordOrderEvent(tx, id, 'order.cancelled', {}, true);
 }

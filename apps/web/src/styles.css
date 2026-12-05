@@ -2380,3 +2380,20 @@ progress { width: 100%; max-width: 9rem; height: 0.6rem; accent-color: var(--acc
 /* Driver shifts (L32): the weekday choices sit on one line. */
 .weekday-picks { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; border: 0; padding: 0; margin: 0; }
 .weekday-picks legend { width: 100%; margin-bottom: 0.25rem; font-size: 0.875rem; }
+
+/* A platform's webhook address on the API clients page (task L33). */
+.webhook-endpoint {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 0.75rem;
+}
+
+/* A button that reads as a link inside a hint (task L33). */
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}

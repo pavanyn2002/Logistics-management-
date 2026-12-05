@@ -920,18 +920,87 @@ model CarrierEvent {
 
 /// A platform (e-commerce site, marketplace) that books orders through the API on behalf of one customer account.
 model ApiClient {
-  id          String   @id @default(uuid())
-  name        String
-  customerId  String
-  customer    Party    @relation(fields: [customerId], references: [id])
-  active      Boolean  @default(true)
-  createdById String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  keys        ApiKey[]
-  orders      Order[]
+  id            String            @id @default(uuid())
+  name          String
+  customerId    String
+  customer      Party             @relation(fields: [customerId], references: [id])
+  active        Boolean           @default(true)
+  createdById   String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  keys          ApiKey[]
+  orders        Order[]
+  webhooks      WebhookEndpoint[]
+  webhookEvents WebhookEvent[]
 
   @@index([customerId])
+}
+
+/// Where a platform's status events are sent (PRD CHN-4, STF-2; task L33), signed in the Standard Webhooks format.
+model WebhookEndpoint {
+  id          String            @id @default(uuid())
+  clientId    String
+  client      ApiClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  url         String
+  /// The event types sent here (domain/webhooks WEBHOOK_EVENTS); empty sends every type.
+  events      String[]
+  /// The signing secret (whsec_...), encrypted with the data key. Shown once, when made or rotated.
+  secretEnc   String
+  active      Boolean           @default(true)
+  createdById String
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  deliveries  WebhookDelivery[]
+
+  @@index([clientId])
+}
+
+/// A status event for a platform, written in the same transaction as the change it reports (the outbox): it is sent
+/// only if the change was saved, and never lost if sending fails. Its id is the message id the receiver dedupes on.
+model WebhookEvent {
+  id         String            @id @default(uuid())
+  clientId   String
+  client     ApiClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  type       String
+  orderId    String?
+  /// The body sent: { type, timestamp, data }.
+  payload    Json
+  createdAt  DateTime          @default(now())
+  deliveries WebhookDelivery[]
+
+  @@index([clientId, createdAt])
+  @@index([orderId])
+  @@index([createdAt])
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  SENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// One event to one endpoint, with its attempts: the delivery log staff read and send again from.
+model WebhookDelivery {
+  id            String                @id @default(uuid())
+  eventId       String
+  event         WebhookEvent          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpointId    String
+  endpoint      WebhookEndpoint       @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  status        WebhookDeliveryStatus @default(PENDING)
+  attempts      Int                   @default(0)
+  nextAttemptAt DateTime              @default(now())
+  lastAttemptAt DateTime?
+  /// The HTTP status of the last answer, or null when none came (refused, timed out, not reached).
+  lastStatus    Int?
+  lastError     String?
+  deliveredAt   DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@unique([eventId, endpointId])
+  @@index([status, nextAttemptAt])
+  @@index([endpointId, createdAt])
 }
 
 /// An API key. Only a SHA-256 hash is stored; the key itself is shown once when created.

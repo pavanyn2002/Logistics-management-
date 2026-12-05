@@ -16,6 +16,7 @@ import { PlaceRef } from '../domain/zones';
 import { PlaceQuery } from './cities';
 import { HUB_CODE, HUB_CODE_MESSAGE, HubsService, publicHub } from './hubs';
 import { SettingsService } from './settings';
+import { recordOrderEvent } from './webhooks';
 
 type Tx = Prisma.TransactionClient;
 
@@ -283,6 +284,7 @@ export class SlotsService {
       const apiClientId = storefront ? actor.apiClientId : order.apiClientId;
       await this.confirm(tx, { slot, orderId, customerId: order.customerId, apiClientId, holdId: storefront ? dto.slotHoldId : null, enforceCutoff: storefront });
       await tx.order.update({ where: { id: orderId }, data: { expectedDeliveryAt: slot.endsAt } });
+      await recordOrderEvent(tx, orderId, 'order.slot_changed', { slot: { slotId: slot.slotId, date: slot.date, from: slot.from, to: slot.to, startsAt: slot.startsAt, endsAt: slot.endsAt } });
     });
   }
 

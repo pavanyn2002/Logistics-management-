@@ -428,7 +428,7 @@ export class PlatformOrdersService {
     // Cancelling twice is fine: a retry after a lost response must not fail.
     if (row.status === 'CANCELLED') return this.view(row);
     try {
-      await this.orders.cancel(row.id);
+      await this.orders.cancel(row.id, client.clientId);
     } catch (err) {
       // Two cancels raced: the loser finds the order already cancelled.
       const now = await this.findRow(client.clientId, externalRef);

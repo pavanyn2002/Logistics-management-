@@ -6,6 +6,7 @@ import { PageHeader } from '../ui';
 import { Account } from './Account';
 import { AuditLogs, Settings, Users } from './Admin';
 import { ApiClients } from './ApiClients';
+import { OrderUpload } from './OrderUpload';
 import { Carriers, VehicleCatalogue } from './Catalogue';
 import { LiveTrips, MapsProviders } from './Maps';
 import { PaymentGateways, Payments } from './Payments';
@@ -72,6 +73,7 @@ export default function StaffApp() {
         <Route index element={<Dashboard />} />
         <Route path="orders" element={<OrdersList />} />
         <Route path="orders/new" element={<Guard needs="order.create"><OrderNew /></Guard>} />
+        <Route path="orders/upload" element={<Guard needs="order.create"><OrderUpload /></Guard>} />
         <Route path="orders/:id" element={<OrderDetail />} />
         <Route path="dispatch" element={<Guard needs="dispatch.view"><Dispatch /></Guard>} />
         <Route path="routes" element={<RoutesList />} />

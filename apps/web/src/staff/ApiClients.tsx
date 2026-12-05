@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { API_KEY_HEADER, type ApiClientRow, type IssuedKey, activeKeys, issueKeyBlock } from '../lib/dispatch';
 import { fmtAgo, fmtDate, textError } from '../lib/format';
+import { WebhooksSection } from './Webhooks';
 import {
   ActionButton, Badge, Button, Card, ConfirmButton, CopyField, ErrorBanner, Modal, Notice, PageHeader, PartyPicker, QueryView, Table, TextField,
   errs, useAction, useForm, type PickedParty,
@@ -142,6 +143,7 @@ function ClientCard({ client, onIssued }: { client: ApiClientRow; onIssued: (k: 
           </tbody>
         </Table>
       )}
+      <WebhooksSection clientId={client.id} />
     </Card>
   );
 }

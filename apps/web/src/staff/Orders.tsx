@@ -35,9 +35,14 @@ export function OrdersList() {
         title="Orders"
         actions={
           can(user.role, 'order.create') && (
-            <Link to="/orders/new" className="btn btn-primary">
-              New order
-            </Link>
+            <div className="row-actions">
+              <Link to="/orders/upload" className="btn" data-testid="orders-upload">
+                Upload a sheet
+              </Link>
+              <Link to="/orders/new" className="btn btn-primary">
+                New order
+              </Link>
+            </div>
           )
         }
       />

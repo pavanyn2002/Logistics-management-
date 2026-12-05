@@ -1,0 +1,256 @@
+import { Controller, Get, Header } from '@nestjs/common';
+import { Public } from '../common/auth';
+import { WEBHOOK_EVENTS } from '../domain/webhooks';
+
+/**
+ * The storefront and platform API as an OpenAPI 3.1 document, with examples (PRD STF-1; task L33), served at
+ * GET /api/v1/platform/openapi.json. `docs/PLATFORM_API.md` is the prose guide; a test keeps this document's paths and
+ * the API's routes the same.
+ */
+
+type Obj = Record<string, unknown>;
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const str = (description?: string, extra: Obj = {}) => ({ type: 'string', ...(description ? { description } : {}), ...extra });
+const int = (description?: string, extra: Obj = {}) => ({ type: 'integer', ...(description ? { description } : {}), ...extra });
+const num = (description?: string) => ({ type: 'number', ...(description ? { description } : {}) });
+const bool = (description?: string) => ({ type: 'boolean', ...(description ? { description } : {}) });
+const nullable = (schema: Obj) => ({ anyOf: [schema, { type: 'null' }] });
+const obj = (properties: Obj, required: string[] = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) });
+const arr = (items: Obj) => ({ type: 'array', items });
+const json = (schema: Obj, example: unknown) => ({ 'application/json': { schema, example } });
+
+const ERROR_RESPONSES = {
+  400: { description: 'The body or parameters are not valid; unknown fields are refused.', content: json(ref('Error'), { code: 'BAD_REQUEST', message: 'dropPincode must be a six-digit PIN code' }) },
+  401: { description: 'Missing, unknown or revoked API key.', content: json(ref('Error'), { code: 'API_KEY_INVALID', message: 'API key is missing or invalid' }) },
+  403: { description: 'The operator has switched the API channel off.', content: json(ref('Error'), { code: 'CHANNEL_CLOSED', message: 'Platform API orders are switched off for this install.' }) },
+  429: { description: 'Too many requests; `Retry-After` says when to try again.', content: json(ref('Error'), { code: 'RATE_LIMITED', message: 'Too many requests' }) },
+};
+const errors = (...codes: (keyof typeof ERROR_RESPONSES)[]) => Object.fromEntries(codes.map((c) => [c, ERROR_RESPONSES[c]]));
+const refused = (status: 404 | 409 | 422, description: string, code: string, message: string) => ({ [status]: { description, content: json(ref('Error'), { code, message }) } });
+
+const REF_PARAM = { name: 'ref', in: 'path', required: true, description: 'Your externalRef of the order.', schema: str(undefined, { pattern: '^[A-Za-z0-9._:-]{1,100}$' }) };
+const query = (name: string, schema: Obj, description: string, required = false) => ({ name, in: 'query', required, description, schema });
+
+// ---------- examples ----------
+
+const HUB = {
+  code: 'WH-01', name: 'Jayanagar store', kind: 'STORE', addressLine: '9th Main, Jayanagar', pincode: '560011', lat: 12.93, lng: 77.58,
+  city: { code: 'bengaluru', name: 'Bengaluru' }, openingHours: { mon: [['09:00', '21:00']] }, holidays: ['2026-12-25'], vehicleTypes: ['TWO_WHEELER', 'THREE_WHEELER'], priority: 1, active: true,
+};
+const SLOT = { slotId: '1d1f7a0e-4b6a-4c55-9b1e-2f1a6b0c9d11@2026-12-08', date: '2026-12-08', from: '10:00', to: '12:00', startsAt: '2026-12-08T04:30:00.000Z', endsAt: '2026-12-08T06:30:00.000Z', cutoffAt: '2026-12-08T03:30:00.000Z' };
+const PLACE = (name: string, address: string, pincode: string, lat: number, lng: number) => ({ name, address, city: 'Bengaluru', state: '29', pincode, lat, lng });
+const ORDER = {
+  id: '8a6c1e52-7d0f-4a8e-9a43-2e7f0c6b5d10', orderNo: 'ORD/2026-27/000123', externalRef: 'SHOP-1001', status: 'ASSIGNED', serviceType: 'CITY_SCHEDULED',
+  pricePaise: 12050, pricing: 'RATE_CARD', fareLines: [{ code: 'FREIGHT', label: 'Freight', amountPaise: 12050 }], quoteId: null, helpers: 0, hubCode: 'WH-01',
+  slot: { slotId: SLOT.slotId, date: SLOT.date, from: SLOT.from, to: SLOT.to, startsAt: SLOT.startsAt, endsAt: SLOT.endsAt },
+  pickup: PLACE('Jayanagar store', '9th Main, Jayanagar', '560011', 12.93, 77.58), drop: PLACE('Asha', '12, 4th Cross, BTM 2nd Stage', '560076', 12.91, 77.61),
+  material: 'Groceries', weightKg: 12, packages: 2, volumeL: null, vehicleType: 'THREE_WHEELER', reportingAt: '2026-12-08T04:30:00.000Z', expectedDeliveryAt: '2026-12-08T06:30:00.000Z',
+  trip: { tripNo: 'TRP/2026-27/000456', status: 'ASSIGNED', lrNumber: null, trackingUrl: 'https://logistics.example.in/track/Xy7…', pickupCode: null },
+  createdAt: '2026-12-06T10:15:00.000Z', updatedAt: '2026-12-08T03:55:00.000Z',
+};
+const ORDER_BODY = {
+  externalRef: 'SHOP-1001', serviceType: 'CITY_SCHEDULED', hubCode: 'WH-01', slotId: SLOT.slotId, slotHoldId: '5c0a8f6e-1d2b-4e3f-8a9b-0c1d2e3f4a5b',
+  dropName: 'Asha', dropAddress: '12, 4th Cross, BTM 2nd Stage', dropCity: 'Bengaluru', dropState: '29', dropPincode: '560076', dropLat: 12.91, dropLng: 77.61,
+  consigneePhone: '9876543210', material: 'Groceries', weightKg: 12, packages: 2, vehicleType: 'THREE_WHEELER', reportingAt: '2026-12-08T04:30:00.000Z',
+};
+const QUOTE = {
+  quoteId: '0f9e8d7c-6b5a-4c3d-2e1f-0a9b8c7d6e5f', expiresAt: '2026-12-06T10:25:00.000Z', serviceType: 'CITY_ON_DEMAND', vehicleType: 'THREE_WHEELER', vehicleName: 'Three-wheeler',
+  pricePaise: 23400, currency: 'INR', pricing: 'FARE_ENGINE', estimated: true, distanceKm: 7, durationMin: 28,
+  lines: [{ code: 'BASE', label: 'Base fare', amountPaise: 9000 }, { code: 'DISTANCE', label: '7 km', amountPaise: 14400 }], city: 'Bengaluru', cityCode: 'bengaluru', transitDays: 0,
+};
+const WEBHOOK_ORDER = { orderNo: ORDER.orderNo, externalRef: 'SHOP-1001', hubCode: 'WH-01' };
+const WEBHOOK_TRIP = { tripNo: 'TRP/2026-27/000456', status: 'AT_DROP', previousStatus: 'IN_TRANSIT', milestone: 'at_drop', returnToSender: false, failReason: null, trackingUrl: 'https://logistics.example.in/track/Xy7…' };
+const WEBHOOK_ROUTE = { routeNo: 'RTE/2026-27/000031', date: '2026-12-08', startsAt: '2026-12-08T04:30:00.000Z', endsAt: '2026-12-08T12:30:00.000Z', stopSeq: 4, plannedArrivalAt: '2026-12-08T05:42:00.000Z' };
+const EVENT_ID = '3b6f2c1a-9d8e-4f7a-b6c5-d4e3f2a1b0c9';
+const WEBHOOK_EXAMPLES: Record<string, Obj> = {
+  'order.created': { order: { ...WEBHOOK_ORDER, status: 'OPEN' } },
+  'order.cancelled': { order: { ...WEBHOOK_ORDER, status: 'CANCELLED' } },
+  'order.slot_changed': { order: WEBHOOK_ORDER, slot: { slotId: SLOT.slotId, date: SLOT.date, from: '14:00', to: '16:00', startsAt: '2026-12-08T08:30:00.000Z', endsAt: '2026-12-08T10:30:00.000Z' } },
+  'trip.assigned': { order: WEBHOOK_ORDER, trip: { ...WEBHOOK_TRIP, status: 'ASSIGNED', previousStatus: undefined, milestone: 'assigned' }, route: WEBHOOK_ROUTE },
+  'trip.status_changed': { order: WEBHOOK_ORDER, trip: WEBHOOK_TRIP, route: WEBHOOK_ROUTE },
+  'order.delivered': { order: { ...WEBHOOK_ORDER, status: 'DELIVERED' }, trip: { tripNo: WEBHOOK_TRIP.tripNo }, pod: { receiverName: 'Asha', otpVerified: true, verifiedAt: '2026-12-08T06:05:00.000Z' } },
+  'order.returned': { order: { ...WEBHOOK_ORDER, status: 'RETURNED' }, trip: { tripNo: WEBHOOK_TRIP.tripNo }, pod: { receiverName: 'Store manager', otpVerified: true, verifiedAt: '2026-12-08T09:10:00.000Z' } },
+};
+const WEBHOOK_TEXT: Record<string, string> = {
+  'order.created': 'An order was created for you (by this API, or by the operator on your account through it).',
+  'order.cancelled': 'The order was cancelled, by you or by the operator.',
+  'order.slot_changed': 'The order was moved to another delivery slot.',
+  'trip.assigned': 'A vehicle was given the order. On a route, `route` names it and the order\'s drop stop.',
+  'trip.status_changed': 'The trip moved on: at the pickup, loaded, at the drop, delivered, held after a failed attempt (`failReason`), returning, and so on. `milestone` is carrier-neutral.',
+  'order.delivered': 'The proof of delivery was checked by the operator: the order is delivered.',
+  'order.returned': 'The goods are back with the sender and the proof of the return was checked.',
+};
+
+// ---------- the document ----------
+
+const PLATFORM_ORDER_SCHEMA = obj({
+  id: str(), orderNo: str(), externalRef: nullable(str()), status: str('OPEN, ASSIGNED, IN_PROGRESS, DELIVERED, RETURNED, CANCELLED, …'), serviceType: str(),
+  pricePaise: int('Your price in paise.'), pricing: nullable(str('RATE_CARD, FARE_ENGINE or MANUAL')), fareLines: nullable(arr(obj({ code: str(), label: str(), amountPaise: int() }))),
+  quoteId: nullable(str()), helpers: int(), hubCode: nullable(str()), slot: nullable(ref('BookedSlot')), pickup: ref('Place'), drop: ref('Place'),
+  material: str(), weightKg: int(), packages: nullable(int()), volumeL: nullable(int()), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: nullable(str(undefined, { format: 'date-time' })),
+  trip: nullable(obj({ tripNo: str(), status: str(), lrNumber: nullable(str()), trackingUrl: nullable(str()), pickupCode: nullable(str('The handover code, while the vehicle is on its way to or at the pickup.')) })),
+  createdAt: str(undefined, { format: 'date-time' }), updatedAt: str(undefined, { format: 'date-time' }),
+});
+
+const ORDER_CREATE_SCHEMA = obj({
+  externalRef: str('Your order id; sending it again returns the order already made.', { pattern: '^[A-Za-z0-9._:-]{1,100}$' }),
+  serviceType: str(undefined, { enum: ['INTERCITY_FTL', 'CITY_ON_DEMAND', 'CITY_SCHEDULED'] }),
+  hubCode: str('Your code of the hub it ships from; the pickup is then the hub\'s (send no pickup fields).'),
+  slotId: str('A slot of that hub, from GET /platform/slots.'), slotHoldId: str('Your hold on that slot.', { format: 'uuid' }),
+  pickupName: str(), pickupAddress: str(), pickupCity: str(), pickupState: str('Two-digit GST state code.'), pickupPincode: str(), pickupLat: num(), pickupLng: num(),
+  dropName: str(), dropAddress: str(), dropCity: str(), dropState: str(), dropPincode: str(), dropLat: num(), dropLng: num(),
+  consigneePhone: str('The receiver\'s mobile; gets the delivery code.'), material: str(), weightKg: int(undefined, { minimum: 1 }), packages: int(), volumeL: int(),
+  declaredValueRupees: int(), isHazmat: bool(), isOdc: bool(), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: str(undefined, { format: 'date-time' }),
+  distanceKm: int(), notes: str(), helpers: int(undefined, { minimum: 0, maximum: 6 }), quoteId: str(undefined, { format: 'uuid' }),
+}, ['externalRef', 'serviceType', 'dropName', 'dropAddress', 'dropCity', 'dropState', 'material', 'weightKg', 'vehicleType', 'reportingAt']);
+
+const op = (summary: string, extra: Obj) => ({ summary, security: [{ apiKey: [] }], ...extra });
+
+function webhooks(): Obj {
+  return Object.fromEntries(
+    WEBHOOK_EVENTS.map((type) => [
+      type,
+      {
+        post: {
+          summary: WEBHOOK_TEXT[type],
+          parameters: [
+            { name: 'webhook-id', in: 'header', required: true, schema: str('msg_<event id>: the same on every try of this event; drop a repeat.') },
+            { name: 'webhook-timestamp', in: 'header', required: true, schema: str('Unix seconds of this try; refuse one more than 5 minutes from your clock.') },
+            { name: 'webhook-signature', in: 'header', required: true, schema: str('v1,<base64 HMAC-SHA256 of "<webhook-id>.<webhook-timestamp>.<body>">, keyed by the base64 part of your whsec_ secret; several may be listed, space-separated.') },
+          ],
+          requestBody: { required: true, content: json(ref('WebhookEnvelope'), { type, timestamp: '2026-12-08T05:41:07.120Z', data: { eventId: EVENT_ID, ...WEBHOOK_EXAMPLES[type] } }) },
+          responses: { '2XX': { description: 'Received. Anything else, or no answer within 10 seconds, is tried again after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h.' } },
+        },
+      },
+    ]),
+  );
+}
+
+export function platformOpenApi(): Obj {
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Logistics platform and storefront API',
+      version: '1.0.0',
+      description: 'Book deliveries from your store or marketplace: find the hub that serves an address, offer and hold delivery slots, create, change and cancel orders, follow them by webhook or by polling, and fetch the proof of delivery. Amounts are integer paise; times are ISO 8601 (slots also give local `from`/`to`). See docs/PLATFORM_API.md for the full guide.',
+    },
+    servers: [{ url: '/api/v1' }],
+    components: {
+      securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'X-Api-Key', description: 'lms_<8>_<43>: shown once when the operator makes it.' } },
+      schemas: {
+        Error: obj({ code: str(), message: str(), details: {} }, ['code', 'message']),
+        Place: obj({ name: str(), address: str(), city: str(), state: str(), pincode: nullable(str()), lat: nullable(num()), lng: nullable(num()) }),
+        Hub: obj({ code: str(), name: str(), kind: str(), addressLine: str(), pincode: str(), lat: num(), lng: num(), city: obj({ code: str(), name: str() }), openingHours: { type: 'object' }, holidays: arr(str()), vehicleTypes: arr(str()), priority: int(), active: bool() }),
+        Slot: obj({ slotId: str('Opaque.'), date: str(), from: str(), to: str('May be 24:00.'), startsAt: str(), endsAt: str(), cutoffAt: str() }),
+        BookedSlot: obj({ slotId: str(), date: str(), from: str(), to: str(), startsAt: str(), endsAt: str() }),
+        PlatformOrder: PLATFORM_ORDER_SCHEMA,
+        OrderCreate: ORDER_CREATE_SCHEMA,
+        Quote: obj({ quoteId: str(), expiresAt: str(), serviceType: str(), vehicleType: str(), vehicleName: str(), pricePaise: int(), currency: str(), pricing: str(), estimated: bool(), distanceKm: nullable(int()), durationMin: nullable(int()), lines: arr(obj({ code: str(), label: str(), amountPaise: int() })), city: str(), cityCode: str(), transitDays: int() }),
+        Event: obj({ at: str(), kind: str(undefined, { enum: ['ORDER_CREATED', 'TRIP_STATUS', 'ORDER_CANCELLED'] }), milestone: str(), tripNo: nullable(str()), tripStatus: nullable(str()) }),
+        Pod: obj({ tripNo: str(), status: str(undefined, { enum: ['SUBMITTED', 'VERIFIED', 'REJECTED'] }), receiverName: nullable(str()), otpVerified: bool(), shortageNote: nullable(str()), submittedAt: str(), verifiedAt: nullable(str()), files: arr(obj({ id: str(), mime: str(), size: int(), path: str() })) }),
+        WebhookEnvelope: obj({
+          type: str(undefined, { enum: [...WEBHOOK_EVENTS, 'webhook.test'] }), timestamp: str(undefined, { format: 'date-time' }),
+          data: obj({
+            eventId: str(), order: obj({ orderNo: str(), externalRef: nullable(str()), hubCode: nullable(str()), status: str('On order.* events.') }),
+            trip: obj({ tripNo: str(), status: str(), previousStatus: str(), milestone: str(), returnToSender: bool(), failReason: nullable(str()), trackingUrl: nullable(str()) }),
+            route: nullable(obj({ routeNo: str(), date: str(), startsAt: str(), endsAt: str(), stopSeq: nullable(int()), plannedArrivalAt: nullable(str()) })),
+            slot: ref('BookedSlot'), pod: obj({ receiverName: nullable(str()), otpVerified: bool(), verifiedAt: str() }),
+          }, ['eventId', 'order']),
+        }, ['type', 'timestamp', 'data']),
+      },
+    },
+    paths: {
+      '/platform/openapi.json': { get: { summary: 'This document.', security: [], responses: { 200: { description: 'OpenAPI 3.1' } } } },
+      '/platform/hubs': { get: op('Your hubs, closed ones included.', { responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('Hub')) }), { items: [HUB] }) }, ...errors(401, 429) } }) },
+      '/platform/hubs/lookup': {
+        get: op('Which of your hubs deliver to an address, best first.', {
+          parameters: [query('pincode', str(), 'The customer\'s PIN code.'), query('lat', num(), 'With lng.'), query('lng', num(), 'With lat.')],
+          responses: { 200: { description: 'OK', content: json(obj({ items: arr(obj({ hub: ref('Hub'), distanceKm: nullable(num()) })) }), { items: [{ hub: HUB, distanceKm: 2.4 }] }) }, ...errors(400, 401, 403, 429) },
+        }),
+      },
+      '/platform/slots': {
+        get: op('Delivery slots to offer at checkout.', {
+          parameters: [query('hubCode', str(), 'A hub of yours; left out, the best hub for the address with a slot free.'), query('pincode', str(), ''), query('lat', num(), ''), query('lng', num(), ''), query('days', int(undefined, { minimum: 1, maximum: 60 }), 'How many days ahead.')],
+          responses: { 200: { description: 'OK', content: json(obj({ hub: nullable(ref('Hub')), slots: arr(ref('Slot')) }), { hub: HUB, slots: [SLOT] }) }, ...errors(400, 401, 403, 429), ...refused(422, 'The hub does not deliver there.', 'HUB_DOES_NOT_SERVE', 'The hub "WH-01" does not deliver to this address') },
+        }),
+      },
+      '/platform/slots/holds': {
+        post: op('Hold a place in a slot during checkout.', {
+          requestBody: { required: true, content: json(obj({ slotId: str() }, ['slotId']), { slotId: SLOT.slotId }) },
+          responses: { 201: { description: 'Held', content: json(obj({ holdId: str(), slotId: str(), expiresAt: str() }), { holdId: '5c0a8f6e-1d2b-4e3f-8a9b-0c1d2e3f4a5b', slotId: SLOT.slotId, expiresAt: '2026-12-06T10:25:00.000Z' }) }, ...errors(400, 401, 403, 429), ...refused(409, 'The slot is full or past its cut-off.', 'SLOT_FULL', 'That slot is full: choose another') },
+        }),
+      },
+      '/platform/slots/holds/{id}': {
+        delete: op('Let a hold go.', {
+          parameters: [{ name: 'id', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }],
+          responses: { 200: { description: 'Let go', content: json(obj({ holdId: str(), released: bool() }), { holdId: '5c0a8f6e-1d2b-4e3f-8a9b-0c1d2e3f4a5b', released: true }) }, ...errors(401, 429) },
+        }),
+      },
+      '/platform/serviceability': {
+        get: op('Whether both ends are in one city\'s zones.', {
+          parameters: [query('serviceType', str(), '', true), query('pickupPincode', str(), ''), query('dropPincode', str(), '', true), query('pickupLat', num(), ''), query('pickupLng', num(), ''), query('dropLat', num(), ''), query('dropLng', num(), '')],
+          responses: { 200: { description: 'OK', content: json(obj({ serviceable: bool(), city: nullable(str()), cityCode: nullable(str()), transitDays: nullable(int()), reason: str() }), { serviceable: true, city: 'Bengaluru', cityCode: 'bengaluru', transitDays: 0 }) }, ...errors(400, 401, 403, 429) },
+        }),
+      },
+      '/platform/quotes': {
+        post: op('A price kept for 10 minutes, to book on with quoteId.', {
+          requestBody: { required: true, content: json(obj({ serviceType: str(), hubCode: str(), pickupPincode: str(), dropPincode: str(), pickupLat: num(), pickupLng: num(), dropLat: num(), dropLng: num(), weightKg: int(), vehicleType: str(), distanceKm: int(), helpers: int(), pickupAt: str() }, ['serviceType', 'dropPincode', 'weightKg']), { serviceType: 'CITY_ON_DEMAND', hubCode: 'WH-01', dropPincode: '560076', dropLat: 12.91, dropLng: 77.61, weightKg: 12 }) },
+          responses: { 200: { description: 'OK', content: json(ref('Quote'), QUOTE) }, ...errors(400, 401, 403, 429), ...refused(422, 'Not served, no price, or a rule refused it.', 'NOT_SERVICEABLE', 'The drop is outside the zones served') },
+        }),
+      },
+      '/platform/orders': {
+        post: op('Create an order (idempotent by externalRef).', {
+          requestBody: { required: true, content: json(ref('OrderCreate'), ORDER_BODY) },
+          responses: {
+            201: { description: 'Created', content: json(ref('PlatformOrder'), { ...ORDER, status: 'OPEN', trip: null }) },
+            200: { description: 'The same request was already accepted: the original order, with `Idempotent-Replayed: true`.', headers: { 'Idempotent-Replayed': { schema: str() } }, content: json(ref('PlatformOrder'), { ...ORDER, status: 'OPEN', trip: null }) },
+            ...errors(400, 401, 403, 429),
+            ...refused(409, 'The reference was used with other details, the slot is full, or the hold lapsed.', 'IDEMPOTENCY_CONFLICT', 'An order with externalRef "SHOP-1001" already exists with different details.'),
+            ...refused(422, 'A business rule refused it.', 'HUB_DOES_NOT_SERVE', 'The hub "WH-01" does not deliver to this drop'),
+          },
+        }),
+        get: op('Your orders, newest first.', {
+          parameters: [query('status', str(), 'Only orders in this status.'), query('page', int(undefined, { minimum: 1 }), ''), query('pageSize', int(undefined, { minimum: 1, maximum: 200 }), '')],
+          responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('PlatformOrder')), total: int() }), { items: [ORDER], total: 1 }) }, ...errors(400, 401, 429) },
+        }),
+      },
+      '/platform/orders/{ref}': {
+        get: op('One order, with its slot, trip status and tracking link.', { parameters: [REF_PARAM], responses: { 200: { description: 'OK', content: json(ref('PlatformOrder'), ORDER) }, ...errors(401, 429), ...refused(404, 'No order of yours with that reference.', 'NOT_FOUND', 'Order not found') } }),
+      },
+      '/platform/orders/{ref}/slot': {
+        post: op('Move the order to another slot of its hub before the cut-off.', {
+          parameters: [REF_PARAM],
+          requestBody: { required: true, content: json(obj({ slotId: str(), slotHoldId: str() }, ['slotId']), { slotId: '1d1f7a0e-4b6a-4c55-9b1e-2f1a6b0c9d11@2026-12-09' }) },
+          responses: { 200: { description: 'Moved', content: json(ref('PlatformOrder'), ORDER) }, ...errors(400, 401, 403, 429), ...refused(409, 'Past the cut-off, or picked up.', 'SLOT_CUTOFF_PASSED', 'The slot\'s cut-off has passed') },
+        }),
+      },
+      '/platform/orders/{ref}/cancel': {
+        post: op('Cancel while no vehicle is assigned; repeating it is safe.', { parameters: [REF_PARAM], responses: { 201: { description: 'Cancelled', content: json(ref('PlatformOrder'), { ...ORDER, status: 'CANCELLED', trip: null }) }, ...errors(401, 429), ...refused(409, 'A vehicle is assigned.', 'NOT_CANCELLABLE', 'Only an open order with no vehicle assigned can be cancelled.') } }),
+      },
+      '/platform/orders/{ref}/events': {
+        get: op('Status history, oldest first, for polling.', { parameters: [REF_PARAM], responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('Event')) }), { items: [{ at: '2026-12-06T10:15:00.000Z', kind: 'ORDER_CREATED', milestone: 'created', tripNo: null, tripStatus: null }, { at: '2026-12-08T03:55:00.000Z', kind: 'TRIP_STATUS', milestone: 'assigned', tripNo: 'TRP/2026-27/000456', tripStatus: 'ASSIGNED' }] }) }, ...errors(401, 429) } }),
+      },
+      '/platform/orders/{ref}/pod': {
+        get: op('Proof of delivery once submitted.', { parameters: [REF_PARAM], responses: { 200: { description: 'OK', content: json(ref('Pod'), { tripNo: 'TRP/2026-27/000456', status: 'VERIFIED', receiverName: 'Asha', otpVerified: true, shortageNote: null, submittedAt: '2026-12-08T05:58:00.000Z', verifiedAt: '2026-12-08T06:05:00.000Z', files: [{ id: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f', mime: 'image/jpeg', size: 182044, path: '/platform/orders/SHOP-1001/pod/files/c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f' }] }) }, ...errors(401, 429), ...refused(404, 'None submitted yet.', 'POD_NOT_AVAILABLE', 'No proof of delivery has been submitted for this order yet') } }),
+      },
+      '/platform/orders/{ref}/pod/files/{fileId}': {
+        get: op('A photo or scan listed in the proof of delivery.', { parameters: [REF_PARAM, { name: 'fileId', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }], responses: { 200: { description: 'The file', content: { 'image/jpeg': {}, 'image/png': {}, 'application/pdf': {} } }, ...errors(401, 429) } }),
+      },
+    },
+    webhooks: webhooks(),
+  };
+}
+
+const DOCUMENT = JSON.stringify(platformOpenApi());
+
+@Controller('platform/openapi.json')
+export class PlatformOpenApiController {
+  @Get()
+  @Public()
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  @Header('Cache-Control', 'public, max-age=300')
+  get() {
+    return DOCUMENT;
+  }
+}

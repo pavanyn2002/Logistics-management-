@@ -17,6 +17,9 @@ import { CURRENT_SLOT, SLOT_ID, SLOT_ID_MESSAGE, SlotsService, bookedSlotView } 
 import { FaresService, quoteTerms } from './fares';
 import { SettingsService } from './settings';
 import { BookingRulesService, StaffCancelDto } from './booking-rules';
+import { lockOrder } from '../common/order-lock';
+import { closeOpenOrder } from './order-close';
+import { recordOrderEvent } from './webhooks';
 
 const STATE = /^[0-9]{2}$/;
 
@@ -230,6 +233,7 @@ export class OrdersService {
       if (dto.quoteId) await this.fares.claimQuote(tx, dto.quoteId, order.id);
       if (slot) await this.slots.confirm(tx, { slot, orderId: order.id, customerId: dto.customerId, apiClientId, holdId: dto.slotHoldId, enforceCutoff: true });
       if (source.onCreate) await source.onCreate(tx, order);
+      await recordOrderEvent(tx, order.id, 'order.created', {}, true);
       return order;
     });
   }
@@ -318,10 +322,15 @@ export class OrdersService {
     return { ...rest, slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null };
   }
 
-  async cancel(id: string) {
-    const done = await this.prisma.order.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'CANCELLED' } });
-    if (done.count !== 1) throw new DomainError('NOT_CANCELLABLE', 'Only an open order with no vehicle assigned can be cancelled. Cancel the trip first.', 409);
-    await this.prisma.offer.updateMany({ where: { orderId: id, status: { in: ['SENT', 'ACCEPTED'] } }, data: { status: 'WITHDRAWN' } });
+  /**
+   * Cancels an open order for the platform that booked it, closing it as staff and customers do (offers and searches
+   * stopped, a planned route's stops dropped, the platform told by webhook).
+   */
+  async cancel(id: string, actorId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await lockOrder(tx, id);
+      await closeOpenOrder(tx, id, actorId, 'Only an open order with no vehicle assigned can be cancelled. Cancel the trip first.');
+    });
     return this.get(id);
   }
 }

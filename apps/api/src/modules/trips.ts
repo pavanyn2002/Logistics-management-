@@ -19,6 +19,8 @@ import { OtpService } from './auth';
 import { Notifier } from './notify';
 import { PushService } from './push';
 import { VoiceService } from './voice';
+import { recordOrderEvent } from './webhooks';
+import { milestoneFor } from '../domain/service-area';
 import { SettingsService } from './settings';
 
 type Tx = Prisma.TransactionClient;
@@ -479,6 +481,32 @@ export class TripsService {
     const changed = await tx.trip.updateMany({ where: { id: trip.id, status: trip.status }, data: { ...extra, status: to } });
     if (changed.count !== 1) throw new DomainError('STALE_TRIP', 'This trip was changed by someone else. Refresh and try again.', 409);
     await tx.tripEvent.create({ data: { tripId: trip.id, type: 'STATE_CHANGE', fromStatus: trip.status, toStatus: to, lat: ev.lat, lng: ev.lng, note: ev.note ?? null, actorId } });
+    await this.recordTripEvent(tx, trip.id, 'trip.status_changed', trip.status);
+  }
+
+  /**
+   * The platform's webhook for a trip of its order (PRD CHN-4, STF-2), written with the change: the trip, its milestone
+   * and, on a route, the route and the order's drop stop. Never the driver, vehicle or hire.
+   */
+  async recordTripEvent(tx: Tx, tripId: string, type: 'trip.assigned' | 'trip.status_changed', previous?: TripStatus) {
+    const t = await tx.trip.findUniqueOrThrow({
+      where: { id: tripId },
+      select: {
+        orderId: true, tripNo: true, status: true, returnToSender: true, failReason: true, trackingToken: true, trackingExpiresAt: true, routeId: true,
+        order: { select: { apiClientId: true } }, route: { select: { routeNo: true, date: true, startsAt: true, endsAt: true } },
+      },
+    });
+    if (!t.order.apiClientId) return;
+    const stop = t.routeId ? await tx.routeStop.findFirst({ where: { routeId: t.routeId, orderId: t.orderId, kind: 'DROP' }, select: { seq: true, plannedAt: true } }) : null;
+    // As `toPlatformOrder` shows it: no link once tracking has ended (review of L33).
+    const live = t.status !== 'CANCELLED' && (!t.trackingExpiresAt || t.trackingExpiresAt > new Date()) && this.config.publicBaseUrl;
+    await recordOrderEvent(tx, t.orderId, type, {
+      trip: {
+        tripNo: t.tripNo, status: t.status, ...(previous ? { previousStatus: previous } : {}), milestone: milestoneFor(t.status, t.returnToSender),
+        returnToSender: t.returnToSender, failReason: t.failReason, trackingUrl: live ? `${this.config.publicBaseUrl}/track/${t.trackingToken}` : null,
+      },
+      route: t.route ? { routeNo: t.route.routeNo, date: t.route.date, startsAt: t.route.startsAt, endsAt: t.route.endsAt, stopSeq: stop?.seq ?? null, plannedArrivalAt: stop?.plannedAt ?? null } : null,
+    });
   }
 
   async setEway(id: string, dto: EwayDto, user: AuthUser) {
@@ -567,6 +595,8 @@ export class TripsService {
         await tx.pod.update({ where: { tripId: id }, data: { verifiedById: user.id, verifiedAt: new Date() } });
         await this.move(tx, trip, 'POD_VERIFIED', user.id, { note: dto.note }, { trackingExpiresAt: new Date(Date.now() + 24 * 3_600_000) });
         await tx.order.update({ where: { id: trip.orderId }, data: { status: trip.returnToSender ? 'RETURNED' : 'DELIVERED' } });
+        const pod = await tx.pod.findUniqueOrThrow({ where: { tripId: id }, select: { receiverName: true, otpVerified: true, verifiedAt: true } });
+        await recordOrderEvent(tx, trip.orderId, trip.returnToSender ? 'order.returned' : 'order.delivered', { trip: { tripNo: trip.tripNo }, pod }, true);
       } else {
         await tx.pod.update({ where: { tripId: id }, data: { rejectedNote: dto.note } });
         await this.move(tx, trip, trip.returnToSender ? 'RETURNED' : 'UNLOADED', user.id, { note: `POD rejected: ${dto.note}` });

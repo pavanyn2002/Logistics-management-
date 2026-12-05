@@ -251,6 +251,7 @@ export class SourcingService {
           ...(!(route && order.hubId) && (order.serviceType === 'INTERCITY_FTL' ? settings.safeguards.pickupCodeIntercity : settings.safeguards.pickupCodeCity) ? { pickupCode: { create: { code: newPickupCode() } } } : {}),
         },
       });
+      await this.trips.recordTripEvent(db, trip.id, 'trip.assigned');
       await db.complianceCheck.createMany({
         data: results.map((r) => ({ orderId, tripId: trip.id, vehicleId: dto.vehicleId, driverId: dto.driverId, ruleCode: r.ruleCode, passed: r.passed, severity: r.severity, message: r.message })),
       });

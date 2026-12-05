@@ -4,7 +4,7 @@ import { Observable, tap } from 'rxjs';
 import type { ApiClientPrincipal, AuthUser } from './auth';
 import { PrismaService } from './prisma.service';
 
-const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret', 'authToken', 'webhookSecret', 'token', 'clientSecret', 'p256dh', 'auth', 'endpoint', 'pushEndpoint']);
+const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret', 'authToken', 'webhookSecret', 'token', 'clientSecret', 'p256dh', 'auth', 'endpoint', 'pushEndpoint', 'secretEnc']);
 
 export function redact(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== 'object' || depth > 4) return value;

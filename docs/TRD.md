@@ -600,6 +600,26 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
   last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
   still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
+- **Status webhooks, the OpenAPI document and sheet upload (task L33).** `WebhookEndpoint` (per API client: `url`,
+  `events` (empty = all), `secretEnc` (AES-GCM with the data key), `active`), `WebhookEvent` (the outbox: `type`,
+  `orderId`, `payload` `{type, timestamp, data}`) and `WebhookDelivery` (per event and endpoint: `status` PENDING,
+  SENDING, SUCCEEDED, FAILED; `attempts`, `nextAttemptAt`, `lastStatus`, `lastError`). `recordOrderEvent(tx, …)` writes
+  the event and its deliveries in the caller's transaction: order create (`OrdersService.create`), cancel
+  (`closeOpenOrder`, which the platform cancel now uses too), slot move (`SlotsService.move`), trip assigned
+  (`SourcingService.assign`), every trip status change (`TripsService.move`) and POD verified. `WebhooksService.runDue`
+  (every 5 s, not in tests) claims due deliveries with `FOR UPDATE SKIP LOCKED`, sends one order's events to one
+  endpoint in order and others in parallel (10), signs them per Standard Webhooks (`domain/webhooks`), and retries on
+  5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 10 h; a delivery stuck in SENDING for 2 minutes is retried; events are dropped
+  after 30 days. Sending (`postJson`) follows no redirect, times out after 10 s, and in production refuses any address
+  on a private network, checked on the looked-up address used for the connection and on an IP in the URL. Admin routes:
+  `GET/POST /api-clients/:id/webhooks`, `PATCH …/:wid`, `POST …/:wid/rotate-secret`, `POST …/:wid/test`,
+  `GET …/:wid/deliveries`, `POST /webhook-deliveries/:id/redeliver`. `GET /platform/openapi.json` (public) serves the
+  OpenAPI 3.1 document built in `modules/platform-openapi.ts`; a unit test keeps its paths equal to the platform
+  routes. `POST /orders/upload` (ADMIN, OPS; `{customerId, csv, dryRun?}`, at most 500 rows) reads the sheet
+  (`domain/sheet`), resolves `hubCode` + `slotDate` + `slotStart` to a slot, checks each row with the order form's DTO,
+  and creates each row through `OrdersService.create` (channel UPLOAD, `externalRef` = the row's reference); a row
+  already uploaded for the customer is reported, not made again, and two uploads racing are kept to one order by an
+  advisory lock taken in the order's own transaction. `GET /orders/upload/template.csv` gives a blank sheet.
 - **The own fleet (task L32).** `Party.employment` (GIG, EMPLOYED), `employerId` (a customer; null for the client's own
   staff), `homeHubId`; `PUT /parties/:id/employment` (ADMIN, OPS, SUPPLY) cancels future shifts when a driver becomes gig; it refuses a suspended driver or one under a deactivation (the notice
   cannot be skipped), an agency's driver (`AGENCY_DRIVER`) and, when the employment or employer changes, a driver with a

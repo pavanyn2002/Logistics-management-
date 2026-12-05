@@ -565,6 +565,17 @@ async function main() {
       await expectText(staff.getByTestId('delivery-cost-total'), '₹', 'Delivery cost total');
     });
 
+    await step("staff open the order sheet upload and a platform's webhooks", async () => {
+      // A day's orders from a sheet, and where a platform's status events go (L33).
+      await staff.goto(`${BASE}/orders`);
+      await staff.getByTestId('orders-upload').click();
+      await staff.getByTestId('sheet-file').waitFor();
+      await staff.getByTestId('sheet-check').click();
+      await staff.getByText('Choose the customer the orders are for').waitFor();
+      await staff.goto(`${BASE}/admin/api-clients`);
+      await staff.getByRole('heading', { name: 'API clients' }).waitFor();
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

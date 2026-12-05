@@ -1,7 +1,10 @@
 # Platform API
 
 For e-commerce sites and marketplaces that book transport through an install of this platform
-(PRD §5.14). Base URL: `https://<install domain>/api/v1`. Status webhooks arrive in task L2.
+(PRD §5.14) and for storefronts of any kind (PRD STF-1). Base URL: `https://<install domain>/api/v1`. The same API
+is described as an OpenAPI 3.1 document, with examples and every webhook, at `GET /api/v1/platform/openapi.json`
+(no key needed): load it into Postman, Insomnia or a client generator. Status webhooks: see "Status webhooks" below
+(task L33).
 
 ## Getting access
 
@@ -28,7 +31,7 @@ A staff login token does not work on these routes, and an API key does not work 
 | `GET /platform/orders?status=&page=&pageSize=` | Your orders, newest first: `{items, total}`. |
 | `GET /platform/orders/:externalRef` | One order, with its trip status and tracking link once a vehicle is assigned. |
 | `POST /platform/orders/:externalRef/cancel` | Cancel while no vehicle is assigned; `409 NOT_CANCELLABLE` afterwards. Cancelling an order already cancelled returns it again, so retries are safe. |
-| `GET /platform/orders/:externalRef/events` | Status history, oldest first (see below). Poll it until status webhooks arrive. |
+| `GET /platform/orders/:externalRef/events` | Status history, oldest first (see below). Poll it, or take status webhooks. |
 | `GET /platform/orders/:externalRef/pod` | Proof of delivery once the driver submits it; `404 POD_NOT_AVAILABLE` before. |
 | `GET /platform/orders/:externalRef/pod/files/:fileId` | A POD photo or scan listed in that proof of delivery. |
 | `GET /platform/serviceability?pickupPincode=&dropPincode=` | `{serviceable, city, cityCode, transitDays}`, and `reason` when not serviceable. |
@@ -199,6 +202,54 @@ cancelled and the order reassigned, the events of both trips appear, each with i
 `GET …/pod` returns `{tripNo, status, receiverName, otpVerified, shortageNote, submittedAt, verifiedAt, files}`, where
 `status` is `SUBMITTED`, `VERIFIED` (checked by the operator's staff) or `REJECTED` (the driver must resubmit), and
 each file has `{id, mime, size, path}`. Fetch a file with the same key at its `path`.
+
+## Status webhooks (task L33, 6 Dec 2026)
+
+The operator's admin adds your webhook address on your API client (`POST /api-clients/:id/webhooks {url, events?}`,
+up to five addresses) and gives you its **signing secret** (`whsec_…`), shown once. Each event is a `POST` of JSON
+`{type, timestamp, data}` to your address. `data.order` carries `orderNo`, your `externalRef` and `hubCode` (and
+`status` on `order.*` events); `data.eventId` names the event.
+
+| Event | When | Also in `data` |
+|---|---|---|
+| `order.created` | An order was created on your account through the API | |
+| `order.cancelled` | Cancelled, by you or the operator | |
+| `order.slot_changed` | Moved to another delivery slot | `slot` |
+| `trip.assigned` | A vehicle was given the order | `trip` (`tripNo`, `status`, `milestone`, `trackingUrl`), `route` when it is a stop of a route (`routeNo`, `date`, `startsAt`, `endsAt`, `stopSeq`, `plannedArrivalAt`) |
+| `trip.status_changed` | The trip moved on (at the pickup, loaded, at the drop, held after a failed attempt, returning, …) | `trip` with `previousStatus`, `milestone` (as in the events list below), `failReason`, `returnToSender`; `route` |
+| `order.delivered` / `order.returned` | The operator checked the proof of delivery (or of the return) | `trip.tripNo`, `pod` (`receiverName`, `otpVerified`, `verifiedAt`) |
+
+Driver, vehicle and hire details are never sent. An address takes every event unless the admin ticks some.
+
+**Checking a message** (the [Standard Webhooks](https://www.standardwebhooks.com) format, so its libraries work as
+they are): the headers are `webhook-id` (`msg_<event id>`, the same on every try: drop a repeat), `webhook-timestamp`
+(Unix seconds) and `webhook-signature` (`v1,<signature>`, possibly several separated by spaces). The signature is the
+base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<raw body>`, keyed by the base64-decoded part of the secret
+after `whsec_`. Refuse a message whose signature does not match or whose timestamp is more than five minutes from
+your clock. In Node:
+
+```js
+const { createHmac, timingSafeEqual } = require('node:crypto');
+function verify(secret, headers, rawBody) {
+  const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
+  const signed = `${headers['webhook-id']}.${headers['webhook-timestamp']}.${rawBody}`;
+  const expected = createHmac('sha256', key).update(signed).digest();
+  const fresh = Math.abs(Date.now() / 1000 - Number(headers['webhook-timestamp'])) <= 300;
+  return fresh && headers['webhook-signature'].split(' ').some((s) => {
+    const got = Buffer.from(s.replace(/^v1,/, ''), 'base64');
+    return got.length === expected.length && timingSafeEqual(got, expected);
+  });
+}
+```
+
+**Answer with any 2xx within 10 seconds.** Anything else (redirects included) or no answer is tried again after 5 s,
+5 min, 30 min, 2 h, 5 h, 10 h and 10 h; then the delivery is marked failed and the operator can send it again from
+the delivery log. One order's events to one address are sent one after another, oldest first, but a retried event can
+arrive after a later one: order them by `timestamp` and `trip.previousStatus`, and use `GET /platform/orders/:ref`
+for the order as it is now. Events are written in the same database transaction as the change they report, so none is
+sent for a change that did not happen and none is lost when your address is down. The operator can send a
+`webhook.test` event to check your receiver, rotate the secret (events are signed with the new one at once) and switch
+an address off. Events and their log are kept 30 days.
 
 ## Errors
 
