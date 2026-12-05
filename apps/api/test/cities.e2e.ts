@@ -48,6 +48,23 @@ describe('cities, zones and the vehicle catalogue', () => {
   afterAll(() => ctx.close());
 
   describe('cities and zones', () => {
+    it('refuses a create that leaves out a required field with 400, not a database error', async () => {
+      const owner = await world.ownerDriver();
+      const missing = async (path: string, body: object) => {
+        const res = await A().post(path, body);
+        expect([path, res.status]).toEqual([path, 400]);
+      };
+      await missing('/cities', { code: 'pune', stateCode: '27' });
+      await missing('/cities', { code: 'pune', name: 'Pune' });
+      await missing(`/cities/${blr.id}/zones`, { pincodes: ['561'] });
+      await missing('/vehicle-types', { code: 'EV_VAN', name: 'EV van', serviceTypes: ['CITY_ON_DEMAND'] });
+      await missing('/vehicle-types', { code: 'EV_VAN', name: 'EV van', payloadKg: 600 });
+      await missing('/vehicle-types', { code: 'EV_VAN', payloadKg: 600, serviceTypes: ['CITY_ON_DEMAND'] });
+      await missing('/parties', { kind: 'ORG', roles: ['CUSTOMER'] });
+      await missing('/vehicles', { regNo: 'KA01AB1234', ownerId: owner.id, gvwKg: 1500 });
+      await missing('/vehicles', { regNo: 'KA01AB1234', ownerId: owner.id, vehicleType: 'TATA_ACE' });
+    });
+
     it('lets staff read them and only an admin change them', async () => {
       const ops = await ctx.staff('OPS');
       const O = ctx.api(ops.token);

@@ -63,7 +63,7 @@ account arrives; L14 waits for the lawyer.
 
 PRD 0.4 sections 5.23–5.27: one install delivers both other people's goods (release 1) and a merchant's own store
 orders from several hubs, with slots, optimised multi-stop routes, own-fleet drivers and any storefront. The client
-is hosted by the vendor (A7); stock stays in the storefront (A10, to confirm). Built while release 1 waits for its
+is hosted by the vendor (A7); stock stays in the storefront (A10, owner, 5 Dec 2026). Built while release 1 waits for its
 accounts. Each task is one run of the ship-task skill, in this order:
 
 | # | Task | PRD IDs | Needs |
@@ -74,7 +74,7 @@ accounts. Each task is one run of the ship-task skill, in this order:
 | L30 | Route planning behind an adapter, with a self-hosted open-source solver (VROOM, BSD licence, with road times from the maps adapter or straight-line estimates) and a test adapter: time windows, capacity, shifts, entry windows; re-plan, move and lock stops; route board | RTS-4, RTS-5, RTS-7 | — (a Mappls key improves road times) |
 | L31 | Driver app route mode (native and web): the day's stops in order, navigation, proof of delivery per stop, failed-stop reasons, offline queue; parcel labels and scanning at loading and drops | RTS-2, RTS-3 | — |
 | L32 | Own fleet: employment type, shifts and hub assignment, routes assigned rather than offered, gig duties for gig drivers only; own-goods orders without a transport invoice and the route's cost per order | FLT-1 to FLT-3 | Lawyer (employment line), CA (own-goods tax) |
-| L33 | Storefront API and webhooks: the storefront API with OpenAPI and examples, storefronts as API clients of a merchant, signed status webhooks for orders, stops and routes (brings L2 forward), sheet upload with hub and slot columns; the materials marketplace adapter updated to send its location as the hub | STF-1, STF-2, STF-6, STF-7, CHN-4, CHN-7 | Owner's go-ahead for webhooks (L2 was on hold) |
+| L33 | Storefront API and webhooks: the storefront API with OpenAPI and examples, storefronts as API clients of a merchant, signed status webhooks for orders, stops and routes (brings L2 forward), sheet upload with hub and slot columns; the materials marketplace adapter updated to send its location as the hub | STF-1, STF-2, STF-6, STF-7, CHN-4, CHN-7 | — (owner, 5 Dec 2026: build webhooks now; L2 is done here) |
 | L34 | Embeddable checkout slot picker, Shopify app and WooCommerce plugin, each over the storefront API and tested against fakes | STF-3 to STF-5 | Shopify Partner account and a development store (to publish) |
 | L35 | Cash on delivery per stop, reconciled per route at the hub and remitted to the merchant; the receiver pays the fare at the drop | FLT-4, BKG-13, BKG-14 | — |
 | L36 | The receiver's day: window message, "you are next" and arrival estimate from the route, instructions, slot change by link; failed drops offered the next slot or returned; reverse pickups | RTS-8, RTS-9, SLT-4 | — |

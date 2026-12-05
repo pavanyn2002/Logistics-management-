@@ -359,6 +359,11 @@ export function OrderDetail() {
                 </Info>
                 <Info label="Pickup">
                   {o.pickupName}
+                  {o.hub && (
+                    <div className="small" data-testid="order-hub">
+                      From hub <span className="mono">{o.hub.code}</span>
+                    </div>
+                  )}
                   <div className="muted small">
                     {o.pickupAddress}, {o.pickupCity}, {stateName(o.pickupState)}
                   </div>

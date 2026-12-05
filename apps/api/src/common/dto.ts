@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, Max, Min, ValidateIf } from 'class-validator';
 
 export class PageQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page: number = 1;
@@ -9,6 +9,20 @@ export class PageQuery {
 export const paging = (q: PageQuery) => ({ skip: (q.page - 1) * q.pageSize, take: q.pageSize });
 
 export const MAX_PAISE = 2_000_000_000;
+
+/**
+ * For a field of a base DTO shared by a create and an update form: optional on the update, required on a form class
+ * that sets `static readonly creating = true`. Plain IsOptional() cannot be undone by a subclass, so a create form
+ * that inherits it would accept the field left out and fail later in the database (bug log 223).
+ */
+export const OptionalOnUpdate = () =>
+  ValidateIf((o: object, value: unknown) => value !== undefined || (o.constructor as { creating?: boolean }).creating === true);
+
+/**
+ * A field that may be left out but is never null: IsOptional() lets null through too, and a null for a column that is
+ * NOT NULL fails in the database instead of answering 400.
+ */
+export const OmitOrSet = () => ValidateIf((_o: object, value: unknown) => value !== undefined);
 
 /** Normalise an Indian mobile number to 10 digits; returns null if it is not one. */
 export function normalisePhone(raw: string): string | null {

@@ -5,6 +5,7 @@ import {
   ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsLatitude, IsLongitude, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import { Roles } from '../common/auth';
+import { OptionalOnUpdate } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { haversineKm } from '../domain/eway';
@@ -21,8 +22,8 @@ const CACHE_MS = 10_000;
 // ---------- DTOs ----------
 
 class CityFields {
-  @IsOptional() @IsString() @MinLength(2) @MaxLength(80) name?: string;
-  @IsOptional() @Matches(STATE, { message: 'stateCode must be the two-digit GST state code' }) stateCode?: string;
+  @OptionalOnUpdate() @IsString() @MinLength(2) @MaxLength(80) name?: string;
+  @OptionalOnUpdate() @Matches(STATE, { message: 'stateCode must be the two-digit GST state code' }) stateCode?: string;
   @IsOptional() @IsString() @MaxLength(60) timezone?: string;
   @IsOptional() @IsLatitude() centreLat?: number;
   @IsOptional() @IsLongitude() centreLng?: number;
@@ -31,15 +32,16 @@ class CityFields {
 }
 
 class CreateCityDto extends CityFields {
+  static readonly creating = true;
   @Matches(CITY_CODE, { message: 'code must be 2–40 lowercase letters, digits or hyphens, starting with a letter (e.g. bengaluru)' }) code: string;
-  @IsString() @MinLength(2) @MaxLength(80) declare name: string;
-  @Matches(STATE, { message: 'stateCode must be the two-digit GST state code' }) declare stateCode: string;
+  declare name: string;
+  declare stateCode: string;
 }
 
 class UpdateCityDto extends CityFields {}
 
 class ZoneFields {
-  @IsOptional() @IsString() @MinLength(2) @MaxLength(80) name?: string;
+  @OptionalOnUpdate() @IsString() @MinLength(2) @MaxLength(80) name?: string;
   @IsOptional() @IsEnum(ZoneKind) kind?: ZoneKind;
   /** GeoJSON Polygon or MultiPolygon, [longitude, latitude]. Send null to remove the shape. */
   @IsOptional() @IsObject() geometry?: Record<string, unknown> | null;
@@ -48,7 +50,8 @@ class ZoneFields {
 }
 
 class CreateZoneDto extends ZoneFields {
-  @IsString() @MinLength(2) @MaxLength(80) declare name: string;
+  static readonly creating = true;
+  declare name: string;
 }
 
 class UpdateZoneDto extends ZoneFields {}

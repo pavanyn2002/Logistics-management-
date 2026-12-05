@@ -3,7 +3,7 @@ import { GstMode, Party, PartyKind, PartyRole, Prisma, RecordStatus, Role, TdsCa
 import { ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength } from 'class-validator';
 import { AnyUser, AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
 import { encryptField } from '../common/crypto';
-import { PageQuery, normalisePhone, paging } from '../common/dto';
+import { OptionalOnUpdate, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfig, CONFIG } from '../config';
@@ -18,7 +18,7 @@ const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 class PartyFields {
-  @IsOptional() @IsString() @MinLength(2) @MaxLength(160) name?: string;
+  @OptionalOnUpdate() @IsString() @MinLength(2) @MaxLength(160) name?: string;
   @IsOptional() @IsString() @Length(10, 15) phone?: string;
   @IsOptional() @IsEmail() @MaxLength(200) email?: string;
   @IsOptional() @IsString() @MaxLength(300) addressLine?: string;
@@ -45,9 +45,10 @@ class PartyFields {
 }
 
 class CreatePartyDto extends PartyFields {
+  static readonly creating = true;
   @IsEnum(PartyKind) kind: PartyKind;
   @IsArray() @ArrayNotEmpty() @IsEnum(PartyRole, { each: true }) roles: PartyRole[];
-  @IsString() @MinLength(2) @MaxLength(160) declare name: string;
+  declare name: string;
 }
 class UpdatePartyDto extends PartyFields {}
 
@@ -225,7 +226,7 @@ export class PartiesService {
   async exportData(id: string) {
     const party = await this.prisma.party.findUnique({ where: { id }, include: { documents: true, consents: true, vehicles: true } });
     if (!party) throw notFound('Party');
-    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence, driverOffers] = await Promise.all([
+    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence, driverOffers, hubs] = await Promise.all([
       this.prisma.trip.findMany({ where: { driverId: id }, select: { tripNo: true, status: true, plannedStartAt: true, plannedEndAt: true } }),
       this.prisma.trip.findMany({ where: { supplierId: id }, select: { tripNo: true, status: true, hirePricePaise: true } }),
       this.prisma.user.findMany({ where: { partyId: id }, select: { name: true, phone: true, email: true, role: true, active: true, createdAt: true } }),
@@ -241,12 +242,14 @@ export class PartiesService {
       this.prisma.cashDeposit.findMany({ where: { driverId: id }, select: { amountPaise: true, mode: true, reference: true, createdAt: true } }),
       this.prisma.driverPresence.findMany({ where: { driverId: id }, select: { vehicleType: true, onlineAt: true, offlineAt: true, offlineReason: true }, orderBy: { onlineAt: 'desc' }, take: 5000 }),
       this.prisma.driverOffer.findMany({ where: { driverId: id }, select: { orderId: true, vehicleId: true, status: true, distanceM: true, earningPaise: true, offeredAt: true, respondedAt: true }, orderBy: { offeredAt: 'desc' }, take: 5000 }),
+      // A customer's stores and warehouses, with the contact person named for each (PRD HUB-1).
+      this.prisma.hub.findMany({ where: { ownerId: id }, select: { code: true, name: true, addressLine: true, pincode: true, contactName: true, contactPhone: true, active: true, createdAt: true } }),
     ]);
     // What an agency is paid stays with the agency: its drivers' offers carry no earning.
     const offerVehicles = await this.prisma.vehicle.findMany({ where: { id: { in: [...new Set(driverOffers.map((o) => o.vehicleId))] } }, select: { id: true, ownerId: true } });
     const ownerOf = new Map(offerVehicles.map((v) => [v.id, v.ownerId]));
     const offers = driverOffers.map(({ vehicleId, ...o }) => ({ ...o, earningPaise: ownerOf.get(vehicleId) === id ? o.earningPaise : null }));
-    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence, driverOffers: offers };
+    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence, driverOffers: offers, hubs };
   }
 
   /** Erasure request: blank personal details but keep the financial and transport records the law requires. */
@@ -268,6 +271,8 @@ export class PartiesService {
       // but lose the receiver's number and free-text notes.
       await tx.quote.deleteMany({ where: { customerId: id, orderId: null } });
       await tx.order.updateMany({ where: { customerId: id }, data: { consigneePhone: null, notes: null } });
+      // Hubs keep their address (orders refer to it) but lose the contact person, and close.
+      await tx.hub.updateMany({ where: { ownerId: id }, data: { contactName: null, contactPhone: null, active: false } });
       const party = await tx.party.update({
         where: { id },
         data: {

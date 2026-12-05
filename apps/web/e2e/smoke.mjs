@@ -459,6 +459,39 @@ async function main() {
       }
     });
 
+    // ---- stores and hubs (task L27) ----
+    await step('staff add a store for the customer and create an order that ships from it', async () => {
+      await staff.goto(`${BASE}/hubs`);
+      await staff.getByRole('button', { name: 'Add hub' }).click();
+      await pickParty(staff, 'Owner', data.customerName);
+      await staff.getByLabel('Hub code', { exact: true }).fill('MAIN');
+      await staff.getByLabel('Name', { exact: true }).fill('Hebbal store');
+      await staff.getByLabel('Address', { exact: true }).fill('12 Bellary Road, Hebbal');
+      await staff.getByLabel('PIN code', { exact: true }).fill('560024');
+      await staff.getByLabel('Latitude', { exact: true }).fill('13.04');
+      await staff.getByLabel('Longitude', { exact: true }).fill('77.59');
+      await staff.getByRole('button', { name: 'Add hub', exact: true }).last().click();
+      await staff.getByText('Hub MAIN added in Bengaluru').waitFor();
+      await staff.locator('td.mono', { hasText: 'MAIN' }).first().waitFor();
+
+      await staff.goto(`${BASE}/orders/new`);
+      await pickParty(staff, 'Customer', data.customerName);
+      await staff.getByLabel('Ship from').selectOption('MAIN');
+      await staff.getByText('From Hebbal store').waitFor();
+      await staff.getByLabel('Drop name').fill('Depot B');
+      await staff.getByLabel('Drop city').fill('Pune');
+      await staff.getByLabel('Drop address').fill('MIDC Chakan, Phase 2');
+      await staff.getByLabel('Drop state').selectOption('27');
+      await staff.getByLabel('Distance (km)').fill('840');
+      await staff.getByLabel('Material').fill('Groceries');
+      await staff.getByLabel('Weight (kg)').fill('500');
+      await staff.getByLabel('Vehicle type').selectOption('TATA_ACE');
+      await staff.getByLabel('Price (₹)').fill('25000');
+      await staff.getByRole('button', { name: 'Create order' }).click();
+      await staff.waitForURL(/\/orders\/[0-9a-f-]{36}$/);
+      await expectText(staff.getByTestId('order-hub'), 'MAIN', 'Order hub');
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

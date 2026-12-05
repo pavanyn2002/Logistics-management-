@@ -33,13 +33,16 @@ A staff login token does not work on these routes, and an API key does not work 
 | `GET /platform/orders/:externalRef/pod/files/:fileId` | A POD photo or scan listed in that proof of delivery. |
 | `GET /platform/serviceability?pickupPincode=&dropPincode=` | `{serviceable, city, cityCode, transitDays}`, and `reason` when not serviceable. |
 | `POST /platform/quotes` | A priced quote, kept for 10 minutes, to book on (see below). |
+| `GET /platform/hubs` | Your stores, warehouses and hubs, by code (see "Hubs" below). |
+| `GET /platform/hubs/lookup?pincode=&lat=&lng=` | Which of your hubs deliver to an address, in the order to use them. |
 
 ### Create body
 
 | Field | Required | Notes |
 |---|---|---|
 | `externalRef` | yes | Your order or shipment id. 1–100 characters: letters, digits, `.` `_` `:` `-`. Unique per API client. |
-| `pickupName`, `pickupAddress`, `pickupCity`, `pickupState` | yes | State is the two-digit GST state code (Karnataka `29`). |
+| `hubCode` | no | Your code of the hub the order ships from (task L27). The pickup is then the hub's: send no pickup fields with it (`400 HUB_OR_PICKUP`). |
+| `pickupName`, `pickupAddress`, `pickupCity`, `pickupState` | yes, unless `hubCode` | State is the two-digit GST state code (Karnataka `29`). |
 | `dropName`, `dropAddress`, `dropCity`, `dropState` | yes | |
 | `pickupPincode`, `dropPincode` | no | Six-digit PIN codes. |
 | `pickupLat`, `pickupLng`, `dropLat`, `dropLng` | no | Decimal degrees. Used to estimate distance when `distanceKm` is absent. |
@@ -87,7 +90,7 @@ end, and both return `403 CHANNEL_CLOSED` while the API channel is off, like ord
 
 ### Quotes (task L4, 3 Dec 2026)
 
-`POST /platform/quotes` takes `{serviceType, pickupPincode, dropPincode, weightKg}` and optionally `vehicleType`,
+`POST /platform/quotes` takes `{serviceType, pickupPincode, dropPincode, weightKg}` (or `hubCode` in place of the pickup, see Hubs) and optionally `vehicleType`,
 `distanceKm`, `helpers`, `pickupAt` (when the trip starts; defaults to now, and at most 15 minutes in the past) and
 coordinates for each end. Quotes are for same-city service types; an intercity order is booked directly and priced
 from your rate card. It returns:
@@ -125,6 +128,31 @@ is checked the same way: `422 PLACE_REQUIRED`, `NOT_SERVICEABLE` or `CROSS_CITY`
 become the city's name whatever the address calls the locality, so it is priced like its quote; the address's own
 city text is kept at the end of the address. Intercity orders are not checked against zones.
 
+## Hubs (task L27, 5 Dec 2026)
+
+The operator sets up your stores, warehouses and hubs, each under **your own code** for it (a Shopify location id,
+`WH-01`): its address and map point, opening hours, holidays, the vehicle types that can load there, and the area it
+delivers to (zones of its city and PIN codes; neither means the whole city). Your stock stays in your store: ask which
+hubs can serve the customer's address, check your own stock at them, and send the order with the hub you chose.
+
+`GET /platform/hubs/lookup` takes the customer's `pincode`, or `lat` and `lng`, or all three (a point is matched
+against zone shapes first). It returns `{items: [{hub, distanceKm}]}`, the hubs that are open and deliver there: the
+lowest `priority` number first, then the nearest (`distanceKm` is straight-line, null when you sent only a PIN code).
+An empty list means none of your hubs delivers there. Like serviceability, it answers `403 CHANNEL_CLOSED` while the
+API channel is off. `GET /platform/hubs` lists all your hubs, closed ones included (`active: false`); it stays open
+while the channel is off, so you can still map your locations.
+
+A hub whose area is given as PIN codes only matches an address that carries its PIN code: send the `pincode` with
+`lat` and `lng` on lookups, and `dropPincode` with the drop's point on quotes and orders.
+
+An order with `hubCode` takes its pickup from the hub; send no pickup fields with it (`400 HUB_OR_PICKUP`). A same-city
+order whose drop is outside the hub's area is refused with `422 HUB_DOES_NOT_SERVE`; an intercity order may leave from
+any of your hubs. Orders show `hubCode`. A quote (`POST /platform/quotes`) takes `hubCode` the same way, in place of
+`pickupPincode`, `pickupLat` and `pickupLng`, so an order from the hub books it with the same terms. If the vehicle
+type, yours or the one the quote picks, cannot load at the hub, it answers `422 VEHICLE_CANNOT_LOAD`: name one it takes.
+Another merchant's hub codes are never visible to you: an unknown code and someone else's both answer
+`422 HUB_NOT_FOUND`.
+
 ## Events and proof of delivery
 
 `GET …/events` returns `{items: [{at, kind, milestone, tripNo, tripStatus}]}`. `kind` is `ORDER_CREATED`,
@@ -149,7 +177,7 @@ Every error is JSON: `{code, message, details?}`.
 | 403 | `CHANNEL_CLOSED` | The operator has switched the API channel off. |
 | 404 | `NOT_FOUND`, `POD_NOT_AVAILABLE` | No order or quote with that reference for your client, or no proof of delivery yet. |
 | 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE`, `QUOTE_USED` | See above. |
-| 422 | `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `DISTANCE_REQUIRED`, `OVER_CAPACITY`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, … | A business rule refused the order; the message says which. |
+| 422 | `HUB_NOT_FOUND`, `HUB_CLOSED`, `HUB_DOES_NOT_SERVE`, `VEHICLE_CANNOT_LOAD`, `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `DISTANCE_REQUIRED`, `OVER_CAPACITY`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, … | A business rule refused the order; the message says which. |
 | 429 | `RATE_LIMITED` | 300 requests a minute per key (the operator can change `RATE_LIMIT_PLATFORM_PER_MIN`), and the install's per-address limit on top; `Retry-After` says when to try again. |
 
 Settings are cached for up to 15 seconds in each API process, so switching the API channel off (or on) takes effect

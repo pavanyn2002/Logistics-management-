@@ -2,13 +2,13 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from 
 import { Prisma, RecordStatus, Role } from '@prisma/client';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { AnyUser, AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
-import { PageQuery, normaliseRegNo, paging } from '../common/dto';
+import { OptionalOnUpdate, PageQuery, normaliseRegNo, paging } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 
 class VehicleFields {
-  @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
-  @IsOptional() @IsInt() @Min(500) @Max(100000) gvwKg?: number;
+  @OptionalOnUpdate() @IsString() @MaxLength(40) vehicleType?: string;
+  @OptionalOnUpdate() @IsInt() @Min(500) @Max(100000) gvwKg?: number;
   @IsOptional() @IsInt() @Min(100) @Max(80000) payloadKg?: number;
   @IsOptional() @IsString() @MaxLength(20) fuel?: string;
   @IsOptional() @IsBoolean() hasGps?: boolean;
@@ -17,11 +17,12 @@ class VehicleFields {
   @IsOptional() @IsString() @MaxLength(80) currentCity?: string;
 }
 class CreateVehicleDto extends VehicleFields {
+  static readonly creating = true;
   @Matches(/^[A-Za-z]{2}[ -]?[0-9]{1,2}[ -]?[A-Za-z]{0,3}[ -]?[0-9]{4}$|^[0-9]{2}[ -]?BH[ -]?[0-9]{4}[ -]?[A-Za-z]{1,2}$/, { message: 'regNo is not a valid registration number' })
   regNo: string;
   @IsUUID() ownerId: string;
-  @IsString() @MaxLength(40) declare vehicleType: string;
-  @IsInt() @Min(500) @Max(100000) declare gvwKg: number;
+  declare vehicleType: string;
+  declare gvwKg: number;
 }
 class UpdateVehicleDto extends VehicleFields {}
 class VehicleStatusDto {

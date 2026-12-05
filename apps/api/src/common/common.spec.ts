@@ -2,9 +2,28 @@ import { loadConfig } from '../config';
 import { redact } from './audit.interceptor';
 import { keepStoredCredentials, maskCredentials } from './mask';
 import { decryptField, encryptField, hashPassword, randomOtp, safeEqual, verifyPassword } from './crypto';
-import { normalisePhone, normaliseRegNo } from './dto';
+import { plainToInstance } from 'class-transformer';
+import { IsString, MinLength, validateSync } from 'class-validator';
+import { OptionalOnUpdate, normalisePhone, normaliseRegNo } from './dto';
 import { RateLimiter } from './rate-limit';
 import { sniffType } from '../modules/documents';
+
+describe('fields shared by a create and an update form', () => {
+  class Fields { @OptionalOnUpdate() @IsString() @MinLength(2) name?: string; }
+  class Create extends Fields { static readonly creating = true; }
+  class Update extends Fields {}
+  const errors = (cls: new () => object, body: object) => validateSync(plainToInstance(cls, body)).map((e) => e.property);
+
+  it('are required on the create form, which inherits them', () => {
+    expect(errors(Create, {})).toEqual(['name']);
+    expect(errors(Create, { name: 'Hebbal' })).toEqual([]);
+  });
+  it('may be left out of an update, but not sent empty or null', () => {
+    expect(errors(Update, {})).toEqual([]);
+    expect(errors(Update, { name: 'x' })).toEqual(['name']);
+    expect(errors(Update, { name: null })).toEqual(['name']);
+  });
+});
 
 describe('carrier credentials on saving', () => {
   const stored = { authToken: 'secret-token-1234', environment: 'test', callbackUrl: 'https://x.example/cb?apikey=k1' };

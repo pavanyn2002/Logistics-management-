@@ -510,6 +510,16 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
 - Entry restrictions by zone (CTY-1) are task L14; L3 has no "restricted" kind yet.
 - City entry restrictions (PRD CTY-1) are compliance rules with parameters (vehicle weight band, time
   windows, zone), evaluated by the existing rules engine at dispatch time.
+- **Hubs (task L27, 5 Dec 2026; PRD HUB-1 to HUB-4).** `Hub` is a store, warehouse or hub owned by a customer party
+  (the client's own store is a customer too), with the merchant's own `code` (unique per owner), address, map point,
+  opening hours (JSON by weekday), holidays, loadable vehicle types, a priority, and its area: serviceable zones of
+  its city (`_HubToZone`) and PIN codes. The point decides the city. A hub serves a place its city serves (excluded
+  zones apply) and that is in its own area; a hub set up with no zones and no PIN codes serves its whole city, and one
+  whose zones were all switched off serves nothing (`src/domain/hubs.ts`). The lookup ranks serving hubs by priority,
+  then straight-line distance, then code. Orders name a hub by `hubCode` and copy its address into the pickup at
+  creation, so later edits to the hub do not change orders; platform quotes take `hubCode` the same way, so the quote's
+  pickup point is the order's. Only an edit that changes the point recomputes the city, so a hub whose zone was
+  switched off can still be edited and closed. Stock stays in the storefront (PRD A10).
 
 ### 16.6 Fares
 

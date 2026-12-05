@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Order, OrderChannel, OrderPaymentMode, OrderStatus, Prisma, PricingSource, RateBasis, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
@@ -12,6 +12,7 @@ import { PINCODE } from '../domain/service-area';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
 import { CitiesService } from './cities';
+import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
 import { FaresService, quoteTerms } from './fares';
 import { SettingsService } from './settings';
 import { BookingRulesService, StaffCancelDto } from './booking-rules';
@@ -32,12 +33,24 @@ class LaneRateQuery {
   @IsOptional() @IsUUID() customerId?: string;
 }
 
+/** The pickup comes from the hub when the order names one; otherwise the address is required. A null hub code is no hub. */
+export const NO_HUB = (o: { hubCode?: string | null }) => o.hubCode == null;
+
+/** Refuses a pickup sent with a hub code: the pickup of an order or quote from a hub is the hub, so the two cannot disagree. */
+export function hubOrPickup(pickupFields: readonly unknown[]): void {
+  if (pickupFields.some((v) => v !== undefined)) {
+    throw new DomainError('HUB_OR_PICKUP', 'Send hubCode or a pickup address, not both: the pickup of an order from a hub is the hub', 400);
+  }
+}
+
 /** Order fields every channel sends. The customer and price come from the channel (staff pick them; a platform is tied to one customer). */
 export class OrderFieldsDto {
-  @IsString() @MinLength(2) @MaxLength(160) pickupName: string;
-  @IsString() @MinLength(2) @MaxLength(300) pickupAddress: string;
-  @IsString() @MinLength(2) @MaxLength(80) pickupCity: string;
-  @Matches(STATE) pickupState: string;
+  /** The customer's own code of the hub the order ships from (PRD HUB-4): the pickup is taken from the hub. */
+  @IsOptional() @Matches(HUB_CODE, { message: HUB_CODE_MESSAGE }) hubCode?: string | null;
+  @ValidateIf(NO_HUB) @IsString() @MinLength(2) @MaxLength(160) pickupName: string;
+  @ValidateIf(NO_HUB) @IsString() @MinLength(2) @MaxLength(300) pickupAddress: string;
+  @ValidateIf(NO_HUB) @IsString() @MinLength(2) @MaxLength(80) pickupCity: string;
+  @ValidateIf(NO_HUB) @Matches(STATE) pickupState: string;
   @IsOptional() @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode?: string;
   @IsOptional() @IsLatitude() pickupLat?: number;
   @IsOptional() @IsLongitude() pickupLng?: number;
@@ -111,6 +124,7 @@ export class OrdersService {
     private readonly settings: SettingsService,
     private readonly cities: CitiesService,
     private readonly fares: FaresService,
+    private readonly hubs: HubsService,
   ) {}
 
   async quote(q: QuoteQuery) {
@@ -119,7 +133,8 @@ export class OrdersService {
     return { found: true as const, rate, pricePaise: lanePricePaise(rate.basis, rate.ratePaise, q.weightKg, q.distanceKm ?? null) };
   }
 
-  async create(dto: NewOrderInput, source: OrderSource) {
+  async create(input: NewOrderInput, source: OrderSource) {
+    const { dto, hubId } = await this.withHub(input);
     const serviceType = dto.serviceType ?? ServiceType.INTERCITY_FTL;
     const settings = await this.settings.get();
     const refusal = orderIntakeRefusal(settings, source.channel, serviceType);
@@ -151,6 +166,9 @@ export class OrdersService {
 
     this.fares.checkDistance(dto.distanceKm, { lat: dto.pickupLat, lng: dto.pickupLng }, { lat: dto.dropLat, lng: dto.dropLng });
     const place = await this.sameCity(dto, serviceType);
+    if (hubId && place.cityId && !(await this.hubs.serves(hubId, { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng }))) {
+      throw new DomainError('HUB_DOES_NOT_SERVE', `The hub "${dto.hubCode}" does not deliver to this drop: choose a hub that serves it (GET hubs/lookup)`);
+    }
     const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
     const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
 
@@ -195,7 +213,7 @@ export class OrdersService {
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
           quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT,
-          channel: source.channel, serviceType, cityId: place.cityId, apiClientId: source.apiClientId, externalRef: source.externalRef,
+          channel: source.channel, serviceType, cityId: place.cityId, hubId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
       });
@@ -203,6 +221,23 @@ export class OrdersService {
       if (source.onCreate) await source.onCreate(tx, order);
       return order;
     });
+  }
+
+  /**
+   * An order that names a hub ships from it: its pickup is the hub's, never also an address sent with it, so the two
+   * cannot disagree. Returns a new input; the one given is not changed.
+   */
+  private async withHub(dto: NewOrderInput): Promise<{ dto: NewOrderInput; hubId: string | null }> {
+    if (dto.hubCode == null) return { dto, hubId: null };
+    hubOrPickup([dto.pickupName, dto.pickupAddress, dto.pickupCity, dto.pickupState, dto.pickupPincode, dto.pickupLat, dto.pickupLng]);
+    const hub = await this.hubs.forOrder(dto.customerId, dto.hubCode, dto.vehicleType);
+    return {
+      hubId: hub.id,
+      dto: {
+        ...dto, pickupName: hub.name, pickupAddress: hub.addressLine, pickupCity: hub.city.name, pickupState: hub.city.stateCode,
+        pickupPincode: hub.pincode, pickupLat: hub.lat, pickupLng: hub.lng,
+      },
+    };
   }
 
   /**
@@ -251,6 +286,7 @@ export class OrdersService {
         customer: { select: { id: true, name: true, gstin: true, gstMode: true } },
         offers: { include: { supplier: { select: { id: true, name: true } }, vehicle: { select: { id: true, regNo: true } } }, orderBy: { createdAt: 'desc' } },
         trips: { select: { id: true, tripNo: true, status: true }, orderBy: { createdAt: 'desc' } },
+        hub: { select: { id: true, code: true, name: true, kind: true } },
       },
     });
     if (!order) throw notFound('Order');

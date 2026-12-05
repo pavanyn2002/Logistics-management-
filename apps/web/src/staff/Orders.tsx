@@ -4,6 +4,7 @@ import { useUser } from '../auth';
 import { api } from '../lib/api';
 import { RE, STATE_OPTIONS, compact, fmtDateTime, intError, label, localInputToIso, phoneError, textError, toLocalInput } from '../lib/format';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
+import type { Hub } from '../lib/hubs';
 import { can } from '../lib/perm';
 import type { Order, OrderListItem, Page, Quote, VehicleType } from '../lib/types';
 import {
@@ -101,6 +102,8 @@ export function OrdersList() {
 
 interface OrderForm {
   customer: PickedParty | null;
+  /** The customer's hub the order ships from; its pickup is then the hub's (PRD HUB-4). Empty: an address. */
+  hubCode: string;
   pickupName: string;
   pickupAddress: string;
   pickupCity: string;
@@ -132,7 +135,7 @@ function initialOrder(): OrderForm {
   const tomorrow = new Date(Date.now() + 24 * 3_600_000);
   tomorrow.setMinutes(0, 0, 0);
   return {
-    customer: null, pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
+    customer: null, hubCode: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
     pickupLat: '', pickupLng: '', dropLat: '', dropLng: '',
     consigneePhone: '', material: '', weightKg: '', packages: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
     reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', notes: '',
@@ -147,6 +150,16 @@ function coordError(value: string, other: string, max: number): string | undefin
   return undefined;
 }
 
+/** A customer's open hubs, for shipping an order from one. */
+function useCustomerHubs(customerId: string | undefined) {
+  return useQuery({
+    queryKey: ['hubs', customerId ?? '', 'open'],
+    queryFn: () => api.get<Page<Hub>>('/hubs', { ownerId: customerId, active: true, pageSize: 100 }),
+    enabled: !!customerId,
+    staleTime: 60_000,
+  });
+}
+
 export function OrderNew() {
   const navigate = useNavigate();
   const types = useVehicleTypes();
@@ -157,18 +170,19 @@ export function OrderNew() {
     const weight = Number(v.weightKg);
     const reporting = localInputToIso(v.reportingAt);
     const expected = localInputToIso(v.expectedDeliveryAt);
+    const fromAddress = !v.hubCode;
     return errs<OrderForm>({
       customer: !v.customer && 'Choose a customer',
-      pickupName: textError(v.pickupName, 2, 160),
-      pickupAddress: textError(v.pickupAddress, 2, 300),
-      pickupCity: textError(v.pickupCity, 2, 80),
-      pickupState: !RE.state.test(v.pickupState) && 'Choose the pickup state',
+      pickupName: fromAddress && textError(v.pickupName, 2, 160),
+      pickupAddress: fromAddress && textError(v.pickupAddress, 2, 300),
+      pickupCity: fromAddress && textError(v.pickupCity, 2, 80),
+      pickupState: fromAddress && !RE.state.test(v.pickupState) && 'Choose the pickup state',
       dropName: textError(v.dropName, 2, 160),
       dropAddress: textError(v.dropAddress, 2, 300),
       dropCity: textError(v.dropCity, 2, 80),
       dropState: !RE.state.test(v.dropState) && 'Choose the drop state',
-      pickupLat: coordError(v.pickupLat, v.pickupLng, 90),
-      pickupLng: coordError(v.pickupLng, v.pickupLat, 180),
+      pickupLat: fromAddress && coordError(v.pickupLat, v.pickupLng, 90),
+      pickupLng: fromAddress && coordError(v.pickupLng, v.pickupLat, 180),
       dropLat: coordError(v.dropLat, v.dropLng, 90),
       dropLng: coordError(v.dropLng, v.dropLat, 180),
       consigneePhone: phoneError(v.consigneePhone, false),
@@ -185,10 +199,12 @@ export function OrderNew() {
     });
   });
   const v = form.values;
+  const hubs = useCustomerHubs(v.customer?.id);
+  const hub = (hubs.data?.items ?? []).find((h) => h.code === v.hubCode) ?? null;
 
   // Live price from the customer's rate card once the lane is known.
   const lane = useDebounced(
-    { customerId: v.customer?.id ?? '', originCity: v.pickupCity.trim(), destCity: v.dropCity.trim(), vehicleType: v.vehicleType, weightKg: /^\d+$/.test(v.weightKg) ? Number(v.weightKg) : 0, distanceKm: /^\d+$/.test(v.distanceKm) ? Number(v.distanceKm) : 0 },
+    { customerId: v.customer?.id ?? '', originCity: hub ? hub.city.name : v.pickupCity.trim(), destCity: v.dropCity.trim(), vehicleType: v.vehicleType, weightKg: /^\d+$/.test(v.weightKg) ? Number(v.weightKg) : 0, distanceKm: /^\d+$/.test(v.distanceKm) ? Number(v.distanceKm) : 0 },
     400,
   );
   const laneReady = !!lane.customerId && lane.originCity.length >= 2 && lane.destCity.length >= 2 && !!lane.vehicleType && lane.weightKg >= 1;
@@ -205,10 +221,15 @@ export function OrderNew() {
         '/orders',
         compact({
           customerId: f.customer?.id,
-          pickupName: f.pickupName.trim(), pickupAddress: f.pickupAddress.trim(), pickupCity: f.pickupCity.trim(), pickupState: f.pickupState,
+          // From a hub the API takes the pickup from the hub and refuses an address sent with it.
+          ...(f.hubCode
+            ? { hubCode: f.hubCode }
+            : {
+                pickupName: f.pickupName.trim(), pickupAddress: f.pickupAddress.trim(), pickupCity: f.pickupCity.trim(), pickupState: f.pickupState,
+                pickupLat: f.pickupLat.trim() ? Number(f.pickupLat) : undefined,
+                pickupLng: f.pickupLng.trim() ? Number(f.pickupLng) : undefined,
+              }),
           dropName: f.dropName.trim(), dropAddress: f.dropAddress.trim(), dropCity: f.dropCity.trim(), dropState: f.dropState,
-          pickupLat: f.pickupLat.trim() ? Number(f.pickupLat) : undefined,
-          pickupLng: f.pickupLng.trim() ? Number(f.pickupLng) : undefined,
           dropLat: f.dropLat.trim() ? Number(f.dropLat) : undefined,
           dropLng: f.dropLng.trim() ? Number(f.dropLng) : undefined,
           consigneePhone: f.consigneePhone.trim(),
@@ -236,10 +257,37 @@ export function OrderNew() {
       <PageHeader title="New order" sub={<Link to="/orders">← Orders</Link>} />
       <form onSubmit={form.submit(create.run)} noValidate className="stack">
         <Card title="Customer">
-          <PartyPicker label="Customer" roles={['CUSTOMER']} activeOnly required value={v.customer} onChange={(c) => form.set('customer', c)} error={form.errors.customer} hint="Only active customers can be booked." />
+          <PartyPicker
+            label="Customer" roles={['CUSTOMER']} activeOnly required value={v.customer} error={form.errors.customer} hint="Only active customers can be booked."
+            onChange={(c) => {
+              form.set('customer', c);
+              form.set('hubCode', '');
+            }}
+          />
+          {(hubs.data?.items.length ?? 0) > 0 && (
+            <SelectField
+              label="Ship from"
+              options={(hubs.data?.items ?? []).map((h) => ({ value: h.code, label: `${h.name} (${h.code}), ${h.city.name}` }))}
+              placeholder="An address, entered below"
+              value={v.hubCode}
+              onChange={(e) => form.set('hubCode', e.target.value)}
+              hint="Choose one of the customer's stores or warehouses: the pickup is taken from it."
+            />
+          )}
+          <ErrorBanner error={hubs.error} />
         </Card>
         <div className="grid-2">
           <Card title="Pickup">
+            {hub ? (
+              <div className="form-grid">
+                <div className="span-2">
+                  <Notice tone="info">
+                    From <strong>{hub.name}</strong> ({hub.code}): {hub.addressLine}, {hub.city.name} {hub.pincode}
+                  </Notice>
+                </div>
+                <TextField label="Reporting time" required type="datetime-local" value={v.reportingAt} onChange={(e) => form.set('reportingAt', e.target.value)} error={form.errors.reportingAt} />
+              </div>
+            ) : (
             <div className="form-grid">
               <TextField label="Pickup name" required value={v.pickupName} onChange={(e) => form.set('pickupName', e.target.value)} error={form.errors.pickupName} maxLength={160} placeholder="Plant or warehouse" />
               <TextField label="Pickup city" required value={v.pickupCity} onChange={(e) => form.set('pickupCity', e.target.value)} error={form.errors.pickupCity} maxLength={80} />
@@ -251,6 +299,7 @@ export function OrderNew() {
               <TextField label="Pickup latitude" inputMode="decimal" value={v.pickupLat} onChange={(e) => form.set('pickupLat', e.target.value)} error={form.errors.pickupLat} hint="Optional. With coordinates, an arrival marked far from the site is flagged." />
               <TextField label="Pickup longitude" inputMode="decimal" value={v.pickupLng} onChange={(e) => form.set('pickupLng', e.target.value)} error={form.errors.pickupLng} />
             </div>
+            )}
           </Card>
           <Card title="Drop">
             <div className="form-grid">

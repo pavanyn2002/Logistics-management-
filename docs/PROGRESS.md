@@ -122,6 +122,15 @@ Release 1 scope is the P0 rows of `docs/PRD.md` section 5.
 | INS-1 | A new client's install with one documented procedure (task L19) | Done | `docs/INSTALL.md`: server, DNS, `gen-env.sh`, TLS, first admin, one profile file, logo, providers, a hand-over checklist. `install.e2e` (4 tests): the example profile sets up company, branding, a city with its zone, 3 fare rules and 2 earning rules, and a console quote is priced from them; a second apply changes no rule (5 unchanged, no new zones); a dry run changes nothing and lists the steps; a refused value names the step (`BAD_VEHICLE_TYPE`, `BAD_SETTING`) and what came before stays; non-admins are refused at the first step; a carrier is saved switched off. `profile.spec` (5 tests): file shape, errors by place, repeats, notes left out. Provider credentials: the provider table in INSTALL step 8; carriers keep a stored token when saved without it (`common.spec`, `carriers.e2e`). |
 | INS-2 | Versioned releases; upgrades migrate in place after a backup; documented rollback (task L19) | Partial | `/health` reports `version` and `commit` (`auth.e2e`); `docs/RELEASES.md` (semantic versions, migration rules, cutting a release), `CHANGELOG.md`; `deploy/upgrade.sh` (clean tree, tag, backup, build with the commit, waits for /health on the new commit, prints the rollback command) and `deploy/rollback.sh` (builds first, empty schema, restore, waits for the old commit), both checked with `bash -n`, after an independent review (bugs 172–181). Missing: a rehearsal of upgrade and rollback on a real VM (no gate or test machine runs Docker here), and the first tag (`v0.1.0`), cut by the owner after the gate. |
 
+### Release 2 (PRD 0.4 §5.23–5.27)
+
+| PRD ID | Requirement | Status | Proof / what is missing |
+|---|---|---|---|
+| HUB-1 | Stores, warehouses and hubs owned by a customer (task L27) | Done | `hubs.e2e` "setting up hubs" (5 tests): admins and operations add and change, staff read, drivers refused; the city from the point, a point no city serves refused; zones of another city or excluded, unknown vehicle types, bad hours, holidays, PIN codes, codes and phones refused; owner must be a customer, codes unique per owner; moving city needs that city's zones; close and reopen. `domain/hubs.spec` (codes, hours, holidays). Console: Supply → Stores and hubs (`hubs.test`); browser journey adds a store. |
+| HUB-2 | The area each hub serves, with priority (task L27) | Done | `domain/hubs.spec` "which hubs serve a place" (whole city, own zones, PIN codes, never beyond the city, a hub whose only zone was switched off serves nothing); `hubs.e2e` lookup tests. |
+| HUB-3 | Hub lookup for an address (task L27) | Done | `hubs.e2e` "which hub serves an address" (4 tests): priority then distance, PIN code only, excluded and unserved places, closed hubs and switched-off zones left out, another merchant's hubs never shown, the storefront's own hubs through the platform API, refused while the API channel is off. The earliest slot per hub comes with slots (L28). |
+| HUB-4 | Orders name their hub (task L27) | Done | `hubs.e2e` "orders that ship from a hub" (4 tests): pickup copied from the hub and the hub on the order; unknown, closed and other merchants' hubs, a hub plus a pickup address, and a vehicle the hub cannot load refused; a same-city drop outside the hub's area refused, intercity from any hub; platform orders from a hub, idempotent, with `hubCode`. Platform quotes from a hub (`hubCode`) book with the same terms ("quotes from a hub through the platform API"). Console: "Ship from" on the new-order form; browser journey creates an order from the store. |
+
 Everything marked P1 or P2 in the PRD is **Not started** unless listed above.
 
 ## Next up
@@ -147,8 +156,8 @@ ship-task skill (owner, 3 Dec 2026):
 8. **Release 2 — merchant delivery from stores and hubs** (owner, 5 Dec 2026; PRD 0.4 §5.23–5.27, `docs/PLAN.md`
    §0.1a): L27 hubs, L28 slots, L29 routes and stops, L30 route planning, L31 driver app route mode, L32 own fleet,
    L33 storefront API and webhooks, L34 slot picker, Shopify and WooCommerce, L35 cash on delivery, L36 the receiver's
-   day and reattempts, L37 reports and transfers. **Next: L27.** Open: A10 (stock stays in the storefront) and the
-   go-ahead for webhooks in L33.
+   day and reattempts, L37 reports and transfers. L27 built 5 Dec 2026. **Next: L28 slots.** Decided 5 Dec 2026: stock stays in the storefront
+   (A10), and webhooks (L2) are built now, in L33.
 9. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
    `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured, and map the
    failed-delivery statuses from L21 (`HELD`, `RETURNING` → its `failed`; `RETURNED` → `returned`; they show as timeline notes until then). See `docs/BUNDLE.md`.
@@ -160,6 +169,12 @@ ship-task skill (owner, 3 Dec 2026):
 The release 0 follow-ups (government verification, payouts, PDFs, languages) remain open below and in the PRD tables.
 
 ## Known gaps and risks
+
+- **Hubs (L27)** are set up by staff: a storefront reads its hubs but cannot add or change them through the API yet
+  (location sync comes with the storefront API and adapters, L33 and L34). Opening hours and holidays are stored and
+  checked but used only from slots (L28). A hub whose area is PIN codes only matches addresses sent with their PIN
+  code (a point alone does not match it; documented in PLATFORM_API.md). The lookup's distance is straight-line. The console takes the hub's point as typed
+  latitude and longitude (no map pin). Booking-app orders do not use hubs.
 
 - **A carrier is booked at the price it gives at booking time (L9, L11).** The console shows the quotes it asked for,
   but booking does not check that the carrier's price has not changed since; the booked cost is shown on the booking
@@ -506,6 +521,11 @@ Bugs found during development, their cause, and the test that now prevents a rep
 | 220 | First gate on a VM (withtatva, 4 Dec 2026) | Two e2e suites timed out at 5 seconds on a loaded machine, and the run then never ended | `testTimeout` sat in the e2e project entry, where Jest ignores it, so every e2e test ran on the 5-second default; a setup hook that timed out left its app open | The 30-second limit is set by `test/timeout.js` (`setupFilesAfterEnv`), proved with a 6-second probe test that failed before and passed after; `test:e2e` runs with `--forceExit` |
 | 221 | First gate on a VM | A booking-app test failed on a machine in UTC | The test built its expected time in the machine's own zone; the code rightly reads the form's time as India time | The test expects the fixed instant (10:30 IST = 05:00 UTC); the web and API unit suites pass with `TZ=UTC` |
 | 222 | First gate on a VM | The first test of three driver-app screen suites timed out at 5 seconds; the browser smoke test could not find Playwright | Cold first render on a loaded machine; Playwright was never installed by the gate | The driver app's Jest limit is 20 seconds; the VM gate entry installs Playwright 1.65.1 and Chromium before `npm run verify` |
+| 224 | Review of L27 | Every save from the Hubs page re-worked out the hub's city, so once its zone or city was switched off a hub could no longer be edited or even closed, and an unrelated edit could move it to another city whose zone overlapped | The console sends the whole form, and any lat, lng or pincode in the request counted as a move | Only a changed point is a move; `hubs.e2e` "keeps the city on an edit that does not move the hub…" |
+| 225 | Review of L27 | `hubCode: null` on an order skipped the pickup checks and then failed with a 500; null for a hub's kind, priority, open flag or lists failed in the database (500) | `IsOptional()` lets null through, and the hub check tested for `undefined` only | A null hub code is no hub (`NO_HUB`); `OmitOrSet()` (`src/common/dto.ts`) for fields never null; `hubs.e2e` "refuses null for fields a hub always has…" and the null hub code case in "refuses an unknown or closed hub…" |
+| 226 | Review of L27 | Staff could type a new contact name or phone on a hub of an erased customer, storing personal data again after erasure | Only reopening checked the owner | Setting a contact checks the owner too; `hubs.e2e` "personal data" |
+| 227 | Review of L27 | A storefront could not book a quote as an order from a hub: the quote had no hub point, so the order failed with QUOTE_MISMATCH | Quotes took only a pickup PIN code | Quotes take `hubCode` and use the hub's point, as orders do; `hubs.e2e` "quotes from a hub through the platform API…" |
+| 223 | Building L27 | A create request that left out a required field (a city's name or state, a zone's name, a party's name, a vehicle type's name, payload or service types, a vehicle's type or weight) passed validation and failed in the database instead of answering 400 | The create forms re-declared fields their shared base marked `@IsOptional()`, and class-validator keeps the parent's IsOptional, so they stayed optional | `OptionalOnUpdate()` (`src/common/dto.ts`): optional on updates, required on create forms; `common.spec` "fields shared by a create and an update form", `cities.e2e` "refuses a create that leaves out a required field…" (9 cases, failing before the fix) |
 | 28 | Review of L5 | Per-number code limits could be escaped by writing the number differently (`+91 …`, `0…`), letting someone flood a phone with SMS | The limit counted the raw text | `auth.e2e` "counts a number the same however it is written…" (applies to the partner and booking sign-ins) |
 
 ## Gate history

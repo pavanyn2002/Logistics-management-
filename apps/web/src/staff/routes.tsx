@@ -18,6 +18,7 @@ import { HelpDesk, TicketPage } from './HelpDesk';
 import { Dispatch } from './Dispatch';
 import { DriverTerms } from './DriverTerms';
 import { Fares } from './Fares';
+import { Hubs } from './Hubs';
 import { Invoices, Ledger, Settlements, TrialBalance } from './Finance';
 import { GigReport } from './GigReport';
 import { LaneRates } from './LaneRates';
@@ -103,6 +104,7 @@ export default function StaffApp() {
         <Route path="admin/api-clients" element={<Guard needs="apiClient.manage"><ApiClients /></Guard>} />
         <Route path="cities" element={<Cities />} />
         <Route path="cities/:id" element={<CityDetail />} />
+        <Route path="hubs" element={<Hubs />} />
         <Route path="account" element={<Account />} />
         <Route path="*" element={<NotFound />} />
       </Route>

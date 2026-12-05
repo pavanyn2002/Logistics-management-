@@ -35,6 +35,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/fares', text: 'Fares' },
       { to: '/vehicle-types', text: 'Vehicle catalogue' },
       { to: '/cities', text: 'Cities and zones' },
+      { to: '/hubs', text: 'Stores and hubs' },
     ],
   },
   {

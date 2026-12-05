@@ -5,6 +5,7 @@ import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsInt, IsOptiona
 import * as path from 'node:path';
 import type { Response } from 'express';
 import { AnyUser, Public, Roles } from '../common/auth';
+import { OptionalOnUpdate } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
@@ -13,21 +14,22 @@ import { AppConfig, CONFIG } from '../config';
 const TYPE_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
 
 class VehicleTypeFields {
-  @IsOptional() @IsString() @MinLength(2) @MaxLength(80) name?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(80000) payloadKg?: number;
+  @OptionalOnUpdate() @IsString() @MinLength(2) @MaxLength(80) name?: string;
+  @OptionalOnUpdate() @IsInt() @Min(1) @Max(80000) payloadKg?: number;
   /** null clears a size that was set (IsOptional lets null through). */
   @IsOptional() @IsInt() @Min(100) @Max(25000) bodyLengthMm?: number | null;
   @IsOptional() @IsInt() @Min(100) @Max(5000) bodyWidthMm?: number | null;
   @IsOptional() @IsInt() @Min(100) @Max(5000) bodyHeightMm?: number | null;
-  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsEnum(ServiceType, { each: true }) serviceTypes?: ServiceType[];
+  @OptionalOnUpdate() @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsEnum(ServiceType, { each: true }) serviceTypes?: ServiceType[];
   @IsOptional() @IsInt() @Min(0) @Max(100000) sortOrder?: number;
 }
 
 class CreateVehicleTypeDto extends VehicleTypeFields {
+  static readonly creating = true;
   @Matches(TYPE_CODE, { message: 'code must be 2–40 capital letters, digits or underscores, starting with a letter (e.g. EV_THREE_WHEELER)' }) code: string;
-  @IsString() @MinLength(2) @MaxLength(80) declare name: string;
-  @IsInt() @Min(1) @Max(80000) declare payloadKg: number;
-  @IsArray() @ArrayMinSize(1) @ArrayUnique() @IsEnum(ServiceType, { each: true }) declare serviceTypes: ServiceType[];
+  declare name: string;
+  declare payloadKg: number;
+  declare serviceTypes: ServiceType[];
 }
 
 class UpdateVehicleTypeDto extends VehicleTypeFields {

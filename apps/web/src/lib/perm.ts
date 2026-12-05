@@ -44,6 +44,7 @@ const RULES = {
   'fareRule.manage': ['ADMIN', 'FINANCE'],
   'earningRule.list': ['ADMIN', 'FINANCE', 'OPS'],
   'city.manage': ['ADMIN'],
+  'hub.manage': ['ADMIN', 'OPS'],
   'apiClient.manage': ['ADMIN'],
   'dispatch.view': ['ADMIN', 'OPS'],
   'deactivation.list': ['ADMIN', 'COMPLIANCE', 'OPS'],

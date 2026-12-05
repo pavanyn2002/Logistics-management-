@@ -181,6 +181,7 @@ model Party {
   settlements    Settlement[]
   invoices       Invoice[]
   apiClients     ApiClient[]
+  hubs           Hub[]
 
   @@index([phone])
   @@index([parentId])
@@ -310,6 +311,7 @@ model City {
   zones                Zone[]
   orders               Order[]
   fareRules            FareRule[]
+  hubs                 Hub[]
 }
 
 /// Where a city is served: a polygon, a list of PIN codes, or both (see src/domain/zones.ts).
@@ -326,8 +328,56 @@ model Zone {
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Hubs that deliver to this zone (PRD HUB-2).
+  hubs      Hub[]
 
   @@unique([cityId, name])
+  @@index([cityId, active])
+}
+
+enum HubKind {
+  STORE
+  WAREHOUSE
+  DARK_STORE
+  HUB
+}
+
+/// A store, warehouse or hub orders leave from (PRD HUB-1 to HUB-4, task L27). Owned by a customer: the client's own
+/// store is a customer party too. Added and closed, never deleted; orders copy its address when they are created.
+model Hub {
+  id           String   @id @default(uuid())
+  ownerId      String
+  owner        Party    @relation(fields: [ownerId], references: [id])
+  /// The merchant's own code for it (a Shopify location id, "WH-01"), unique per owner; orders name the hub by it.
+  code         String
+  name         String
+  kind         HubKind  @default(STORE)
+  addressLine  String
+  pincode      String
+  lat          Float
+  lng          Float
+  /// The city whose zones hold the hub's point; its own area is inside that city.
+  cityId       String
+  city         City     @relation(fields: [cityId], references: [id])
+  contactName  String?
+  contactPhone String?
+  /// { mon: [{ from: "09:00", to: "21:00" }], ... }; a day left out is closed (src/domain/hubs.ts).
+  openingHours Json
+  /// Closed days, YYYY-MM-DD.
+  holidays     String[] @default([])
+  /// Vehicle type codes that can load here; empty means any.
+  vehicleTypes String[] @default([])
+  /// The hub's own area: its zones and these PIN codes or prefixes. Neither means its whole city.
+  zones        Zone[]
+  pincodes     String[] @default([])
+  /// Where hubs' areas overlap, the lowest number serves first.
+  priority     Int      @default(100)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  orders       Order[]
+
+  @@unique([ownerId, code])
   @@index([cityId, active])
 }
 
@@ -552,6 +602,9 @@ model Order {
   notes               String?
   channel             OrderChannel        @default(CONSOLE)
   serviceType         ServiceType         @default(INTERCITY_FTL)
+  /// The hub the order ships from (PRD HUB-4); its pickup was copied from the hub when the order was created.
+  hubId               String?
+  hub                 Hub?                @relation(fields: [hubId], references: [id])
   /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
   cityId              String?
   city                City?               @relation(fields: [cityId], references: [id])
@@ -581,6 +634,7 @@ model Order {
   @@index([status])
   @@index([apiClientId, createdAt])
   @@index([cityId, createdAt])
+  @@index([hubId, createdAt])
 }
 
 // ---------- auto-dispatch (PRD DSP-2 to DSP-4; TRD 16.7) ----------

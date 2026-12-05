@@ -171,6 +171,8 @@ export type OrderStatus = 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'DELIVERED' | 'R
 export interface Order {
   id: string;
   orderNo: string;
+  /** The customer's hub the order ships from (PRD HUB-4); its pickup was taken from it. */
+  hub?: { id: string; code: string; name: string; kind: string } | null;
   /** Where the order came from: the console, the customer app, a marketplace. */
   channel?: string;
   /** INTERCITY_FTL, CITY_ON_DEMAND or CITY_SCHEDULED. */

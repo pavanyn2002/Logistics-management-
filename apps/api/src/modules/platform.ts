@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import { OrderChannel, OrderStatus, Prisma, Role, ServiceType } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import * as path from 'node:path';
 import type { Response } from 'express';
 import { generateApiKey } from '../common/api-keys';
@@ -15,7 +15,8 @@ import { orderIntakeRefusal, requestHash } from '../domain/channels';
 import { PINCODE, PlatformMilestone, milestoneFor } from '../domain/service-area';
 import { CitiesService, ServedCity } from './cities';
 import { FaresService, quoteView } from './fares';
-import { OrderFieldsDto, OrdersService } from './orders';
+import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
+import { NO_HUB, OrderFieldsDto, OrdersService, hubOrPickup } from './orders';
 import { SettingsService } from './settings';
 
 /** A client may hold a few live keys at once so it can rotate without downtime. */
@@ -57,7 +58,8 @@ class PodFileParam extends ExternalRefParam {
 }
 
 class ServiceabilityQuery {
-  @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode: string;
+  /** Not required on a quote that names a hub (QuoteRequestDto.hubCode); serviceability takes no hub code, so required there. */
+  @ValidateIf(NO_HUB) @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode: string;
   @Matches(PINCODE, { message: 'dropPincode must be a six-digit PIN code' }) dropPincode: string;
   /** Coordinates, when the platform has them, are matched against zone shapes before PIN codes. */
   @IsOptional() @Type(() => Number) @IsLatitude() pickupLat?: number;
@@ -69,6 +71,8 @@ class ServiceabilityQuery {
 }
 
 class QuoteRequestDto extends ServiceabilityQuery {
+  /** The storefront's own code of the hub the trip leaves from: the pickup is the hub's, as on the order (PRD HUB-4). */
+  @IsOptional() @Matches(HUB_CODE, { message: HUB_CODE_MESSAGE }) hubCode?: string | null;
   @Type(() => Number) @IsInt() @Min(1) @Max(80000) weightKg: number;
   /** Leave empty to get the smallest vehicle type that can carry the weight and has a price. */
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
@@ -87,6 +91,7 @@ const PLATFORM_ORDER_SELECT = {
   dropName: true, dropAddress: true, dropCity: true, dropState: true, dropPincode: true, dropLat: true, dropLng: true,
   material: true, weightKg: true, packages: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
   externalRequestHash: true, createdAt: true, updatedAt: true,
+  hub: { select: { code: true } },
   trips: {
     select: { tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, lrNumber: true, pickupCode: { select: { code: true } } },
     orderBy: { createdAt: 'desc' as const },
@@ -119,6 +124,8 @@ export interface PlatformOrderView {
   fareLines: unknown;
   quoteId: string | null;
   helpers: number;
+  /** The storefront's code of the hub the order ships from (PRD HUB-4), or null. */
+  hubCode: string | null;
   pickup: PlatformPlace;
   drop: PlatformPlace;
   material: string;
@@ -141,7 +148,7 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
   const trackingLive = t && t.status !== 'CANCELLED' && (!t.trackingExpiresAt || t.trackingExpiresAt > now);
   return {
     id: o.id, orderNo: o.orderNo, externalRef: o.externalRef, status: o.status, serviceType: o.serviceType, pricePaise: o.pricePaise,
-    pricing: o.pricing, fareLines: o.fareLines ?? null, quoteId: o.quoteId, helpers: o.helpers,
+    pricing: o.pricing, fareLines: o.fareLines ?? null, quoteId: o.quoteId, helpers: o.helpers, hubCode: o.hub?.code ?? null,
     pickup: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, state: o.pickupState, pincode: o.pickupPincode, lat: o.pickupLat, lng: o.pickupLng },
     drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, pincode: o.dropPincode, lat: o.dropLat, lng: o.dropLng },
     material: o.material, weightKg: o.weightKg, packages: o.packages, vehicleType: o.vehicleType,
@@ -228,6 +235,7 @@ export class PlatformOrdersService {
     private readonly settings: SettingsService,
     private readonly cities: CitiesService,
     private readonly fares: FaresService,
+    private readonly hubs: HubsService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -245,12 +253,16 @@ export class PlatformOrdersService {
    * offered for the service type that can carry the weight and has a price wins. Booking with its quoteId before it
    * expires keeps the price.
    */
-  async quote(client: ApiClientPrincipal, dto: QuoteRequestDto) {
-    const serviceType = await this.openChannel(dto.serviceType);
+  async quote(client: ApiClientPrincipal, sent: QuoteRequestDto) {
+    const serviceType = await this.openChannel(sent.serviceType);
     // Quotes are placed by city zones; an intercity booking is priced from the rate card when it is created.
     if (serviceType === ServiceType.INTERCITY_FTL) throw new DomainError('SAME_CITY_ONLY', 'Quotes are for same-city trips; book intercity orders directly, priced from your rate card');
+    const { dto, hub } = await this.fromHub(client, sent);
     const served = await this.resolve(dto);
     if (!served.ok) throw new DomainError('NOT_SERVICEABLE', served.message, 422);
+    if (hub && !(await this.hubs.serves(hub.id, { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng }))) {
+      throw new DomainError('HUB_DOES_NOT_SERVE', `The hub "${hub.code}" does not deliver to this drop: choose a hub that serves it (GET platform/hubs/lookup)`);
+    }
     const city = served.city;
     const { quote, vehicle, priced } = await this.fares.quote(
       {
@@ -261,7 +273,20 @@ export class PlatformOrdersService {
       dto.vehicleType,
       client.clientId,
     );
+    // Without a vehicle type the quote picks one; it must be one the hub can load, or the order would be refused.
+    if (hub) HubsService.mustLoad(hub, vehicle.code);
     return { ...quoteView(quote, vehicle, priced), city: city.name, cityCode: city.code, transitDays: transitDays(city, serviceType) };
+  }
+
+  /**
+   * A quote that names a hub takes its pickup from it, exactly as the order will (OrdersService.withHub), so the quote's
+   * terms match the order's. Returns a new request; the one sent is not changed.
+   */
+  private async fromHub(client: ApiClientPrincipal, dto: QuoteRequestDto) {
+    if (dto.hubCode == null) return { dto, hub: null };
+    hubOrPickup([dto.pickupPincode, dto.pickupLat, dto.pickupLng]);
+    const hub = await this.hubs.forOrder(client.customerId, dto.hubCode, dto.vehicleType);
+    return { dto: { ...dto, pickupPincode: hub.pincode, pickupLat: hub.lat, pickupLng: hub.lng }, hub };
   }
 
   /** Status history, oldest first: the order's creation, each trip status change, and its cancellation. */
