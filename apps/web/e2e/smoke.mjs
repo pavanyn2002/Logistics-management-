@@ -385,6 +385,13 @@ async function main() {
       await status(driver, 'sharing-indicator', 'off');
     });
 
+    // Before the driver's browser closes (the gate's first run opened it after; bug 269).
+    await step("the driver's route tab shows today's route, or says there is none", async () => {
+      await driver.goto(`${BASE}/route`);
+      await driver.getByTestId('tab-route').waitFor();
+      await driver.getByTestId('no-route').or(driver.getByTestId('driver-route')).first().waitFor();
+    });
+
     pages.delete('driver');
     await driverCtx.close();
 
@@ -547,12 +554,6 @@ async function main() {
       await staff.getByTestId('entry-rules-pack').click();
       await expectText(staff.getByTestId('entry-rule').first(), 'Heavy goods vehicles', 'Entry rules');
       await expectText(staff.getByTestId('entry-rule').first(), 'to verify', 'Entry rule to verify');
-    });
-
-    await step("the driver's route tab shows today's route, or says there is none", async () => {
-      await driver.goto(`${BASE}/route`);
-      await driver.getByTestId('tab-route').waitFor();
-      await driver.getByTestId('no-route').or(driver.getByTestId('driver-route')).first().waitFor();
     });
 
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
