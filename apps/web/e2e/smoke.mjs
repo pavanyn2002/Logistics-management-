@@ -521,6 +521,7 @@ async function main() {
       await add.getByRole('button', { name: /to the route/ }).click();
       await staff.getByTestId('route-stop').nth(1).waitFor();
       await expectText(staff.getByTestId('stop-status').first(), 'Planned', 'Stop status');
+      await expectText(staff.getByTestId('route-load'), 'kg on board', 'Route load');
       await staff.goto(orderUrl);
       await expectText(staff.getByTestId('order-route'), 'RUT/', 'Order route');
     });

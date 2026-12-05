@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blankRoute, editable, moveStop, routeBody, validateRoute, type RouteStop } from './routes';
+import { blankRoute, editable, moveStop, pickedKg, routeBody, takesOrders, validateRoute, type RouteStop } from './routes';
 
 describe('the new route form', () => {
   it('passes a complete route and trims what it sends', () => {
@@ -18,7 +18,7 @@ describe('the new route form', () => {
 });
 
 describe('moving stops', () => {
-  const stop = (id: string, orderId: string, kind: RouteStop['kind'], status: RouteStop['status'] = 'PENDING') => ({ id, kind, status, order: { id: orderId, orderNo: orderId, status: 'OPEN', parcels: null } });
+  const stop = (id: string, orderId: string, kind: RouteStop['kind'], status: RouteStop['status'] = 'PENDING') => ({ id, kind, status, order: { id: orderId, orderNo: orderId, status: 'OPEN', parcels: null, weightKg: 10 } });
   const stops = [stop('p1', 'o1', 'PICKUP'), stop('p2', 'o2', 'PICKUP'), stop('d1', 'o1', 'DROP'), stop('d2', 'o2', 'DROP')];
 
   it('swaps a stop with its neighbour', () => {
@@ -38,5 +38,27 @@ describe('moving stops', () => {
 
   it('lets staff change stops until the route is finished or cancelled', () => {
     expect(['PLANNED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].map((s) => editable(s as Parameters<typeof editable>[0]))).toEqual([true, true, true, false, false]);
+  });
+});
+
+describe('adding orders to a route', () => {
+  const now = new Date('2026-12-08T10:00:00Z');
+
+  it('takes orders while planned, and while assigned or on the road until the shift ends', () => {
+    const ends = (status: Parameters<typeof takesOrders>[0]['status'], endsAt: string) => takesOrders({ status, endsAt }, now);
+    expect(ends('PLANNED', '2026-12-08T09:00:00Z')).toBe(true);
+    expect(ends('ASSIGNED', '2026-12-08T12:00:00Z')).toBe(true);
+    expect(ends('IN_PROGRESS', '2026-12-08T10:00:01Z')).toBe(true);
+    expect(ends('IN_PROGRESS', '2026-12-08T10:00:00Z')).toBe(false);
+    expect(ends('ASSIGNED', '2026-12-08T09:00:00Z')).toBe(false);
+    expect(ends('COMPLETED', '2026-12-08T12:00:00Z')).toBe(false);
+    expect(ends('CANCELLED', '2026-12-08T12:00:00Z')).toBe(false);
+  });
+
+  it('adds up the weight of the ticked orders only', () => {
+    const items = [{ id: 'a', weightKg: 300 }, { id: 'b', weightKg: 200 }, { id: 'c', weightKg: 50 }];
+    expect(pickedKg(items, ['a', 'c'])).toBe(350);
+    expect(pickedKg(items, [])).toBe(0);
+    expect(pickedKg(items, ['gone'])).toBe(0);
   });
 });

@@ -13,6 +13,7 @@ import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../dom
 import { arrivalProblem } from '../domain/safeguards';
 import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, nextStatuses } from '../domain/trip-state';
 import { renderMessage } from '../messaging/templates';
+import { lockRoute, shareLeavingHire } from './route-hire';
 import { OtpService } from './auth';
 import { Notifier } from './notify';
 import { PushService } from './push';
@@ -427,22 +428,28 @@ export class TripsService {
       data.lrNumber = seriesNumber('LR', fy, await this.prisma.nextCounter(tx, `LR/${fy}`));
       data.lrIssuedAt = new Date();
     }
+    // A route trip's cancel changes the route's stops and hire: take the route's lock first, before the trip moves, so a
+    // planner adding orders or another cancel on the route waits rather than deadlocks or works on what is changing.
+    const onRoute = to === 'CANCELLED' ? (await tx.trip.findUniqueOrThrow({ where: { id: trip.id }, select: { routeId: true, hirePricePaise: true } })) : null;
+    if (onRoute?.routeId) await lockRoute(tx, onRoute.routeId);
     if (to === 'CANCELLED') data.trackingExpiresAt = new Date();
     await this.move(tx, trip, to, actorId, ev, data);
     if (to === 'LOADED') await tx.order.update({ where: { id: trip.orderId }, data: { status: 'IN_PROGRESS' } });
-    if (to === 'CANCELLED') await this.reopenOrder(tx, trip);
+    if (onRoute) await this.reopenOrder(tx, trip, onRoute, actorId);
   }
 
   /** A cancelled trip's order is open again, and off the route it was a stop of (PRD RTS-6: then it can go elsewhere). */
-  private async reopenOrder(tx: Tx, trip: Pick<Trip, 'id' | 'orderId'>) {
-    const { routeId } = await tx.trip.findUniqueOrThrow({ where: { id: trip.id }, select: { routeId: true } });
+  private async reopenOrder(tx: Tx, trip: Pick<Trip, 'id' | 'orderId'>, { routeId, hirePricePaise }: Pick<Trip, 'routeId' | 'hirePricePaise'>, actorId: string | null) {
     await tx.order.update({ where: { id: trip.orderId }, data: { status: 'OPEN', ...(routeId ? { routeId: null } : {}) } });
     if (!routeId) return;
     await tx.routeStop.deleteMany({ where: { routeId, orderId: trip.orderId } });
     // A route whose last order left has nothing more to do (bug 235).
     if ((await tx.routeStop.count({ where: { routeId } })) === 0) {
       await tx.route.updateMany({ where: { id: routeId, status: 'ASSIGNED' }, data: { status: 'CANCELLED', cancelNote: 'Every order was taken off the route' } });
+      return;
     }
+    const { orderNo } = await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { orderNo: true } });
+    await shareLeavingHire(tx, routeId, hirePricePaise, actorId, `${orderNo} left the route`);
   }
 
   /** Single place where a trip changes status. Fails if someone else moved it first. */

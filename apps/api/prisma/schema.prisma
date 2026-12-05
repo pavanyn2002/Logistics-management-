@@ -1898,31 +1898,34 @@ enum StopKind {
 /// keeps its own proof of delivery, arrival check and failed delivery. Stop and route progress are read from the trips
 /// (src/domain/routes.ts).
 model Route {
-  id          String      @id @default(uuid())
-  routeNo     String      @unique
-  hubId       String
-  hub         Hub         @relation(fields: [hubId], references: [id])
+  id             String      @id @default(uuid())
+  routeNo        String      @unique
+  hubId          String
+  hub            Hub         @relation(fields: [hubId], references: [id])
   /// Local date, YYYY-MM-DD.
-  date        String
+  date           String
   /// The shift, as instants (from the local date and times).
-  startsAt    DateTime
-  endsAt      DateTime
-  status      RouteStatus @default(PLANNED)
-  vehicleId   String?
-  vehicle     Vehicle?    @relation(fields: [vehicleId], references: [id])
-  driverId    String?
-  driver      Party?      @relation("RouteDriver", fields: [driverId], references: [id])
+  startsAt       DateTime
+  endsAt         DateTime
+  status         RouteStatus @default(PLANNED)
+  vehicleId      String?
+  vehicle        Vehicle?    @relation(fields: [vehicleId], references: [id])
+  driverId       String?
+  driver         Party?      @relation("RouteDriver", fields: [driverId], references: [id])
   /// The vehicle's owner, paid for its trips.
-  supplierId  String?
-  supplier    Party?      @relation("RouteSupplier", fields: [supplierId], references: [id])
-  note        String?
-  cancelNote  String?
-  createdById String
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  stops       RouteStop[]
-  orders      Order[]
-  trips       Trip[]
+  supplierId     String?
+  /// A fixed hire for the whole route, split over its orders' trips; it stays the same when an order leaves (the
+  /// unsettled trips share it again) and grows by an added order's hire. Null: each trip is paid on its own.
+  hirePricePaise Int?
+  supplier       Party?      @relation("RouteSupplier", fields: [supplierId], references: [id])
+  note           String?
+  cancelNote     String?
+  createdById    String
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  stops          RouteStop[]
+  orders         Order[]
+  trips          Trip[]
 
   @@index([hubId, date])
   @@index([driverId, status])

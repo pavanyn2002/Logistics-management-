@@ -163,3 +163,16 @@ export function splitPaise(total: number, n: number): number[] {
   const rest = total - base * n;
   return Array.from({ length: n }, (_v, i) => base + (i < rest ? 1 : 0));
 }
+
+/**
+ * Shares an amount out over existing amounts, in whole paise (the first get the odd paise): each keeps what it had and
+ * gains its share, so a trip priced by a rule or changed by hand keeps its difference. Unchanged when there are none.
+ */
+export function shareOutPaise(amount: number, amounts: readonly number[]): number[] {
+  if (amounts.length === 0) return [];
+  const shares = splitPaise(amount, amounts.length);
+  return amounts.map((a, i) => a + shares[i]);
+}
+
+/** The sum of amounts in paise. */
+export const sumPaise = (amounts: readonly number[]): number => amounts.reduce((sum, a) => sum + a, 0);

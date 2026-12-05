@@ -28,6 +28,26 @@ export interface RouteAssignment {
 /** Leaves out a route's own trips (a null routeId must be kept explicitly: `not` alone drops it in SQL). */
 const notOn = (route?: RouteAssignment): Prisma.TripWhereInput => (route ? { OR: [{ routeId: null }, { routeId: { not: route.id } }] } : {});
 
+/**
+ * Trips that keep a vehicle or driver from work between `start` and `end` (PRD RTS-6). A trip under way always holds
+ * them, until its proof is handed over. A route's trip not yet started holds them only in its route's shift, or once
+ * any of the route's stops has started (the van is out on that route): a driver with tomorrow's route is free today, as
+ * fleets plan drivers by shift. A single trip not yet started holds them from assignment for other single trips, as
+ * before; set against a route (`route` given) it holds them in its planned time only, so a morning route and an
+ * evening trip can share a driver either way round.
+ */
+export function busyIn(start: Date, end: Date, route?: RouteAssignment): Prisma.TripWhereInput {
+  const overlaps = { startsAt: { lt: end }, endsAt: { gt: start } };
+  const single: Prisma.TripWhereInput = route ? { routeId: null, plannedStartAt: { lt: end }, plannedEndAt: { gt: start } } : { routeId: null };
+  return {
+    status: { in: BUSY },
+    AND: [
+      notOn(route),
+      { OR: [{ status: { not: 'ASSIGNED' } }, single, { route: overlaps }, { route: { trips: { some: { status: { notIn: ['ASSIGNED', 'CANCELLED'] } } } } }] },
+    ],
+  };
+}
+
 export class AssignDto {
   @IsUUID() vehicleId: string;
   @IsUUID() driverId: string;
@@ -102,7 +122,7 @@ export class SourcingService {
     const tripEnd = this.plannedEnd(order);
     const [vehicles, rules] = await Promise.all([
       this.prisma.vehicle.findMany({
-        where: { vehicleType: order.vehicleType, status: 'ACTIVE', trips: { none: { status: { in: BUSY } } } },
+        where: { vehicleType: order.vehicleType, status: 'ACTIVE', trips: { none: busyIn(order.reportingAt, tripEnd) } },
         include: { documents: true, owner: { select: { id: true, name: true, phone: true, roles: true, status: true } } },
         // Stable order, least recently used first, so the same vehicles are not always offered work.
         orderBy: [{ updatedAt: 'asc' }, { regNo: 'asc' }],
@@ -116,7 +136,7 @@ export class SourcingService {
       where: {
         roles: { has: 'DRIVER' }, status: 'ACTIVE',
         OR: [{ id: { in: ownerIds } }, { parentId: { in: ownerIds } }],
-        driverTrips: { none: { status: { in: BUSY } } },
+        driverTrips: { none: busyIn(order.reportingAt, tripEnd) },
       },
       select: { id: true, name: true, phone: true, parentId: true },
     });
@@ -160,13 +180,17 @@ export class SourcingService {
       for (const key of [dto.vehicleId, dto.driverId].sort()) {
         await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
       }
+      const plannedEndAt = this.plannedEnd(order, dto.plannedEndAt);
+      if (plannedEndAt <= order.reportingAt) throw new DomainError('BAD_DATES', 'Planned end must be after the reporting time', 400);
+      const busy = busyIn(route?.startsAt ?? order.reportingAt, plannedEndAt, route);
       const [vehicle, vehicleBusy, driverBusy] = await Promise.all([
         db.vehicle.findUnique({ where: { id: dto.vehicleId } }),
-        db.trip.findFirst({ where: { vehicleId: dto.vehicleId, status: { in: BUSY }, ...notOn(route) }, select: { tripNo: true } }),
-        db.trip.findFirst({ where: { driverId: dto.driverId, status: { in: BUSY }, ...notOn(route) }, select: { tripNo: true } }),
+        db.trip.findFirst({ where: { vehicleId: dto.vehicleId, ...busy }, select: { tripNo: true } }),
+        db.trip.findFirst({ where: { driverId: dto.driverId, ...busy }, select: { tripNo: true } }),
       ]);
       if (!vehicle) throw notFound('Vehicle');
-      if (vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
+      // A route's vehicle is chosen by the load it carries (checked by the routes module), not by each order's type.
+      if (!route && vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
       if (vehicleBusy) throw new DomainError('VEHICLE_BUSY', `Vehicle is already on trip ${vehicleBusy.tripNo}`, 409);
       if (driverBusy) throw new DomainError('DRIVER_BUSY', `Driver is already on trip ${driverBusy.tripNo}`, 409);
       if (order.paymentMode === 'CASH') {
@@ -175,9 +199,6 @@ export class SourcingService {
         const limit = settings.cash.driverCashLimitPaise;
         if (held >= limit) throw new DomainError('CASH_LIMIT', `This driver holds ${held} paise in cash, at or over the limit of ${limit}; take a deposit before giving them a cash order`);
       }
-
-      const plannedEndAt = this.plannedEnd(order, dto.plannedEndAt);
-      if (plannedEndAt <= order.reportingAt) throw new DomainError('BAD_DATES', 'Planned end must be after the reporting time', 400);
 
       const results = await this.evaluate(db, order, dto.vehicleId, dto.driverId, plannedEndAt);
       const passes = gatePasses(results);

@@ -15,7 +15,7 @@ export interface RouteStop {
   kind: StopKind;
   status: StopStatus;
   plannedAt: string | null;
-  order: { id: string; orderNo: string; status: string; parcels: number | null; consigneePhone?: string | null };
+  order: { id: string; orderNo: string; status: string; parcels: number | null; weightKg: number; consigneePhone?: string | null };
   trip: { id: string; tripNo: string; status: TripStatus } | null;
   place: { name: string; address: string; city: string; pincode: string | null; lat: number | null; lng: number | null };
   window: { from: string | null; to: string | null };
@@ -32,12 +32,22 @@ export interface RouteView {
   endsAt: string;
   status: RouteStatus;
   hub: { id: string; code: string; name: string; addressLine: string };
-  vehicle: { id: string; regNo: string; vehicleType: string } | null;
+  vehicle: { id: string; regNo: string; vehicleType: string; payloadKg: number } | null;
   driver: { id: string; name: string } | null;
   note: string | null;
   cancelNote: string | null;
   orders: number;
+  /** Everything it carries, and the most on board at once in the stop order. */
+  load: { totalKg: number; peakKg: number };
+  /** The fixed hire for the whole route (staff only); null when each trip is paid by the earning rule. */
+  hirePricePaise?: number | null;
   stops: RouteStop[];
+}
+
+/** A vehicle free in the route's shift that carries its heaviest moment (GET /routes/:id/vehicles). */
+export interface RouteVehicle {
+  vehicle: { id: string; regNo: string; vehicleType: string; payloadKg: number; owner: { id: string; name: string } };
+  drivers: { id: string; name: string }[];
 }
 
 /** An open order a route could take. */
@@ -47,6 +57,7 @@ export interface RouteCandidate {
   vehicleType: string;
   reportingAt: string;
   packages: number | null;
+  weightKg: number;
   dropName: string;
   dropCity: string;
   dropPincode: string | null;
@@ -115,3 +126,16 @@ export function moveStop(stops: readonly Pick<RouteStop, 'id' | 'kind' | 'status
 
 /** Whether staff can still change the route's stops. */
 export const editable = (status: RouteStatus): boolean => status === 'PLANNED' || status === 'ASSIGNED' || status === 'IN_PROGRESS';
+
+/**
+ * Whether the route still takes orders: a planned one does, and an assigned or running one does until its shift ends,
+ * each order going to its driver at once (PRD RTS-5).
+ */
+export function takesOrders(r: Pick<RouteView, 'status' | 'endsAt'>, now: Date): boolean {
+  if (r.status === 'PLANNED') return true;
+  return (r.status === 'ASSIGNED' || r.status === 'IN_PROGRESS') && new Date(r.endsAt).getTime() > now.getTime();
+}
+
+/** The weight of the ticked orders, to set against what the vehicle has left. */
+export const pickedKg = (items: readonly Pick<RouteCandidate, 'id' | 'weightKg'>[], picked: readonly string[]): number =>
+  items.filter((o) => picked.includes(o.id)).reduce((kg, o) => kg + o.weightKg, 0);

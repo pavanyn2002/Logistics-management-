@@ -5,14 +5,14 @@ import { useUser } from '../auth';
 import { api } from '../lib/api';
 import { fmtDateTime, fmtTime, label, toDateInput } from '../lib/format';
 import type { Hub } from '../lib/hubs';
-import { parseRupees, rupeesError } from '../lib/money';
+import { formatPaise, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
 import {
-  ROUTE_STATUS_TEXT, STOP_KIND_TEXT, STOP_STATUS_TEXT, blankRoute, editable, moveStop, routeBody, validateRoute,
-  type RouteCandidate, type RouteForm, type RouteStop, type RouteView,
+  ROUTE_STATUS_TEXT, STOP_KIND_TEXT, STOP_STATUS_TEXT, blankRoute, editable, moveStop, pickedKg, routeBody, takesOrders, validateRoute,
+  type RouteCandidate, type RouteForm, type RouteStop, type RouteVehicle, type RouteView,
 } from '../lib/routes';
 import { slotLabel } from '../lib/slots';
-import type { EligibleVehicle, Page } from '../lib/types';
+import type { Page } from '../lib/types';
 import {
   ActionButton, Badge, Button, Card, CheckField, ConfirmButton, Empty, ErrorBanner, Info, PageHeader, QueryView, SelectField, Table, TextField,
   useAction, useForm,
@@ -202,12 +202,26 @@ function Stops({ route, canEdit }: { route: RouteView; canEdit: boolean }) {
 
 function AddOrders({ route }: { route: RouteView }) {
   const [picked, setPicked] = useState<string[]>([]);
+  const [hire, setHire] = useState('');
   const candidates = useQuery({ queryKey: ['route-candidates', route.id], queryFn: () => api.get<{ items: RouteCandidate[] }>(`/routes/${route.id}/candidates`) });
   // Only orders still listed: one taken elsewhere since it was ticked drops out of the list and of the request.
   const live = picked.filter((id) => candidates.data?.items.some((o) => o.id === id));
-  const add = useAction(() => api.post(`/routes/${route.id}/orders`, { orderIds: live }), { success: `${live.length} added`, onSuccess: () => setPicked([]) });
+  // On an assigned route each added order goes to the driver at once, so its hire is set here (or by the earning rule).
+  const assigned = route.status !== 'PLANNED';
+  const hireError = assigned ? rupeesError(hire, { required: false }) : null;
+  const kg = pickedKg(candidates.data?.items ?? [], live);
+  const add = useAction(
+    () => api.post(`/routes/${route.id}/orders`, { orderIds: live, ...(assigned && hire.trim() ? { hirePricePaise: parseRupees(hire) } : {}) }),
+    {
+      success: assigned ? `${live.length} added and sent to ${route.driver?.name ?? 'the driver'}` : `${live.length} added`,
+      onSuccess: () => {
+        setPicked([]);
+        setHire('');
+      },
+    },
+  );
   return (
-    <Card title="Add orders" testId="route-add-orders">
+    <Card title={assigned ? 'Add orders to the running route' : 'Add orders'} testId="route-add-orders">
       <QueryView query={candidates} empty="No open orders from this hub, or from no hub, are waiting for a vehicle.">
         {(data) => (
           <div className="stack">
@@ -219,6 +233,7 @@ function AddOrders({ route }: { route: RouteView }) {
                   <th>Customer</th>
                   <th>Drop</th>
                   <th>Slot or reporting</th>
+                  <th>Weight</th>
                   <th>Vehicle</th>
                 </tr>
               </thead>
@@ -237,14 +252,27 @@ function AddOrders({ route }: { route: RouteView }) {
                       {o.dropName}, {o.dropCity} {o.dropPincode ?? ''}
                     </td>
                     <td className="small">{o.slot ? slotLabel(o.slot) : fmtDateTime(o.reportingAt)}</td>
+                    <td>{o.weightKg} kg</td>
                     <td>{label(o.vehicleType)}</td>
                   </tr>
                 ))}
               </tbody>
             </Table>
+            {assigned && (
+              <>
+                <p className="hint">
+                  Each order is given to the driver at once, picked up after the stops already planned. The route is refused if the vehicle would carry more than {route.vehicle?.payloadKg ?? '?'} kg at once.
+                  {live.length > 0 && ` Ticked: ${kg} kg.`}
+                </p>
+                <TextField
+                  label="Hire for the added orders (₹)" inputMode="decimal" value={hire} onChange={(e) => setHire(e.target.value)} error={hireError ?? undefined}
+                  hint={route.hirePricePaise != null ? 'Added to the route hire and split over these orders.' : 'Split over these orders. Leave empty to pay each by the driver earning rule.'}
+                />
+              </>
+            )}
             <ErrorBanner error={add.error} />
             <div className="form-actions">
-              <Button className="btn btn-primary" pending={add.pending} disabled={live.length === 0} onClick={() => add.run()}>
+              <Button className="btn btn-primary" pending={add.pending} disabled={live.length === 0 || !!hireError} onClick={() => add.run()}>
                 Add {live.length || ''} to the route
               </Button>
             </div>
@@ -258,16 +286,16 @@ function AddOrders({ route }: { route: RouteView }) {
 function AssignRoute({ route }: { route: RouteView }) {
   const user = useUser();
   const canOverride = can(user.role, 'order.override');
-  const firstOrder = route.stops[0]?.order.id;
-  const vehicles = useQuery({ queryKey: ['eligible-vehicles', firstOrder], queryFn: () => api.get<EligibleVehicle[]>(`/orders/${firstOrder}/eligible-vehicles`), enabled: !!firstOrder });
+  // Vehicles free in the shift that carry the route's heaviest moment, smallest first (any body type).
+  const vehicles = useQuery({ queryKey: ['route-vehicles', route.id, route.load.peakKg], queryFn: () => api.get<{ peakKg: number; items: RouteVehicle[] }>(`/routes/${route.id}/vehicles`) });
   const form = useForm({ vehicleId: '', driverId: '', hire: '', overrideReason: '' }, (v) => ({
     ...(v.vehicleId ? {} : { vehicleId: 'Choose a vehicle' }),
     ...(v.driverId ? {} : { driverId: 'Choose a driver' }),
-    ...(rupeesError(v.hire) ? { hire: rupeesError(v.hire)! } : {}),
+    ...(rupeesError(v.hire, { required: false }) ? { hire: rupeesError(v.hire, { required: false })! } : {}),
     ...(v.overrideReason.trim() && v.overrideReason.trim().length < 10 ? { overrideReason: 'At least 10 characters' } : {}),
   }));
   const v = form.values;
-  const chosen = vehicles.data?.find((x) => x.vehicle.id === v.vehicleId);
+  const chosen = vehicles.data?.items.find((x) => x.vehicle.id === v.vehicleId);
   const assign = useAction(
     () => api.post<RouteView>(`/routes/${route.id}/assign`, {
       vehicleId: v.vehicleId, driverId: v.driverId,
@@ -279,11 +307,13 @@ function AssignRoute({ route }: { route: RouteView }) {
   return (
     <Card title="Assign the route" testId="route-assign">
       <form noValidate onSubmit={form.submit(() => assign.run())} className="stack">
-        <p className="hint">Every order gets its own trip with this vehicle and driver, or none does if one fails a check.</p>
+        <p className="hint">
+          Every order gets its own trip with this vehicle and driver, or none does if one fails a check. The vehicle must carry {route.load.peakKg} kg at once, the most on board in this stop order; the vehicle and driver are held only during the shift.
+        </p>
         <div className="form-grid form-grid-3">
           <SelectField
-            label="Vehicle" required placeholder="Choose a free vehicle"
-            options={(vehicles.data ?? []).map((x) => ({ value: x.vehicle.id, label: `${x.vehicle.regNo} · ${x.vehicle.owner.name}${x.dispatchable ? '' : ' (has compliance issues)'}` }))}
+            label="Vehicle" required placeholder={vehicles.data && vehicles.data.items.length === 0 ? 'No free vehicle carries this load' : 'Choose a free vehicle'}
+            options={(vehicles.data?.items ?? []).map((x) => ({ value: x.vehicle.id, label: `${x.vehicle.regNo} · ${label(x.vehicle.vehicleType)}, ${x.vehicle.payloadKg} kg · ${x.vehicle.owner.name}` }))}
             value={v.vehicleId}
             onChange={(e) => {
               form.set('vehicleId', e.target.value);
@@ -336,8 +366,12 @@ export function RouteDetail() {
                   <Badge code={r.status} text={ROUTE_STATUS_TEXT[r.status]} />
                 </Info>
                 <Info label="Orders">{r.orders}</Info>
-                <Info label="Vehicle">{r.vehicle?.regNo ?? '—'}</Info>
+                <Info label="Load" testId="route-load">
+                  {r.load.totalKg} kg, at most {r.load.peakKg} kg on board{r.vehicle ? ` of ${r.vehicle.payloadKg} kg` : ''}
+                </Info>
+                <Info label="Vehicle">{r.vehicle ? `${r.vehicle.regNo} · ${label(r.vehicle.vehicleType)}` : '—'}</Info>
                 <Info label="Driver">{r.driver?.name ?? '—'}</Info>
+                {r.hirePricePaise != null && <Info label="Route hire">{formatPaise(r.hirePricePaise)}</Info>}
                 <Info label="Starts and ends at">{r.hub.addressLine}</Info>
                 {r.note && <Info label="Note">{r.note}</Info>}
                 {r.cancelNote && <Info label="Cancelled because">{r.cancelNote}</Info>}
@@ -346,7 +380,7 @@ export function RouteDetail() {
             <Card title="Stops" testId="route-stops">
               <Stops route={r} canEdit={canEdit} />
             </Card>
-            {canEdit && r.status === 'PLANNED' && <AddOrders route={r} />}
+            {canEdit && takesOrders(r, new Date()) && <AddOrders route={r} />}
             {r.status === 'PLANNED' && r.stops.length > 0 && can(user.role, 'order.assign') && <AssignRoute route={r} />}
             {r.status === 'ASSIGNED' && canEdit && (
               <p className="hint">

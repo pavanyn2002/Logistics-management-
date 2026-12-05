@@ -99,3 +99,23 @@ export function stopOrderProblem(current: readonly OrderedStop[], proposed: read
   return null;
 }
 
+/**
+ * The most the vehicle carries at once, walking the stops in order: an order's weight goes on at its pickup and comes
+ * off at its drop (a van loaded at its hub carries everything at first; one that picks up on the way, less). Checked
+ * against the vehicle's payload when the route is assigned or an order is added to it (PRD RTS-4 capacity).
+ */
+export function peakLoadKg(stops: readonly { kind: StopKind; orderId: string; weightKg: number }[]): number {
+  let load = 0;
+  let peak = 0;
+  const onBoard = new Set<string>();
+  for (const s of stops) {
+    if (s.kind === 'PICKUP' && !onBoard.has(s.orderId)) {
+      onBoard.add(s.orderId);
+      load += s.weightKg;
+      peak = Math.max(peak, load);
+    } else if (s.kind === 'DROP' && onBoard.delete(s.orderId)) {
+      load -= s.weightKg;
+    }
+  }
+  return peak;
+}

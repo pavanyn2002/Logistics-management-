@@ -1,6 +1,6 @@
 import type { TripStatus } from '@prisma/client';
-import { splitPaise } from './money';
-import { OrderedStop, routeStatus, shiftOf, stopOrderProblem, stopStatus } from './routes';
+import { shareOutPaise, splitPaise } from './money';
+import { OrderedStop, peakLoadKg, routeStatus, shiftOf, stopOrderProblem, stopStatus } from './routes';
 
 const trip = (status: TripStatus, returnToSender = false) => ({ status, returnToSender });
 
@@ -93,5 +93,33 @@ describe('splitting a route hire over its orders', () => {
   it('refuses nothing to split into, or a fraction', () => {
     expect(() => splitPaise(100, 0)).toThrow(RangeError);
     expect(() => splitPaise(10.5, 2)).toThrow(RangeError);
+  });
+});
+
+describe('the load a route puts on its vehicle', () => {
+  const st = (kind: 'PICKUP' | 'DROP', orderId: string, weightKg: number) => ({ kind, orderId, weightKg });
+
+  it('is everything at once for a van loaded at its hub', () => {
+    expect(peakLoadKg([st('PICKUP', 'a', 40), st('PICKUP', 'b', 60), st('DROP', 'a', 40), st('DROP', 'b', 60)])).toBe(100);
+  });
+
+  it('is the heaviest moment for a van that picks up on the way', () => {
+    expect(peakLoadKg([st('PICKUP', 'a', 40), st('DROP', 'a', 40), st('PICKUP', 'b', 60), st('DROP', 'b', 60)])).toBe(60);
+    expect(peakLoadKg([st('PICKUP', 'a', 40), st('PICKUP', 'b', 60), st('DROP', 'a', 40), st('PICKUP', 'c', 30), st('DROP', 'b', 60), st('DROP', 'c', 30)])).toBe(100);
+    expect(peakLoadKg([])).toBe(0);
+  });
+});
+
+describe('keeping a fixed route hire whole', () => {
+  it('shares the leaving trip hire out over the trips left, keeping their differences', () => {
+    expect(shareOutPaise(33_334, [33_333, 33_333])).toEqual([50_000, 50_000]);
+    expect(shareOutPaise(10_000, [20_000, 45_000, 30_000])).toEqual([23_334, 48_333, 33_333]);
+    const before = [33_334, 33_333, 33_333];
+    expect(shareOutPaise(before[1], [before[0], before[2]]).reduce((a, b) => a + b, 0)).toBe(100_000);
+  });
+
+  it('gives nothing out when no trip is left, and leaves amounts as they are for a zero share', () => {
+    expect(shareOutPaise(500, [])).toEqual([]);
+    expect(shareOutPaise(0, [100, 200])).toEqual([100, 200]);
   });
 });

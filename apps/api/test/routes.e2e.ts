@@ -121,9 +121,10 @@ describe('routes and stops', () => {
       const [o1, o2] = [await hubOrder(), await hubOrder(KORAMANGALA)];
       const res = (await add(r.id, [o1.id, o2.id]).expect(200)).body as RouteView;
       expect(res.orders).toBe(2);
-      expect(res.stops.map((s) => [s.seq, s.kind, s.order.id, s.status])).toEqual([[1, 'PICKUP', o1.id, 'PLANNED'], [2, 'DROP', o1.id, 'PLANNED'], [3, 'PICKUP', o2.id, 'PLANNED'], [4, 'DROP', o2.id, 'PLANNED']]);
+      // Both ship from the hub: the van loads them at the start, then drops them in turn.
+      expect(res.stops.map((s) => [s.seq, s.kind, s.order.id, s.status])).toEqual([[1, 'PICKUP', o1.id, 'PLANNED'], [2, 'PICKUP', o2.id, 'PLANNED'], [3, 'DROP', o1.id, 'PLANNED'], [4, 'DROP', o2.id, 'PLANNED']]);
       expect(res.stops[0].place).toMatchObject({ lat: JAYANAGAR.lat });
-      expect(res.stops[1]).toMatchObject({ place: { lat: BTM.lat }, order: { parcels: 2 } });
+      expect(res.stops[2]).toMatchObject({ place: { lat: BTM.lat }, order: { parcels: 2 } });
 
       expect((await add(r.id, [o1.id]).expect(409)).body.code).toBe('ALREADY_ON_ROUTE');
       const other = await route();
@@ -215,13 +216,6 @@ describe('routes and stops', () => {
       expect(results.map((x) => x.status).sort()).toEqual([200, 409]);
     });
 
-    it('keeps orders needing different vehicle types off one route', async () => {
-      const r = await route();
-      await add(r.id, [(await hubOrder()).id]).expect(200);
-      const small = await hubOrder(BTM, { vehicleType: 'TATA_ACE' });
-      expect((await add(r.id, [small.id]).expect(409)).body.code).toBe('MIXED_VEHICLE_TYPES');
-      expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: small.id } })).routeId).toBeNull();
-    });
 
     it('stops a driver search that was running when its order was put on a route', async () => {
       const r = await route();
@@ -238,7 +232,7 @@ describe('routes and stops', () => {
       const r = await route();
       const [o1, o2] = [await hubOrder(), await hubOrder(KORAMANGALA)];
       const planned = (await add(r.id, [o1.id, o2.id]).expect(200)).body as RouteView;
-      const [p1, d1, p2, d2] = planned.stops.map((s) => s.id);
+      const [p1, p2, d1, d2] = planned.stops.map((s) => s.id);
       const moved = (await A().put(`/routes/${r.id}/stops`, { stopIds: [p1, p2, d2, d1] }).expect(200)).body as RouteView;
       expect(moved.stops.map((s) => s.id)).toEqual([p1, p2, d2, d1]);
       expect(moved.stops.map((s) => s.seq)).toEqual([1, 2, 3, 4]);
@@ -275,7 +269,7 @@ describe('routes and stops', () => {
       const sms = ctx.notifier.sent.length;
       const res = (await A().post(`/routes/${r.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 1001_01 }).expect(200)).body as RouteView;
       expect(res).toMatchObject({ status: 'ASSIGNED', vehicle: { id: vehicle.id }, driver: { id: owner.id } });
-      expect(statuses(res)).toEqual([`PICKUP:${o1.orderNo}:PENDING`, `DROP:${o1.orderNo}:PENDING`, `PICKUP:${o2.orderNo}:PENDING`, `DROP:${o2.orderNo}:PENDING`]);
+      expect(statuses(res)).toEqual([`PICKUP:${o1.orderNo}:PENDING`, `PICKUP:${o2.orderNo}:PENDING`, `DROP:${o1.orderNo}:PENDING`, `DROP:${o2.orderNo}:PENDING`]);
       const trips = await ctx.prisma.trip.findMany({ where: { routeId: r.id }, orderBy: { tripNo: 'asc' } });
       expect(trips.map((t) => [t.orderId, t.vehicleId, t.driverId, t.supplierId, t.status])).toEqual([[o1.id, vehicle.id, owner.id, owner.id, 'ASSIGNED'], [o2.id, vehicle.id, owner.id, owner.id, 'ASSIGNED']]);
       // The hire is split in whole paise; each trip plans for the route's shift.
@@ -287,7 +281,8 @@ describe('routes and stops', () => {
       expect(toDriver[0].message).toContain(`Route ${r.routeNo}: 2 deliveries from Jayanagar store`);
 
       await A().post(`/routes/${r.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id }).expect(409);
-      await add(r.id, [late.id]).expect(409);
+      // Added to the assigned route, the late order is still refused for the same reason, by its number.
+      expect((await add(r.id, [late.id]).expect(400)).body).toMatchObject({ code: 'BAD_DATES', message: expect.stringContaining(late.orderNo) });
       // The route's trips make its driver and vehicle busy for anything else.
       const single = await world.order(merchant.id);
       expect((await A().post(`/orders/${single.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 500_00 }).expect(409)).body.code).toBe('VEHICLE_BUSY');
@@ -347,7 +342,7 @@ describe('routes and stops', () => {
 
         await D.post(`/trips/${t2}/transition`, { to: 'AT_DROP', ...fix(near(KORAMANGALA)) }).expect(201);
         let now = (await A().get(`/routes/${r.id}`).expect(200)).body as RouteView;
-        expect(statuses(now)).toEqual([`PICKUP:${o1.orderNo}:DONE`, `DROP:${o1.orderNo}:DONE`, `PICKUP:${o2.orderNo}:DONE`, `DROP:${o2.orderNo}:ARRIVED`]);
+        expect(statuses(now)).toEqual([`PICKUP:${o1.orderNo}:DONE`, `PICKUP:${o2.orderNo}:DONE`, `DROP:${o1.orderNo}:DONE`, `DROP:${o2.orderNo}:ARRIVED`]);
         // The receiver is not there: the goods go back to the hub, and the delivered stop is untouched.
         await A().post(`/trips/${t2}/delivery-failed`, { action: 'RETURN', note: 'Receiver absent' }).expect(201);
         now = (await A().get(`/routes/${r.id}`).expect(200)).body;
@@ -373,6 +368,131 @@ describe('routes and stops', () => {
       const other = await world.ownerDriver();
       await ctx.api(await ctx.tokenForParty(other.id)).get(`/routes/${r.id}`).expect(404);
       expect(owner.id).toBeDefined();
+    });
+  });
+
+  describe('running routes as fleets do', () => {
+    it('keeps a driver busy only in their route shift, or once their route is under way', async () => {
+      const owner = await world.ownerDriver();
+      const vehicle = await world.vehicle(owner.id);
+      const later = await route({ date: day(10), from: '08:00', to: '12:00' });
+      await add(later.id, [(await hubOrder(BTM, { reportingAt: inDays(9) })).id]).expect(200);
+      const assigned = (await A().post(`/routes/${later.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 500_00 }).expect(200)).body as RouteView;
+      // Free before then: a single trip this week, and the eligible list says so.
+      const single = await world.order(merchant.id);
+      const eligible = (await A().get(`/orders/${single.id}/eligible-vehicles`).expect(200)).body as { vehicle: { id: string }; drivers: { id: string }[] }[];
+      expect(eligible.find((e) => e.vehicle.id === vehicle.id)?.drivers.map((d) => d.id)).toEqual([owner.id]);
+      await A().post(`/orders/${single.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 500_00 }).expect(201);
+      // That trip is under way only once it starts; a second route the same afternoon is fine, an overlapping one is not.
+      await A().post(`/trips/${(await ctx.prisma.trip.findFirstOrThrow({ where: { orderId: single.id } })).id}/transition`, { to: 'CANCELLED', note: 'Customer moved the date' }).expect(201);
+      const afternoon = await route({ date: day(10), from: '13:00', to: '18:00' });
+      await add(afternoon.id, [(await hubOrder(BTM, { reportingAt: inDays(9) })).id]).expect(200);
+      await A().post(`/routes/${afternoon.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 500_00 }).expect(200);
+      const clash = await route({ date: day(10), from: '11:00', to: '14:00' });
+      await add(clash.id, [(await hubOrder(BTM, { reportingAt: inDays(9) })).id]).expect(200);
+      expect((await A().post(`/routes/${clash.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 500_00 }).expect(409)).body.code).toMatch(/^(VEHICLE|DRIVER)_BUSY$/);
+      // Once the driver starts a route it holds them whatever the clock says.
+      const D = ctx.api(await ctx.tokenForParty(owner.id));
+      await D.post(`/trips/${assigned.stops[1].trip!.id}/transition`, { to: 'AT_PICKUP' }).expect(201);
+      const another = await world.order(merchant.id);
+      expect((await A().post(`/orders/${another.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 500_00 }).expect(409)).body.code).toBe('VEHICLE_BUSY');
+    });
+
+    it('takes orders booked for different vehicles on one route, and fits the load to the vehicle', async () => {
+      const r = await route();
+      const [big, small] = [await hubOrder(BTM, { weightKg: 300 }), await hubOrder(KORAMANGALA, { vehicleType: 'TATA_ACE', weightKg: 200 })];
+      const planned = (await add(r.id, [big.id, small.id]).expect(200)).body;
+      expect(planned.load).toEqual({ totalKg: 500, peakKg: 500 });
+      const owner = await world.ownerDriver();
+      const tiny = await world.vehicle(owner.id, { over: { payloadKg: 400 } });
+      const fits = await world.vehicle(owner.id, { over: { payloadKg: 600 } });
+      const offered = (await A().get(`/routes/${r.id}/vehicles`).expect(200)).body as { peakKg: number; items: { vehicle: { id: string }; drivers: { id: string }[] }[] };
+      expect(offered.peakKg).toBe(500);
+      expect(offered.items.map((i) => i.vehicle.id)).toContain(fits.id);
+      expect(offered.items.map((i) => i.vehicle.id)).not.toContain(tiny.id);
+      expect(offered.items.find((i) => i.vehicle.id === fits.id)!.drivers.map((d) => d.id)).toEqual([owner.id]);
+      expect((await A().post(`/routes/${r.id}/assign`, { vehicleId: tiny.id, driverId: owner.id, hirePricePaise: 900_00 }).expect(422)).body).toMatchObject({ code: 'OVER_CAPACITY', details: { peakKg: 500, payloadKg: 400 } });
+      // Picking up on the way: drop the first before loading the second, and the heaviest moment is less.
+      const [p1, p2, d1, d2] = planned.stops.map((s: { id: string }) => s.id);
+      expect((await A().put(`/routes/${r.id}/stops`, { stopIds: [p1, d1, p2, d2] }).expect(200)).body.load).toEqual({ totalKg: 500, peakKg: 300 });
+      await A().post(`/routes/${r.id}/assign`, { vehicleId: tiny.id, driverId: owner.id, hirePricePaise: 900_00 }).expect(200);
+      // Once assigned, a new order of stops must still fit the vehicle.
+      expect((await A().put(`/routes/${r.id}/stops`, { stopIds: [p1, p2, d1, d2] }).expect(422)).body.code).toBe('OVER_CAPACITY');
+      expect((await A().get(`/routes/${r.id}`).expect(200)).body.load.peakKg).toBe(300);
+    });
+
+    it('lets a route and a single trip at another time share a driver, and holds them through a route under way', async () => {
+      const owner = await world.ownerDriver();
+      const vehicle = await world.vehicle(owner.id);
+      const crew = { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 300_00 };
+      const r = await route({ date: day(10), from: '08:00', to: '12:00' });
+      const [o1, o2] = [await hubOrder(BTM, { reportingAt: inDays(9) }), await hubOrder(KORAMANGALA, { reportingAt: inDays(9) })];
+      await add(r.id, [o1.id, o2.id]).expect(200);
+      await A().post(`/routes/${r.id}/assign`, crew).expect(200);
+      // A single trip before the route's day for the same crew, and the route still takes orders afterwards.
+      const single = await world.order(merchant.id);
+      await A().post(`/orders/${single.id}/assign`, crew).expect(201);
+      await A().post(`/routes/${r.id}/orders`, { orderIds: [(await hubOrder(BTM, { reportingAt: inDays(9) })).id], hirePricePaise: 100_00 }).expect(200);
+      await A().post(`/trips/${(await ctx.prisma.trip.findFirstOrThrow({ where: { orderId: single.id } })).id}/transition`, { to: 'CANCELLED', note: 'Customer moved the date' }).expect(201);
+      // The first drop is done and handed over; the route is under way, so its later stops hold the crew at any hour.
+      await ctx.prisma.trip.updateMany({ where: { orderId: o1.id, routeId: r.id }, data: { status: 'POD_SUBMITTED' } });
+      const another = await world.order(merchant.id);
+      expect((await A().post(`/orders/${another.id}/assign`, crew).expect(409)).body.code).toBe('VEHICLE_BUSY');
+      const nextDay = await route({ date: day(11), from: '08:00', to: '12:00' });
+      await add(nextDay.id, [(await hubOrder(BTM, { reportingAt: inDays(10) })).id]).expect(200);
+      expect((await A().post(`/routes/${nextDay.id}/assign`, crew).expect(409)).body.code).toMatch(/^(VEHICLE|DRIVER)_BUSY$/);
+    });
+
+    it('adds an order to a route on the road, giving it to the driver at once, within the payload and the shift', async () => {
+      const [o1, o2] = [await hubOrder(), await hubOrder(KORAMANGALA)];
+      const { route: r, owner, vehicle, driver: D } = await assignedRoute([o1, o2]);
+      await D.post(`/trips/${tripOf(r, o1.id)}/transition`, { to: 'AT_PICKUP' }).expect(201);
+      const extra = await hubOrder(BTM);
+      const sms = ctx.notifier.sent.length;
+      const res = (await A().post(`/routes/${r.id}/orders`, { orderIds: [extra.id], hirePricePaise: 150_00 }).expect(200)).body as RouteView;
+      expect(res.status).toBe('IN_PROGRESS');
+      expect(statuses(res).slice(-2)).toEqual([`PICKUP:${extra.orderNo}:PENDING`, `DROP:${extra.orderNo}:PENDING`]);
+      const trip = await ctx.prisma.trip.findFirstOrThrow({ where: { orderId: extra.id } });
+      expect(trip).toMatchObject({ routeId: r.id, driverId: owner.id, status: 'ASSIGNED' });
+      expect(ctx.notifier.sent.slice(sms).filter((m) => m.to === owner.phone).map((m) => m.kind)).toEqual(['ROUTE_ASSIGNED']);
+      // Too heavy for this van (a 22 ft truck could take it), or after the shift: refused, and nothing changes.
+      await ctx.prisma.vehicle.update({ where: { id: vehicle.id }, data: { payloadKg: 5_000 } });
+      const heavy = await hubOrder(BTM, { weightKg: 6_000 });
+      expect((await A().post(`/routes/${r.id}/orders`, { orderIds: [heavy.id], hirePricePaise: 150_00 }).expect(422)).body.code).toBe('OVER_CAPACITY');
+      expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: heavy.id } })).routeId).toBeNull();
+      await ctx.prisma.route.update({ where: { id: r.id }, data: { endsAt: new Date(Date.now() - 60_000) } });
+      expect((await add(r.id, [(await hubOrder()).id]).expect(409)).body.code).toBe('SHIFT_OVER');
+    });
+
+    it('keeps a fixed route hire whole when an order leaves, and adds an added order hire to it', async () => {
+      const [o1, o2, o3] = [await hubOrder(), await hubOrder(), await hubOrder()];
+      const r = await route();
+      await add(r.id, [o1.id, o2.id, o3.id]).expect(200);
+      // An agency's driver, who must never see what the agency is paid.
+      const agency = await world.agency();
+      const driver = await world.agencyDriver(agency.id);
+      const vehicle = await world.vehicle(agency.id);
+      await A().post(`/routes/${r.id}/assign`, { vehicleId: vehicle.id, driverId: driver.id, hirePricePaise: 1000_00 }).expect(200);
+      const hires = async () => (await ctx.prisma.trip.findMany({ where: { routeId: r.id, status: { not: 'CANCELLED' } }, orderBy: { tripNo: 'asc' } })).map((t) => t.hirePricePaise);
+      expect(await hires()).toEqual([333_34, 333_33, 333_33]);
+      expect((await A().get(`/routes/${r.id}`).expect(200)).body.hirePricePaise).toBe(1000_00);
+      await A().post(`/routes/${r.id}/remove-order`, { orderId: o2.id, note: 'Going by carrier' }).expect(200);
+      // The leaving trip's hire is shared out over the two left, each keeping its own; no amount reaches the driver.
+      expect(await hires()).toEqual([500_01, 499_99]);
+      const note = await ctx.prisma.tripEvent.findFirst({ where: { trip: { routeId: r.id }, type: 'NOTE' } });
+      expect(note).toMatchObject({ note: `Route ${r.routeNo}'s hire shared again (${o2.orderNo} left the route)`, data: null });
+      const D = ctx.api(await ctx.tokenForParty(driver.id));
+      const seen = (await D.get(`/trips/${note!.tripId}`).expect(200)).body;
+      expect(JSON.stringify(seen)).not.toMatch(/50001|49999|33334|33333/);
+      // An order added later is paid its own hire, and the route's total grows by it.
+      const extra = await hubOrder();
+      await A().post(`/routes/${r.id}/orders`, { orderIds: [extra.id], hirePricePaise: 200_00 }).expect(200);
+      expect((await ctx.prisma.trip.findFirstOrThrow({ where: { orderId: extra.id, status: 'ASSIGNED' } })).hirePricePaise).toBe(200_00);
+      expect((await ctx.prisma.route.findUniqueOrThrow({ where: { id: r.id } })).hirePricePaise).toBe(1200_00);
+      // A hire on a route not yet assigned is refused: it is set when the route is assigned.
+      await A().post(`/routes/${(await route()).id}/orders`, { orderIds: [(await hubOrder()).id], hirePricePaise: 100_00 }).expect(400);
+      // Drivers do not see the route's hire.
+      expect((await D.get(`/routes/${r.id}`).expect(200)).body).not.toHaveProperty('hirePricePaise');
     });
   });
 

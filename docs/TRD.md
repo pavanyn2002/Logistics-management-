@@ -545,6 +545,18 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   route's advisory lock (7201), each order under `lockOrder`; the busy check leaves out the route's own trips. A route
   hire is split over its orders' trips in whole paise; without one, each trip is paid by the earning rule. The driver gets
   one `ROUTE_ASSIGNED` message. Drivers and suppliers read their own routes only, without prices or receivers' numbers.
+  **L29b, as fleets run routes:** a route's trips hold its vehicle and driver only during its shift while they are
+  `ASSIGNED` (`busyIn` in `sourcing.ts`), and at any hour once any of its stops has started; set against a route, a
+  single trip not started holds them in its planned time only. A route takes any vehicle type whose
+  `payloadKg` carries its peak load (`peakLoadKg`: weight on at pickup, off at drop, in stop order), checked on assign,
+  on adding orders and listed by `GET /routes/:id/vehicles` (smallest first, with drivers free in the shift). Orders
+  from the hub are loaded at the start (their pickups join the leading pickup block); others get a pickup and drop at
+  the end. Orders can be added to an assigned or running route until its shift ends: each gets its trip with the route's
+  crew at once, with an optional hire split over them that is added to `Route.hirePricePaise`. A fixed route hire
+  (`Route.hirePricePaise`) stays whole when an order leaves: `shareLeavingHire` (`route-hire.ts`) shares the leaving
+  trip's hire out over the unsettled trips left (`shareOutPaise`), each keeping its own, with a guarded update, the
+  earning rule cleared, and a trip note without amounts. Reordering an assigned route checks the payload. Cancelling a
+  route's trip takes the route's advisory lock (`lockRoute`) before the trip moves, like every route change.
 
 ### 16.6 Fares
 

@@ -8,19 +8,19 @@ import { lockOrder } from '../common/order-lock';
 import { PrismaService } from '../common/prisma.service';
 import { financialYear, seriesNumber } from '../domain/eway';
 import { localMinuteOfDay } from '../domain/fares';
-import { splitPaise } from '../domain/money';
-import { MAX_ROUTE_DAYS_AHEAD, MAX_ROUTE_ORDERS, StopKind, routeStatus, shiftOf, stopOrderProblem, stopStatus } from '../domain/routes';
+import { splitPaise, sumPaise } from '../domain/money';
+import { MAX_ROUTE_DAYS_AHEAD, MAX_ROUTE_ORDERS, StopKind, peakLoadKg, routeStatus, shiftOf, stopOrderProblem, stopStatus } from '../domain/routes';
 import { localDate, localInstant, timeOf } from '../domain/slots';
 import { CURRENT_SLOT, bookedSlotView } from './slots';
-import { SourcingService } from './sourcing';
+import { SourcingService, busyIn } from './sourcing';
 import { TripsService } from './trips';
+import { lockRoute } from './route-hire';
 
 type Tx = Prisma.TransactionClient;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$|^24:00$/;
 /** Serialises changes to one route (stops added, moved, removed; assigned; cancelled). */
-const LOCK_ROUTE = 7201;
 /** Assigning creates a trip per order in one transaction. */
 const ASSIGN_TIMEOUT_MS = 60_000;
 
@@ -42,6 +42,11 @@ class RouteQuery {
 
 class AddOrdersDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MAX_ROUTE_ORDERS) @ArrayUnique() @IsUUID('all', { each: true }) orderIds: string[];
+  /**
+   * On a route already assigned: the hire for these orders, split over them and added to a fixed route hire. Empty
+   * pays each by the driver earning rule.
+   */
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_PAISE) hirePricePaise?: number;
 }
 
 class RemoveOrderDto {
@@ -70,7 +75,7 @@ class CancelRouteDto {
 
 const ORDER_OF_STOP = {
   select: {
-    id: true, orderNo: true, status: true, hubId: true, packages: true, reportingAt: true, expectedDeliveryAt: true, consigneePhone: true,
+    id: true, orderNo: true, status: true, hubId: true, packages: true, weightKg: true, reportingAt: true, expectedDeliveryAt: true, consigneePhone: true,
     pickupName: true, pickupAddress: true, pickupCity: true, pickupPincode: true, pickupLat: true, pickupLng: true,
     dropName: true, dropAddress: true, dropCity: true, dropPincode: true, dropLat: true, dropLng: true,
     slotBookings: CURRENT_SLOT,
@@ -79,7 +84,7 @@ const ORDER_OF_STOP = {
 
 const ROUTE_INCLUDE = {
   hub: { select: { id: true, code: true, name: true, addressLine: true, lat: true, lng: true } },
-  vehicle: { select: { id: true, regNo: true, vehicleType: true } },
+  vehicle: { select: { id: true, regNo: true, vehicleType: true, payloadKg: true } },
   driver: { select: { id: true, name: true } },
   stops: { orderBy: { seq: 'asc' }, include: { order: ORDER_OF_STOP } },
   trips: { select: { id: true, tripNo: true, orderId: true, status: true, returnToSender: true } },
@@ -110,7 +115,7 @@ function routeView(r: LoadedRoute, staff: boolean) {
     const slot = s.order.slotBookings[0];
     return {
       id: s.id, seq: s.seq, kind: s.kind, status: stopStatus(s.kind, trip), plannedAt: s.plannedAt,
-      order: { id: s.order.id, orderNo: s.order.orderNo, status: s.order.status, parcels: s.order.packages, ...(staff ? { consigneePhone: s.order.consigneePhone } : {}) },
+      order: { id: s.order.id, orderNo: s.order.orderNo, status: s.order.status, parcels: s.order.packages, weightKg: s.order.weightKg, ...(staff ? { consigneePhone: s.order.consigneePhone } : {}) },
       trip: trip ? { id: trip.id, tripNo: trip.tripNo, status: trip.status } : null,
       place: placeOf(s.kind, s.order), window: windowOf(s.kind, s.order), slot: slot ? bookedSlotView(slot) : null,
     };
@@ -119,7 +124,10 @@ function routeView(r: LoadedRoute, staff: boolean) {
   return {
     id: r.id, routeNo: r.routeNo, date: r.date, from: timeOf(localMinuteOfDay(r.startsAt)), to: endsNextDay ? '24:00' : timeOf(localMinuteOfDay(r.endsAt)),
     startsAt: r.startsAt, endsAt: r.endsAt, status: routeStatus(r.status, stops), hub: r.hub, vehicle: r.vehicle, driver: r.driver,
-    note: r.note, cancelNote: r.cancelNote, orders: new Set(r.stops.map((s) => s.orderId)).size, stops,
+    note: r.note, cancelNote: r.cancelNote, orders: new Set(r.stops.map((s) => s.orderId)).size,
+    load: { totalKg: r.stops.reduce((kg, s) => (s.kind === 'DROP' ? kg + s.order.weightKg : kg), 0), peakKg: peakLoadKg(r.stops.map((s) => ({ kind: s.kind, orderId: s.orderId, weightKg: s.order.weightKg }))) },
+    ...(staff ? { hirePricePaise: r.hirePricePaise } : {}),
+    stops,
   };
 }
 
@@ -201,7 +209,7 @@ export class RoutesService {
         NOT: { dispatch: { is: { status: { in: ['SEARCHING', 'OFFERED'] } } } }, offers: { none: { status: { in: ['SENT', 'ACCEPTED'] } } },
       },
       select: {
-        id: true, orderNo: true, hubId: true, vehicleType: true, reportingAt: true, packages: true, dropName: true, dropCity: true, dropPincode: true,
+        id: true, orderNo: true, hubId: true, vehicleType: true, reportingAt: true, packages: true, weightKg: true, dropName: true, dropCity: true, dropPincode: true,
         customer: { select: { id: true, name: true } }, slotBookings: CURRENT_SLOT,
       },
       orderBy: { reportingAt: 'asc' },
@@ -210,28 +218,125 @@ export class RoutesService {
     return { items: orders.map(({ slotBookings, ...o }) => ({ ...o, fromHub: o.hubId === route.hubId, slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null })) };
   }
 
-  /** Adds open orders to a planned route: each a pickup then a drop at the end, in the order given (PRD RTS-1). */
+  /**
+   * Vehicles that could take the route: active, free in its shift (busyIn), carrying its heaviest moment, smallest
+   * first, each with its drivers free then. Compliance is checked when the route is assigned.
+   */
+  async vehicles(id: string) {
+    const route = await this.prisma.route.findUnique({
+      where: { id },
+      include: { stops: { orderBy: { seq: 'asc' }, select: { kind: true, orderId: true, order: { select: { weightKg: true } } } } },
+    });
+    if (!route) throw notFound('Route');
+    const peakKg = peakLoadKg(route.stops.map((s) => ({ kind: s.kind, orderId: s.orderId, weightKg: s.order.weightKg })));
+    const free = busyIn(route.startsAt, route.endsAt, { id, startsAt: route.startsAt });
+    const vehicles = await this.prisma.vehicle.findMany({
+      where: { status: 'ACTIVE', payloadKg: { gte: peakKg }, owner: { status: 'ACTIVE' }, trips: { none: free } },
+      select: { id: true, regNo: true, vehicleType: true, payloadKg: true, ownerId: true, owner: { select: { id: true, name: true } } },
+      orderBy: [{ payloadKg: 'asc' }, { regNo: 'asc' }],
+      take: 200,
+    });
+    const ownerIds = [...new Set(vehicles.map((v) => v.ownerId))];
+    const drivers = await this.prisma.party.findMany({
+      where: { roles: { has: 'DRIVER' }, status: 'ACTIVE', OR: [{ id: { in: ownerIds } }, { parentId: { in: ownerIds } }], driverTrips: { none: free } },
+      select: { id: true, name: true, parentId: true },
+    });
+    return {
+      peakKg,
+      items: vehicles.map(({ ownerId, ...v }) => ({ vehicle: v, drivers: drivers.filter((d) => d.id === ownerId || d.parentId === ownerId).map(({ id: driverId, name }) => ({ id: driverId, name })) })),
+    };
+  }
+
+  /**
+   * Adds open orders to a route: each a pickup then a drop at the end, in the order given (PRD RTS-1). On an assigned
+   * route, even one on the road, each is given to its driver at once, within the vehicle's payload (PRD RTS-5).
+   */
   async addOrders(id: string, dto: AddOrdersDto, user: AuthUser) {
-    await this.prisma.$transaction(async (tx) => {
+    const tripIds = await this.prisma.$transaction(async (tx) => {
       const route = await this.lockedRoute(tx, id);
-      if (route.status !== 'PLANNED') throw new DomainError('ROUTE_NOT_PLANNED', 'Orders are added to a route before it is assigned', 409);
+      if (route.status === 'CANCELLED') throw new DomainError('ROUTE_CANCELLED', 'The route is cancelled', 409);
+      const assigned = route.status === 'ASSIGNED';
+      // A route on the road takes new orders until its shift ends (PRD RTS-5), each given to its driver at once.
+      if (assigned && route.endsAt.getTime() <= Date.now()) throw new DomainError('SHIFT_OVER', `${route.routeNo}'s shift is over; plan the orders on another route`, 409);
+      if (!assigned && dto.hirePricePaise != null) throw new DomainError('BAD_REQUEST', 'The hire is set when the route is assigned', 400);
+      if (dto.hirePricePaise != null && dto.hirePricePaise < dto.orderIds.length) throw new DomainError('BAD_REQUEST', 'The hire must be at least one paisa per order', 400);
       const onRoute = new Set((await tx.routeStop.findMany({ where: { routeId: id }, select: { orderId: true } })).map((s) => s.orderId));
       if (onRoute.size + dto.orderIds.length > MAX_ROUTE_ORDERS) throw new DomainError('ROUTE_FULL', `A route carries at most ${MAX_ROUTE_ORDERS} orders`, 409);
-      let seq = (await tx.routeStop.aggregate({ where: { routeId: id }, _max: { seq: true } }))._max.seq ?? 0;
       // Lock the orders in one fixed order, so two planners adding the same orders cannot deadlock (bug 234).
       for (const orderId of [...dto.orderIds].sort()) await lockOrder(tx, orderId);
-      let vehicleType = (await tx.routeStop.findFirst({ where: { routeId: id }, select: { order: { select: { vehicleType: true } } } }))?.order.vehicleType ?? null;
+      const added: [string, string][] = [];
+      const fromHub = new Set<string>();
       for (const orderId of dto.orderIds) {
-        vehicleType = await this.claimOrder(tx, route, orderId, vehicleType);
-        await tx.routeStop.createMany({ data: [{ routeId: id, orderId, kind: 'PICKUP', seq: ++seq }, { routeId: id, orderId, kind: 'DROP', seq: ++seq }] });
+        const claimed = await this.claimOrder(tx, route, orderId);
+        added.push([orderId, claimed.orderNo]);
+        if (claimed.fromHub) fromHub.add(orderId);
       }
-    });
+      await this.placeStops(tx, id, dto.orderIds, assigned ? new Set() : fromHub);
+      if (!assigned) return [];
+      const vehicle = await tx.vehicle.findUniqueOrThrow({ where: { id: route.vehicleId! }, select: { payloadKg: true } });
+      await this.checkLoad(tx, id, vehicle.payloadKg);
+      const shares = dto.hirePricePaise != null ? splitPaise(dto.hirePricePaise, added.length) : null;
+      const trips = await this.assignOrders(tx, route, added, { vehicleId: route.vehicleId!, driverId: route.driverId! }, shares, user);
+      // A fixed route hire grows by the added orders' hire, so taking an order off later shares the right total.
+      if (route.hirePricePaise != null) await tx.route.update({ where: { id }, data: { hirePricePaise: { increment: sumPaise(trips.map((t) => t.hirePricePaise)) } } });
+      return trips.map((t) => t.id);
+    }, { timeout: ASSIGN_TIMEOUT_MS });
+    if (tripIds.length) await this.notifyAssigned(id, tripIds);
     return this.get(id, user);
   }
 
+  /**
+   * Puts new orders' stops on the route. Before it leaves, an order from the route's hub is loaded with the others at
+   * the start (its pickup joins the pickups the route begins with) and dropped at the end, as a hub's van runs; any
+   * other order, and every order added once the route is assigned, is picked up and dropped at the end.
+   */
+  private async placeStops(tx: Tx, routeId: string, orderIds: string[], loadAtStart: Set<string>) {
+    const current = await tx.routeStop.findMany({ where: { routeId }, orderBy: { seq: 'asc' }, select: { id: true, kind: true } });
+    const leading = current.findIndex((s) => s.kind !== 'PICKUP');
+    const cut = leading === -1 ? current.length : leading;
+    type Placed = { id?: string; orderId?: string; kind?: StopKind };
+    const order: Placed[] = [
+      ...current.slice(0, cut),
+      ...orderIds.filter((o) => loadAtStart.has(o)).map((orderId) => ({ orderId, kind: 'PICKUP' as const })),
+      ...current.slice(cut),
+      ...orderIds.flatMap((orderId): Placed[] => (loadAtStart.has(orderId) ? [{ orderId, kind: 'DROP' }] : [{ orderId, kind: 'PICKUP' }, { orderId, kind: 'DROP' }])),
+    ];
+    for (const [i, s] of order.entries()) {
+      if (s.id) await tx.routeStop.updateMany({ where: { id: s.id, routeId }, data: { seq: i + 1 } });
+      else await tx.routeStop.create({ data: { routeId, orderId: s.orderId!, kind: s.kind!, seq: i + 1 } });
+    }
+  }
+
+  /** The most the route's vehicle would carry at once must be within its payload. */
+  private async checkLoad(tx: Tx, routeId: string, payloadKg: number) {
+    const stops = await tx.routeStop.findMany({ where: { routeId }, orderBy: { seq: 'asc' }, select: { kind: true, orderId: true, order: { select: { weightKg: true } } } });
+    const peak = peakLoadKg(stops.map((s) => ({ kind: s.kind, orderId: s.orderId, weightKg: s.order.weightKg })));
+    if (peak > payloadKg) throw new DomainError('OVER_CAPACITY', `The route carries up to ${peak} kg at once; this vehicle takes ${payloadKg} kg`, 422, { peakKg: peak, payloadKg });
+  }
+
+  /** Gives each order a trip with the route's vehicle and driver; a refusal names the order. */
+  private async assignOrders(
+    tx: Tx, route: { id: string; startsAt: Date; endsAt: Date }, orders: [string, string][], crew: { vehicleId: string; driverId: string },
+    shares: number[] | null, user: AuthUser, overrideReason?: string,
+  ) {
+    const trips: { id: string; hirePricePaise: number }[] = [];
+    for (const [i, [orderId, orderNo]] of orders.entries()) {
+      try {
+        const { trip } = await this.sourcing.assign(
+          orderId,
+          { ...crew, hirePricePaise: shares?.[i], plannedEndAt: route.endsAt.toISOString(), overrideReason },
+          user, tx, { earningRuleId: null }, { id: route.id, startsAt: route.startsAt },
+        );
+        trips.push(trip);
+      } catch (err) {
+        throw forOrder(orderNo, err);
+      }
+    }
+    return trips;
+  }
+
   /** Puts an order on the route: only an open, paid-for order that nothing else is finding a vehicle for. */
-  /** Returns the route's vehicle type: every order on a route asks for the same one, which its vehicle must be (bug 238). */
-  private async claimOrder(tx: Tx, route: { id: string; hubId: string }, orderId: string, vehicleType: string | null): Promise<string> {
+  private async claimOrder(tx: Tx, route: { id: string; hubId: string }, orderId: string): Promise<{ orderNo: string; fromHub: boolean }> {
     const order = await tx.order.findUnique({
       where: { id: orderId },
       include: { dispatch: { select: { status: true } }, offers: { where: { status: { in: ['SENT', 'ACCEPTED'] } }, select: { id: true } } },
@@ -245,10 +350,9 @@ export class RoutesService {
     if (order.hubId && order.hubId !== route.hubId) throw refuse('WRONG_HUB', 'it ships from another hub');
     if (order.dispatch && (order.dispatch.status === 'SEARCHING' || order.dispatch.status === 'OFFERED')) throw refuse('DISPATCH_RUNNING', 'a driver search is running for it; stop it first');
     if (order.offers.length) throw refuse('ORDER_OFFERED', 'it is offered to a supplier; withdraw the offer first');
-    if (vehicleType && order.vehicleType !== vehicleType) throw refuse('MIXED_VEHICLE_TYPES', `it needs a ${order.vehicleType}; this route's orders need a ${vehicleType}`);
     const claimed = await tx.order.updateMany({ where: { id: orderId, status: 'OPEN', routeId: null }, data: { routeId: route.id } });
     if (claimed.count !== 1) throw refuse('ORDER_NOT_OPEN', 'the order changed meanwhile');
-    return order.vehicleType;
+    return { orderNo: order.orderNo, fromHub: order.hubId === route.hubId };
   }
 
   /**
@@ -291,13 +395,15 @@ export class RoutesService {
         const moved = await tx.routeStop.updateMany({ where: { id: stopId, routeId: id }, data: { seq: i + 1 } });
         if (moved.count !== 1) throw new DomainError('STALE_ROUTE', 'The route changed meanwhile. Refresh and try again.', 409);
       }
+      // A new order of stops can put more on board at once: it must still fit the route's vehicle.
+      if (route.vehicleId) await this.checkLoad(tx, id, (await tx.vehicle.findUniqueOrThrow({ where: { id: route.vehicleId }, select: { payloadKg: true } })).payloadKg);
     });
     return this.get(id, user);
   }
 
   /**
    * Gives the route to a vehicle and driver: every order on it gets its own trip with them, in one transaction, or
-   * none does (PRD RTS-6). Each order passes the same checks as a single assignment (compliance, vehicle type, cash).
+   * none does (PRD RTS-6). Each order passes the same checks as a single assignment (compliance, cash); the vehicle must carry the route's peak load, of any type.
    */
   async assign(id: string, dto: AssignRouteDto, user: AuthUser) {
     const tripIds = await this.prisma.$transaction(async (tx) => {
@@ -307,25 +413,19 @@ export class RoutesService {
       const orders = [...new Map(stops.map((s) => [s.orderId, s.order.orderNo])).entries()];
       if (orders.length === 0) throw new DomainError('ROUTE_EMPTY', 'Add orders to the route first', 409);
       if (dto.hirePricePaise != null && dto.hirePricePaise < orders.length) throw new DomainError('BAD_REQUEST', 'The hire must be at least one paisa per order', 400);
-      const vehicle = await tx.vehicle.findUnique({ where: { id: dto.vehicleId }, select: { ownerId: true } });
+      const vehicle = await tx.vehicle.findUnique({ where: { id: dto.vehicleId }, select: { ownerId: true, payloadKg: true } });
       if (!vehicle) throw notFound('Vehicle');
-      const claimed = await tx.route.updateMany({ where: { id, status: 'PLANNED' }, data: { status: 'ASSIGNED', vehicleId: dto.vehicleId, driverId: dto.driverId, supplierId: vehicle.ownerId } });
+      // Fleets fit the load to the vehicle, not each order's type to it (PRD RTS-4): any vehicle that carries the
+      // route's heaviest moment will do; compliance still runs per order.
+      await this.checkLoad(tx, id, vehicle.payloadKg);
+      const claimed = await tx.route.updateMany({
+        where: { id, status: 'PLANNED' },
+        data: { status: 'ASSIGNED', vehicleId: dto.vehicleId, driverId: dto.driverId, supplierId: vehicle.ownerId, hirePricePaise: dto.hirePricePaise ?? null },
+      });
       if (claimed.count !== 1) throw new DomainError('ROUTE_NOT_PLANNED', 'The route was assigned by someone else', 409);
       const shares = dto.hirePricePaise != null ? splitPaise(dto.hirePricePaise, orders.length) : null;
-      const ids: string[] = [];
-      for (const [i, [orderId, orderNo]] of orders.entries()) {
-        try {
-          const { trip } = await this.sourcing.assign(
-            orderId,
-            { vehicleId: dto.vehicleId, driverId: dto.driverId, hirePricePaise: shares?.[i], plannedEndAt: route.endsAt.toISOString(), overrideReason: dto.overrideReason },
-            user, tx, { earningRuleId: null }, { id, startsAt: route.startsAt },
-          );
-          ids.push(trip.id);
-        } catch (err) {
-          throw forOrder(orderNo, err);
-        }
-      }
-      return ids;
+      const trips = await this.assignOrders(tx, route, orders, { vehicleId: dto.vehicleId, driverId: dto.driverId }, shares, user, dto.overrideReason);
+      return trips.map((t) => t.id);
     }, { timeout: ASSIGN_TIMEOUT_MS });
     await this.notifyAssigned(id, tripIds);
     return this.get(id, user);
@@ -357,7 +457,7 @@ export class RoutesService {
   }
 
   private async lockedRoute(tx: Tx, id: string) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_ROUTE}::int, hashtext(${id}))`;
+    await lockRoute(tx, id);
     const route = await tx.route.findUnique({ where: { id } });
     if (!route) throw notFound('Route');
     return route;
@@ -384,6 +484,12 @@ export class RoutesController {
   @Roles(Role.ADMIN, Role.OPS)
   candidates(@Param('id', ParseUUIDPipe) id: string) {
     return this.routes.candidates(id);
+  }
+
+  @Get('routes/:id/vehicles')
+  @Roles(Role.ADMIN, Role.OPS, Role.COMPLIANCE)
+  vehicles(@Param('id', ParseUUIDPipe) id: string) {
+    return this.routes.vehicles(id);
   }
 
   @Post('routes')
