@@ -37,6 +37,11 @@ export interface AppSettings {
    * estimated at the city speed until a routing provider is connected.
    */
   fares: { quoteTtlMinutes: number; quoteTimeToleranceMinutes: number; citySpeedKmph: number };
+  /**
+   * Delivery slots (PRD SLT-2, SLT-3): a place is held for a checkout this long, and slots are offered this many days
+   * ahead.
+   */
+  slots: { holdMinutes: number; horizonDays: number };
   /** Where each channel's same-city prices come from (CHN-5). */
   channelPricing: { console: PricingRule; api: PricingRule; booking: PricingRule; upload: PricingRule };
   eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
@@ -161,6 +166,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   taxModes: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
   taxModesUnregistered: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
   fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
+  slots: { holdMinutes: 10, horizonDays: 14 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
   cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00 },
@@ -220,6 +226,8 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'fares.quoteTtlMinutes': { min: 1, max: 1440 },
   'fares.quoteTimeToleranceMinutes': { min: 0, max: 1440 },
   'fares.citySpeedKmph': { min: 5, max: 80 },
+  'slots.holdMinutes': { min: 1, max: 60 },
+  'slots.horizonDays': { min: 1, max: 60 },
   'presence.pingIntervalSec': { min: 3, max: 300 },
   'presence.timeoutSec': { min: 15, max: 3600 },
   'dispatch.leadMinutes': { min: 5, max: 1440 },

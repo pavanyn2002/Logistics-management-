@@ -460,7 +460,7 @@ async function main() {
     });
 
     // ---- stores and hubs (task L27) ----
-    await step('staff add a store for the customer and create an order that ships from it', async () => {
+    await step('staff add a store with a delivery slot for the customer and create an order that ships from it in that slot', async () => {
       await staff.goto(`${BASE}/hubs`);
       await staff.getByRole('button', { name: 'Add hub' }).click();
       await pickParty(staff, 'Owner', data.customerName);
@@ -474,10 +474,24 @@ async function main() {
       await staff.getByText('Hub MAIN added in Bengaluru').waitFor();
       await staff.locator('td.mono', { hasText: 'MAIN' }).first().waitFor();
 
+      // A delivery slot all day the day after tomorrow (IST), so the order's reporting time, tomorrow, is before its end.
+      const slotDay = new Date(Date.now() + 2 * 86_400_000 + 5.5 * 3_600_000);
+      const weekday = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][slotDay.getUTCDay()];
+      await staff.locator('tr', { hasText: 'MAIN' }).getByRole('button', { name: 'Slots' }).click();
+      const slotsCard = staff.getByTestId('hub-slots');
+      await slotsCard.getByLabel('Weekday').selectOption(weekday);
+      await slotsCard.getByLabel('From', { exact: true }).fill('00:00');
+      await slotsCard.getByLabel('To', { exact: true }).fill('24:00');
+      await slotsCard.getByLabel('Orders it takes').fill('5');
+      await slotsCard.getByLabel('Cut-off (minutes before)').fill('60');
+      await slotsCard.getByRole('button', { name: 'Add slot' }).click();
+      await slotsCard.locator('td.mono', { hasText: '00:00–24:00' }).first().waitFor();
+
       await staff.goto(`${BASE}/orders/new`);
       await pickParty(staff, 'Customer', data.customerName);
       await staff.getByLabel('Ship from').selectOption('MAIN');
       await staff.getByText('From Hebbal store').waitFor();
+      await staff.getByLabel('Delivery slot').selectOption({ index: 1 });
       await staff.getByLabel('Drop name').fill('Depot B');
       await staff.getByLabel('Drop city').fill('Pune');
       await staff.getByLabel('Drop address').fill('MIDC Chakan, Phase 2');
@@ -490,6 +504,7 @@ async function main() {
       await staff.getByRole('button', { name: 'Create order' }).click();
       await staff.waitForURL(/\/orders\/[0-9a-f-]{36}$/);
       await expectText(staff.getByTestId('order-hub'), 'MAIN', 'Order hub');
+      await expectText(staff.getByTestId('order-slot'), '00:00–24:00', 'Order delivery slot');
     });
 
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.

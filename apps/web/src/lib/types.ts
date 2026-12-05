@@ -1,5 +1,7 @@
 /** Shapes returned by the API. Mirrors apps/api/prisma/schema.prisma and the controller responses. */
 
+import type { BookedSlot } from './slots';
+
 export type Role = 'ADMIN' | 'OPS' | 'FINANCE' | 'COMPLIANCE' | 'SUPPLY' | 'DRIVER' | 'SUPPLIER' | 'CUSTOMER';
 export const STAFF_ROLES: Role[] = ['ADMIN', 'OPS', 'FINANCE', 'COMPLIANCE', 'SUPPLY'];
 
@@ -173,6 +175,8 @@ export interface Order {
   orderNo: string;
   /** The customer's hub the order ships from (PRD HUB-4); its pickup was taken from it. */
   hub?: { id: string; code: string; name: string; kind: string } | null;
+  /** The delivery slot it is booked in (PRD SLT-3). */
+  slot?: BookedSlot | null;
   /** Where the order came from: the console, the customer app, a marketplace. */
   channel?: string;
   /** INTERCITY_FTL, CITY_ON_DEMAND or CITY_SCHEDULED. */

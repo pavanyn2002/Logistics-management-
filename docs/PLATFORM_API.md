@@ -35,6 +35,10 @@ A staff login token does not work on these routes, and an API key does not work 
 | `POST /platform/quotes` | A priced quote, kept for 10 minutes, to book on (see below). |
 | `GET /platform/hubs` | Your stores, warehouses and hubs, by code (see "Hubs" below). |
 | `GET /platform/hubs/lookup?pincode=&lat=&lng=` | Which of your hubs deliver to an address, in the order to use them. |
+| `GET /platform/slots?hubCode=&pincode=&lat=&lng=&days=` | Delivery slots to offer at checkout (see "Delivery slots" below). |
+| `POST /platform/slots/holds` | Hold a place in a slot during checkout: `{slotId}`. |
+| `DELETE /platform/slots/holds/:holdId` | Let a hold go. |
+| `POST /platform/orders/:externalRef/slot` | Move an order to another slot of its hub before the cut-off. |
 
 ### Create body
 
@@ -42,6 +46,8 @@ A staff login token does not work on these routes, and an API key does not work 
 |---|---|---|
 | `externalRef` | yes | Your order or shipment id. 1–100 characters: letters, digits, `.` `_` `:` `-`. Unique per API client. |
 | `hubCode` | no | Your code of the hub the order ships from (task L27). The pickup is then the hub's: send no pickup fields with it (`400 HUB_OR_PICKUP`). |
+| `slotId` | no | A delivery slot of that hub, from `GET /platform/slots` (task L28). Needs `hubCode`. |
+| `slotHoldId` | no | The hold you made on that slot during checkout. Without one, the order takes a place if the slot has room. |
 | `pickupName`, `pickupAddress`, `pickupCity`, `pickupState` | yes, unless `hubCode` | State is the two-digit GST state code (Karnataka `29`). |
 | `dropName`, `dropAddress`, `dropCity`, `dropState` | yes | |
 | `pickupPincode`, `dropPincode` | no | Six-digit PIN codes. |
@@ -153,6 +159,34 @@ type, yours or the one the quote picks, cannot load at the hub, it answers `422 
 Another merchant's hub codes are never visible to you: an unknown code and someone else's both answer
 `422 HUB_NOT_FOUND`.
 
+## Delivery slots (task L28, 5 Dec 2026)
+
+The operator sets up each hub's weekly slots: a weekday, a window (`10:00`–`12:00`, local time), the orders it takes
+and a cut-off before it starts. A hub holiday closes that day's slots. A slot is named by its `slotId`; treat it as
+an opaque string.
+
+`GET /platform/slots` lists the slots you may offer: those with room whose cut-off has not passed, over the next
+`days` (default and most: the install's horizon, 14 days unless changed). With `hubCode`, the slots of that hub; add
+the customer's address (`pincode`, `lat` and `lng`) to have it checked (`422 HUB_DOES_NOT_SERVE`). Without `hubCode`,
+send the address: the answer is the best hub for it that has a slot free (as the hub lookup ranks them), or
+`{hub: null, slots: []}`. Each slot is `{slotId, date, from, to, startsAt, endsAt, cutoffAt}`; `to` may be `24:00`.
+How many places are left is not shown: offer a slot or not, without "only 2 left".
+
+During checkout, `POST /platform/slots/holds` with `{slotId}` keeps a place for 10 minutes (the install's
+`slots.holdMinutes`), never past the slot's cut-off: `{holdId, slotId, expiresAt}`. A slot id is good only while the
+slot is listed: one beyond the horizon answers `422 SLOT_NOT_FOUND`. A hold lapses on its own; let it go sooner with
+`DELETE /platform/slots/holds/:holdId`. Send the order with `hubCode`, `slotId` and `slotHoldId` to take the held
+place (`409 HOLD_EXPIRED` once it has lapsed, was let go, or was made by another API key). Without a hold the order
+takes a place if one is free (`409 SLOT_FULL`, `409 SLOT_CLOSED` past the cut-off). Two checkouts racing for the last
+place: exactly one gets it. The order is then expected by the slot's end, unless you send `expectedDeliveryAt`, and
+its `reportingAt` must be before the slot ends (`422 SLOT_BEFORE_PICKUP`). Orders show `slot`; a cancelled order
+frees its place.
+
+`POST /platform/orders/:externalRef/slot` with `{slotId}` (and `slotHoldId` if you held the new slot) moves the order
+to another slot of its hub, or books one for an order from a hub that has none; the old place is freed and
+`expectedDeliveryAt` becomes the new slot's end. Only before the cut-off of the order's slot
+(`409 SLOT_CUTOFF_PASSED`; the operator can still move it), and while no vehicle has picked it up (`409 SLOT_LOCKED`).
+
 ## Events and proof of delivery
 
 `GET …/events` returns `{items: [{at, kind, milestone, tripNo, tripStatus}]}`. `kind` is `ORDER_CREATED`,
@@ -176,8 +210,8 @@ Every error is JSON: `{code, message, details?}`.
 | 401 | `API_KEY_INVALID` | Missing, malformed, unknown or revoked key, or the client is deactivated. |
 | 403 | `CHANNEL_CLOSED` | The operator has switched the API channel off. |
 | 404 | `NOT_FOUND`, `POD_NOT_AVAILABLE` | No order or quote with that reference for your client, or no proof of delivery yet. |
-| 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE`, `QUOTE_USED` | See above. |
-| 422 | `HUB_NOT_FOUND`, `HUB_CLOSED`, `HUB_DOES_NOT_SERVE`, `VEHICLE_CANNOT_LOAD`, `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `DISTANCE_REQUIRED`, `OVER_CAPACITY`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, … | A business rule refused the order; the message says which. |
+| 409 | `IDEMPOTENCY_CONFLICT`, `NOT_CANCELLABLE`, `QUOTE_USED`, `SLOT_FULL`, `SLOT_CLOSED`, `HOLD_EXPIRED`, `SLOT_CUTOFF_PASSED`, `SLOT_LOCKED` | See above. |
+| 422 | `SLOT_NOT_FOUND`, `SLOT_NOT_AT_HUB`, `SLOT_BEFORE_PICKUP`, `HUB_NOT_FOUND`, `HUB_CLOSED`, `HUB_DOES_NOT_SERVE`, `VEHICLE_CANNOT_LOAD`, `SERVICE_TYPE_DISABLED`, `NOT_SERVICEABLE`, `CROSS_CITY`, `PLACE_REQUIRED`, `VEHICLE_NOT_OFFERED`, `NO_RATE`, `DISTANCE_REQUIRED`, `OVER_CAPACITY`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, … | A business rule refused the order; the message says which. |
 | 429 | `RATE_LIMITED` | 300 requests a minute per key (the operator can change `RATE_LIMIT_PLATFORM_PER_MIN`), and the install's per-address limit on top; `Retry-After` says when to try again. |
 
 Settings are cached for up to 15 seconds in each API process, so switching the API channel off (or on) takes effect

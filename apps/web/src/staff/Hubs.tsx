@@ -12,6 +12,7 @@ import {
   options, useAction, useForm, useListParams, type PickedParty,
 } from '../ui';
 import { useCities } from './Cities';
+import { HubSlots } from './HubSlots';
 import { useVehicleTypes } from './Orders';
 
 const toggle = (list: readonly string[], value: string, on: boolean): string[] => (on ? [...new Set([...list, value])] : list.filter((x) => x !== value));
@@ -153,6 +154,7 @@ export function Hubs() {
   const [owner, setOwner] = useState<PickedParty | null>(null);
   const [editing, setEditing] = useState<Hub | null>(null);
   const [adding, setAdding] = useState(false);
+  const [slotsOf, setSlotsOf] = useState<Hub | null>(null);
   const query = useQuery({
     queryKey: ['hubs', owner?.id ?? '', p.page],
     queryFn: () => api.get<Page<Hub>>('/hubs', { ownerId: owner?.id, page: p.page, pageSize: p.pageSize }),
@@ -171,6 +173,7 @@ export function Hubs() {
       />
       <div className="stack">
         {canEdit && editing && <EditHub key={editing.id} hub={editing} onDone={() => setEditing(null)} />}
+        {slotsOf && <HubSlots key={slotsOf.id} hub={slotsOf} canEdit={canEdit} onClose={() => setSlotsOf(null)} />}
         {canEdit && adding && !editing && (
           <>
             <AddHub />
@@ -218,11 +221,16 @@ export function Hubs() {
                       </td>
                       <td>{fmtDateTime(h.updatedAt)}</td>
                       <td>
-                        {canEdit && (
-                          <button type="button" className="btn btn-small" onClick={() => { setAdding(false); setEditing(h); }}>
-                            Edit
+                        <div className="row">
+                          <button type="button" className="btn btn-small" onClick={() => setSlotsOf(h)}>
+                            Slots
                           </button>
-                        )}
+                          {canEdit && (
+                            <button type="button" className="btn btn-small" onClick={() => { setAdding(false); setSlotsOf(null); setEditing(h); }}>
+                              Edit
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

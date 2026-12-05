@@ -8,11 +8,43 @@ import { formatPaise, formatRupees, parseRupees, rupeesError } from '../lib/mone
 import { can } from '../lib/perm';
 import { CarrierBookings, CarrierHandOff, DropChanges } from './OrderExtras';
 import { OrderPayments } from './Payments';
+import { type HubSlot, slotLabel } from '../lib/slots';
 import type { CheckResult, EligibleVehicle, Offer, OrderDetail as OrderDetailData, TripBase } from '../lib/types';
 import {
   Badge, Button, Card, ConfirmButton, Empty, ErrorBanner, Info, Notice, PageHeader, PartyPicker, QueryView, SelectField, Table, TextAreaField, TextField,
   errs, useAction, useForm, type PickedParty,
 } from '../ui';
+
+/** Staff move an order to another slot of its hub, also after the cut-off; the slot must still have room (PRD SLT-4). */
+function ChangeSlot({ orderId, hubId, current }: { orderId: string; hubId: string; current: string | null }) {
+  const [slotId, setSlotId] = useState('');
+  const slots = useQuery({
+    queryKey: ['hub-slots', hubId, 'with-room'],
+    queryFn: () => api.get<{ hubActive: boolean; items: HubSlot[] }>(`/hubs/${hubId}/slots`),
+    // A closed hub's slots take no one; nor do slots that have ended.
+    select: (d) => (d.hubActive ? d.items.filter((s) => s.taken < s.capacity && s.slotId !== current && new Date(s.endsAt).getTime() > Date.now()) : []),
+  });
+  const move = useAction((id: string) => api.post(`/orders/${orderId}/slot`, { slotId: id }), { success: 'Delivery slot changed', onSuccess: () => setSlotId('') });
+  if (!slots.data?.length && !slots.error) return null;
+  return (
+    <Card title={current ? 'Change the delivery slot' : 'Book a delivery slot'}>
+      <div className="row">
+        <SelectField
+          label="Slot"
+          options={(slots.data ?? []).map((s) => ({ value: s.slotId, label: `${slotLabel(s)}${s.state === 'CLOSED' ? ' (past its cut-off)' : ''}, ${s.capacity - s.taken} free` }))}
+          placeholder="Choose…"
+          value={slotId}
+          onChange={(e) => setSlotId(e.target.value)}
+          hint="The old place is freed. Staff may choose a slot past its cut-off; storefronts may not."
+        />
+        <Button className="btn" pending={move.pending} disabled={!slotId} onClick={() => move.run(slotId)}>
+          {current ? 'Move' : 'Book'}
+        </Button>
+      </div>
+      <ErrorBanner error={slots.error ?? move.error} />
+    </Card>
+  );
+}
 
 interface AssignResult {
   trip: TripBase;
@@ -396,6 +428,11 @@ export function OrderDetail() {
                 <Info label="Vehicle type">{o.vehicleType}</Info>
                 <Info label="Reporting time">{fmtDateTime(o.reportingAt)}</Info>
                 <Info label="Expected delivery">{fmtDateTime(o.expectedDeliveryAt)}</Info>
+                {o.slot && (
+                  <Info label="Delivery slot" testId="order-slot">
+                    {slotLabel(o.slot)}
+                  </Info>
+                )}
                 <Info label="Distance">{o.distanceKm ? `${o.distanceKm} km` : '—'}</Info>
                 <Info label="Price" testId="order-price">
                   <strong>{formatPaise(o.pricePaise)}</strong>
@@ -417,6 +454,7 @@ export function OrderDetail() {
                 </ul>
               </Card>
             )}
+            {o.hub && (o.status === 'OPEN' || o.status === 'ASSIGNED') && can(user.role, 'slot.move') && <ChangeSlot orderId={o.id} hubId={o.hub.id} current={o.slot?.slotId ?? null} />}
             <OrderPayments order={o} />
             <DropChanges order={o} />
             {o.status === 'OPEN' && <FindVehicles order={o} />}

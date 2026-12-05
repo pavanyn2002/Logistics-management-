@@ -520,6 +520,20 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   creation, so later edits to the hub do not change orders; platform quotes take `hubCode` the same way, so the quote's
   pickup point is the order's. Only an edit that changes the point recomputes the city, so a hub whose zone was
   switched off can still be edited and closed. Stock stays in the storefront (PRD A10).
+- **Delivery slots (task L28, 5 Dec 2026; PRD SLT-1 to SLT-4).** `SlotTemplate` is a hub's weekly window (weekday,
+  start and end in minutes after local midnight, capacity in orders, cut-off in minutes), effective-dated with
+  `validFrom`/`validTo`; the window never changes, capacity and cut-off may. A template on a date is one slot,
+  `slotId` = `<templateId>@<YYYY-MM-DD>`, worked out by `src/domain/slots.ts` (IST, holidays, dates in force); slots
+  are not stored. `SlotBooking` is a place in a slot: `HELD` with `holdExpiresAt` during a checkout, `CONFIRMED` with
+  the order, `RELEASED` when let go or moved from. A slot's places taken are its unexpired holds and its confirmed
+  bookings whose order is not cancelled, so lapsed holds and cancelled orders free their place without a job. Every
+  write that takes a place (a hold, an order without a hold, a move) counts and writes under
+  the slot's advisory lock in one transaction, judging expiry and cut-off by the database clock (`clock_timestamp()`)
+  so API processes whose clocks differ agree; an order confirms its hold with a guarded update under the same lock in
+  the order's own transaction. A hold ends at the cut-off at the latest; slot ids beyond the horizon are not found. A
+  move takes the order's slot lock first, re-checks that the order is not yet picked up, releases the old booking and takes the new place
+  in one transaction. Storefronts are held to the cut-offs; staff are not, but never above capacity. Settings
+  `slots.holdMinutes` (10) and `slots.horizonDays` (14).
 
 ### 16.6 Fares
 

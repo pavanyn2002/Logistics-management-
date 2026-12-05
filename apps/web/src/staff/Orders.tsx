@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { RE, STATE_OPTIONS, compact, fmtDateTime, intError, label, localInputToIso, phoneError, textError, toLocalInput } from '../lib/format';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
 import type { Hub } from '../lib/hubs';
+import { type HubSlot, slotLabel } from '../lib/slots';
 import { can } from '../lib/perm';
 import type { Order, OrderListItem, Page, Quote, VehicleType } from '../lib/types';
 import {
@@ -104,6 +105,8 @@ interface OrderForm {
   customer: PickedParty | null;
   /** The customer's hub the order ships from; its pickup is then the hub's (PRD HUB-4). Empty: an address. */
   hubCode: string;
+  /** A delivery slot of that hub (PRD SLT-3); empty: none. */
+  slotId: string;
   pickupName: string;
   pickupAddress: string;
   pickupCity: string;
@@ -135,7 +138,7 @@ function initialOrder(): OrderForm {
   const tomorrow = new Date(Date.now() + 24 * 3_600_000);
   tomorrow.setMinutes(0, 0, 0);
   return {
-    customer: null, hubCode: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
+    customer: null, hubCode: '', slotId: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
     pickupLat: '', pickupLng: '', dropLat: '', dropLng: '',
     consigneePhone: '', material: '', weightKg: '', packages: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
     reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', notes: '',
@@ -148,6 +151,16 @@ function coordError(value: string, other: string, max: number): string | undefin
   if (!v) return other.trim() ? 'Enter both latitude and longitude, or neither' : undefined;
   if (!/^-?\d{1,3}(\.\d+)?$/.test(v) || Math.abs(Number(v)) > max) return `Enter a number between -${max} and ${max}, e.g. ${max === 90 ? '18.7606' : '73.8636'}`;
   return undefined;
+}
+
+/** A hub's slots that can still be booked, for the order form. */
+function useOpenSlots(hubId: string | undefined) {
+  return useQuery({
+    queryKey: ['hub-slots', hubId ?? '', 'open'],
+    queryFn: () => api.get<{ items: HubSlot[] }>(`/hubs/${hubId}/slots`),
+    enabled: !!hubId,
+    select: (d) => d.items.filter((s) => s.state === 'OPEN'),
+  });
 }
 
 /** A customer's open hubs, for shipping an order from one. */
@@ -201,6 +214,10 @@ export function OrderNew() {
   const v = form.values;
   const hubs = useCustomerHubs(v.customer?.id);
   const hub = (hubs.data?.items ?? []).find((h) => h.code === v.hubCode) ?? null;
+  const slots = useOpenSlots(hub?.id);
+  // Only slots that end after the pickup: the API refuses the others.
+  const reportingIso = localInputToIso(v.reportingAt);
+  const slotChoices = (slots.data ?? []).filter((s) => !reportingIso || new Date(s.endsAt) > new Date(reportingIso));
 
   // Live price from the customer's rate card once the lane is known.
   const lane = useDebounced(
@@ -223,7 +240,7 @@ export function OrderNew() {
           customerId: f.customer?.id,
           // From a hub the API takes the pickup from the hub and refuses an address sent with it.
           ...(f.hubCode
-            ? { hubCode: f.hubCode }
+            ? { hubCode: f.hubCode, slotId: slotChoices.some((s) => s.slotId === f.slotId) ? f.slotId : undefined }
             : {
                 pickupName: f.pickupName.trim(), pickupAddress: f.pickupAddress.trim(), pickupCity: f.pickupCity.trim(), pickupState: f.pickupState,
                 pickupLat: f.pickupLat.trim() ? Number(f.pickupLat) : undefined,
@@ -262,6 +279,7 @@ export function OrderNew() {
             onChange={(c) => {
               form.set('customer', c);
               form.set('hubCode', '');
+              form.set('slotId', '');
             }}
           />
           {(hubs.data?.items.length ?? 0) > 0 && (
@@ -270,7 +288,10 @@ export function OrderNew() {
               options={(hubs.data?.items ?? []).map((h) => ({ value: h.code, label: `${h.name} (${h.code}), ${h.city.name}` }))}
               placeholder="An address, entered below"
               value={v.hubCode}
-              onChange={(e) => form.set('hubCode', e.target.value)}
+              onChange={(e) => {
+                form.set('hubCode', e.target.value);
+                form.set('slotId', '');
+              }}
               hint="Choose one of the customer's stores or warehouses: the pickup is taken from it."
             />
           )}
@@ -286,6 +307,17 @@ export function OrderNew() {
                   </Notice>
                 </div>
                 <TextField label="Reporting time" required type="datetime-local" value={v.reportingAt} onChange={(e) => form.set('reportingAt', e.target.value)} error={form.errors.reportingAt} />
+                {slotChoices.length > 0 && (
+                  <SelectField
+                    label="Delivery slot"
+                    options={slotChoices.map((s) => ({ value: s.slotId, label: `${slotLabel(s)} (${s.capacity - s.taken} free)` }))}
+                    placeholder="No slot"
+                    value={slotChoices.some((s) => s.slotId === v.slotId) ? v.slotId : ''}
+                    onChange={(e) => form.set('slotId', e.target.value)}
+                    hint="The window the customer chose; the order is expected by its end. Full slots and slots past their cut-off are not listed."
+                  />
+                )}
+                <ErrorBanner error={slots.error} />
               </div>
             ) : (
             <div className="form-grid">

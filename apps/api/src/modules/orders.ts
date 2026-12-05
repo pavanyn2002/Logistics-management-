@@ -13,6 +13,7 @@ import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
 import { CitiesService } from './cities';
 import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
+import { CURRENT_SLOT, SLOT_ID, SLOT_ID_MESSAGE, SlotsService, bookedSlotView } from './slots';
 import { FaresService, quoteTerms } from './fares';
 import { SettingsService } from './settings';
 import { BookingRulesService, StaffCancelDto } from './booking-rules';
@@ -47,6 +48,10 @@ export function hubOrPickup(pickupFields: readonly unknown[]): void {
 export class OrderFieldsDto {
   /** The customer's own code of the hub the order ships from (PRD HUB-4): the pickup is taken from the hub. */
   @IsOptional() @Matches(HUB_CODE, { message: HUB_CODE_MESSAGE }) hubCode?: string | null;
+  /** The delivery slot, as the slots endpoint lists it; the order must ship from the slot's hub (PRD SLT-3). */
+  @IsOptional() @Matches(SLOT_ID, { message: SLOT_ID_MESSAGE }) slotId?: string | null;
+  /** The hold made on that slot during checkout; without one the order takes a place if the slot has room. */
+  @IsOptional() @IsUUID() slotHoldId?: string | null;
   @ValidateIf(NO_HUB) @IsString() @MinLength(2) @MaxLength(160) pickupName: string;
   @ValidateIf(NO_HUB) @IsString() @MinLength(2) @MaxLength(300) pickupAddress: string;
   @ValidateIf(NO_HUB) @IsString() @MinLength(2) @MaxLength(80) pickupCity: string;
@@ -125,6 +130,7 @@ export class OrdersService {
     private readonly cities: CitiesService,
     private readonly fares: FaresService,
     private readonly hubs: HubsService,
+    private readonly slots: SlotsService,
   ) {}
 
   async quote(q: QuoteQuery) {
@@ -154,7 +160,9 @@ export class OrdersService {
       throw new DomainError('OVER_CAPACITY', `${dto.weightKg} kg is more than a ${type.name} can carry (${type.payloadKg} kg)`);
     }
     const reportingAt = new Date(dto.reportingAt);
-    const expectedDeliveryAt = dto.expectedDeliveryAt ? new Date(dto.expectedDeliveryAt) : null;
+    const slot = await this.slotOf(dto, hubId, reportingAt);
+    // An order in a slot is expected by the slot's end unless it says otherwise.
+    const expectedDeliveryAt = dto.expectedDeliveryAt ? new Date(dto.expectedDeliveryAt) : (slot?.endsAt ?? null);
     if (expectedDeliveryAt && expectedDeliveryAt <= reportingAt) throw new DomainError('BAD_DATES', 'Expected delivery must be after reporting time', 400);
 
     let consigneePhone: string | undefined;
@@ -218,9 +226,21 @@ export class OrdersService {
         },
       });
       if (dto.quoteId) await this.fares.claimQuote(tx, dto.quoteId, order.id);
+      if (slot) await this.slots.confirm(tx, { slot, orderId: order.id, customerId: dto.customerId, apiClientId, holdId: dto.slotHoldId, enforceCutoff: true });
       if (source.onCreate) await source.onCreate(tx, order);
       return order;
     });
+  }
+
+  /** The delivery slot an order names: at the hub it ships from, and not ending before the pickup (PRD SLT-3). */
+  private async slotOf(dto: NewOrderInput, hubId: string | null, reportingAt: Date) {
+    if (dto.slotId == null) {
+      if (dto.slotHoldId != null) throw new DomainError('BAD_REQUEST', 'Send slotId with slotHoldId: the hold is for that slot', 400);
+      return null;
+    }
+    const slot = await this.slots.forOrder(dto.slotId, hubId);
+    if (reportingAt >= slot.endsAt) throw new DomainError('SLOT_BEFORE_PICKUP', 'That slot ends before the goods are picked up: choose a later slot or an earlier reporting time');
+    return slot;
   }
 
   /**
@@ -287,10 +307,12 @@ export class OrdersService {
         offers: { include: { supplier: { select: { id: true, name: true } }, vehicle: { select: { id: true, regNo: true } } }, orderBy: { createdAt: 'desc' } },
         trips: { select: { id: true, tripNo: true, status: true }, orderBy: { createdAt: 'desc' } },
         hub: { select: { id: true, code: true, name: true, kind: true } },
+        slotBookings: CURRENT_SLOT,
       },
     });
     if (!order) throw notFound('Order');
-    return order;
+    const { slotBookings, ...rest } = order;
+    return { ...rest, slot: slotBookings[0] ? bookedSlotView(slotBookings[0]) : null };
   }
 
   async cancel(id: string) {

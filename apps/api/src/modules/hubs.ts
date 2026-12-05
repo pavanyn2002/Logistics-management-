@@ -77,7 +77,7 @@ const HUB_INCLUDE = {
 type HubRow = Prisma.HubGetPayload<{ include: typeof HUB_INCLUDE }>;
 
 /** What a storefront or the lookup is shown: no owner, contact or internal ids beyond the hub's own. */
-function publicHub(h: Pick<Hub, 'code' | 'name' | 'kind' | 'addressLine' | 'pincode' | 'lat' | 'lng' | 'openingHours' | 'holidays' | 'vehicleTypes' | 'priority' | 'active'> & { city: { code: string; name: string } }) {
+export function publicHub(h: Pick<Hub, 'code' | 'name' | 'kind' | 'addressLine' | 'pincode' | 'lat' | 'lng' | 'openingHours' | 'holidays' | 'vehicleTypes' | 'priority' | 'active'> & { city: { code: string; name: string } }) {
   return {
     code: h.code, name: h.name, kind: h.kind, addressLine: h.addressLine, pincode: h.pincode, lat: h.lat, lng: h.lng,
     city: { code: h.city.code, name: h.city.name }, openingHours: h.openingHours, holidays: h.holidays, vehicleTypes: h.vehicleTypes,
@@ -86,7 +86,7 @@ function publicHub(h: Pick<Hub, 'code' | 'name' | 'kind' | 'addressLine' | 'pinc
 }
 
 /** A hub with the zones and the city its service is decided by. */
-interface LoadedHub extends HubArea { row: Hub & { city: { code: string; name: string } }; city: ServedCity }
+export interface LoadedHub extends HubArea { row: Hub & { city: { code: string; name: string } }; city: ServedCity }
 
 // ---------- service ----------
 
@@ -167,9 +167,14 @@ export class HubsService {
     if (!place.pincode && (place.lat == null || place.lng == null)) {
       throw new DomainError('PLACE_REQUIRED', 'Send a PIN code, or both lat and lng', 400);
     }
-    const hubs = await this.loadOpen({ ownerId });
-    const ranked: RankedHub<LoadedHub>[] = rankHubs(hubs.filter((h) => hubServes(h, h.city, place)), place);
+    const ranked = await this.servingHubs(ownerId, place);
     return { items: ranked.map((r) => ({ hub: publicHub(r.hub.row), distanceKm: r.distanceKm })) };
+  }
+
+  /** The owner's open hubs that deliver to a place, best first. */
+  async servingHubs(ownerId: string, place: PlaceRef): Promise<RankedHub<LoadedHub>[]> {
+    const hubs = await this.loadOpen({ ownerId });
+    return rankHubs(hubs.filter((h) => hubServes(h, h.city, place)), place);
   }
 
   /**

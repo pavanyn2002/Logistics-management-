@@ -16,6 +16,7 @@ import { PINCODE, PlatformMilestone, milestoneFor } from '../domain/service-area
 import { CitiesService, ServedCity } from './cities';
 import { FaresService, quoteView } from './fares';
 import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
+import { CURRENT_SLOT, MoveSlotDto, SlotsService, bookedSlotView } from './slots';
 import { NO_HUB, OrderFieldsDto, OrdersService, hubOrPickup } from './orders';
 import { SettingsService } from './settings';
 
@@ -92,6 +93,7 @@ const PLATFORM_ORDER_SELECT = {
   material: true, weightKg: true, packages: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
   externalRequestHash: true, createdAt: true, updatedAt: true,
   hub: { select: { code: true } },
+  slotBookings: CURRENT_SLOT,
   trips: {
     select: { tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, lrNumber: true, pickupCode: { select: { code: true } } },
     orderBy: { createdAt: 'desc' as const },
@@ -126,6 +128,8 @@ export interface PlatformOrderView {
   helpers: number;
   /** The storefront's code of the hub the order ships from (PRD HUB-4), or null. */
   hubCode: string | null;
+  /** The delivery slot it is booked in (PRD SLT-3), or null. */
+  slot: ReturnType<typeof bookedSlotView> | null;
   pickup: PlatformPlace;
   drop: PlatformPlace;
   material: string;
@@ -149,6 +153,7 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
   return {
     id: o.id, orderNo: o.orderNo, externalRef: o.externalRef, status: o.status, serviceType: o.serviceType, pricePaise: o.pricePaise,
     pricing: o.pricing, fareLines: o.fareLines ?? null, quoteId: o.quoteId, helpers: o.helpers, hubCode: o.hub?.code ?? null,
+    slot: o.slotBookings[0] ? bookedSlotView(o.slotBookings[0]) : null,
     pickup: { name: o.pickupName, address: o.pickupAddress, city: o.pickupCity, state: o.pickupState, pincode: o.pickupPincode, lat: o.pickupLat, lng: o.pickupLng },
     drop: { name: o.dropName, address: o.dropAddress, city: o.dropCity, state: o.dropState, pincode: o.dropPincode, lat: o.dropLat, lng: o.dropLng },
     material: o.material, weightKg: o.weightKg, packages: o.packages, vehicleType: o.vehicleType,
@@ -236,6 +241,7 @@ export class PlatformOrdersService {
     private readonly cities: CitiesService,
     private readonly fares: FaresService,
     private readonly hubs: HubsService,
+    private readonly slots: SlotsService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -390,6 +396,16 @@ export class PlatformOrdersService {
     return { order: this.view(created), replayed: false };
   }
 
+  /** Moves the order to another slot of its hub before the cut-off (PRD SLT-4); the old place is freed. */
+  async moveSlot(client: ApiClientPrincipal, externalRef: string, dto: MoveSlotDto) {
+    const row = await this.findRow(client.clientId, externalRef);
+    if (!row) throw notFound('Order');
+    // Only the channel: an order already taken keeps its service even if new orders of it are switched off.
+    if (!(await this.settings.get()).channels.apiEnabled) throw new DomainError('CHANNEL_CLOSED', 'Platform API orders are switched off for this install.', 403);
+    await this.slots.move(row.id, dto, { kind: 'platform', customerId: client.customerId, apiClientId: client.clientId });
+    return this.get(client, externalRef);
+  }
+
   async get(client: ApiClientPrincipal, externalRef: string) {
     const row = await this.findRow(client.clientId, externalRef);
     if (!row) throw notFound('Order');
@@ -495,6 +511,12 @@ export class PlatformOrdersController {
   @Get('orders/:ref')
   get(@Param() p: ExternalRefParam, @CurrentClient() client: ApiClientPrincipal) {
     return this.platform.get(client, p.ref);
+  }
+
+  @Post('orders/:ref/slot')
+  @HttpCode(200)
+  moveSlot(@Param() p: ExternalRefParam, @Body() dto: MoveSlotDto, @CurrentClient() client: ApiClientPrincipal) {
+    return this.platform.moveSlot(client, p.ref, dto);
   }
 
   @Post('orders/:ref/cancel')

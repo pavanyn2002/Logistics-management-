@@ -5,6 +5,19 @@ follows the 13 patterns of the Guidelines for Prevention and Regulation of Dark 
 Protection Authority, 30 Nov 2023). It covers the booking API and what it lets an app do; the customer app (L10) is
 checked against it again when its screens are built. This is a working record, not legal advice.
 
+## 5 Dec 2026 — task L28 (delivery slots)
+
+Slots are offered by merchants' storefronts at their checkout, through the platform API; the storefront's own screens
+are the merchant's. What the API lets them do:
+
+| Pattern | How slots stand |
+|---|---|
+| False urgency | The API does not say how many places a slot has left, so a storefront has no count to show as "only 2 left": a slot is offered or not. A hold's expiry is real (`slots.holdMinutes`) and given as a time, not a countdown. |
+| Basket sneaking, drip pricing | Slots add no charge in this release; a slot fee (SLT-5) will be a fare line priced before booking. |
+| Bait and switch | A held place is the customer's until the hold lapses: the order takes it, and no other checkout can. An order is moved to another slot only by the storefront (the customer's request) before the cut-off, or by the operator. |
+
+Nothing else in the table below changes.
+
 ## 4 Dec 2026 — task L22 (booking rules)
 
 | Pattern | How the booking flow stands |

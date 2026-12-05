@@ -376,9 +376,68 @@ model Hub {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   orders       Order[]
+  slotTemplates SlotTemplate[]
 
   @@unique([ownerId, code])
   @@index([cityId, active])
+}
+
+/// A delivery window a hub offers each week on one weekday (PRD SLT-1). Effective-dated like fare rules: to change the
+/// window, end this one (validTo) and add another. Each date it applies is one slot (src/domain/slots.ts).
+model SlotTemplate {
+  id          String        @id @default(uuid())
+  hubId       String
+  hub         Hub           @relation(fields: [hubId], references: [id])
+  /// mon … sun
+  weekday     String
+  /// Minutes after local midnight; endMin may be 1440 (midnight).
+  startMin    Int
+  endMin      Int
+  /// Orders the slot takes.
+  capacity    Int
+  /// Minutes before the start after which the slot is no longer offered or changed by storefronts.
+  cutoffMin   Int
+  validFrom   DateTime
+  validTo     DateTime?
+  createdById String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  bookings    SlotBooking[]
+
+  @@index([hubId, weekday])
+}
+
+enum SlotBookingStatus {
+  /// Kept for a checkout until holdExpiresAt, then no longer counted.
+  HELD
+  /// Taken by an order.
+  CONFIRMED
+  /// Given back: a hold let go, or the order moved to another slot.
+  RELEASED
+}
+
+/// A place in a slot (PRD SLT-2 to SLT-4): held during a checkout, then confirmed by the order. A slot's places taken
+/// are its unexpired holds and its confirmed bookings whose order is not cancelled, counted under an advisory lock.
+model SlotBooking {
+  id            String            @id @default(uuid())
+  templateId    String
+  template      SlotTemplate      @relation(fields: [templateId], references: [id])
+  /// The slot's local date, YYYY-MM-DD.
+  date          String
+  startsAt      DateTime
+  endsAt        DateTime
+  status        SlotBookingStatus
+  customerId    String
+  /// The storefront that held it; null for staff.
+  apiClientId   String?
+  holdExpiresAt DateTime?
+  orderId       String?
+  order         Order?            @relation(fields: [orderId], references: [id])
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([templateId, date, status])
+  @@index([orderId])
 }
 
 model Vehicle {
@@ -605,6 +664,8 @@ model Order {
   /// The hub the order ships from (PRD HUB-4); its pickup was copied from the hub when the order was created.
   hubId               String?
   hub                 Hub?                @relation(fields: [hubId], references: [id])
+  /// The delivery slot it is booked in: the CONFIRMED one; earlier ones it moved from are RELEASED (PRD SLT-3, SLT-4).
+  slotBookings        SlotBooking[]
   /// The city a same-city order was served in (both ends in its zones); null for intercity orders.
   cityId              String?
   city                City?               @relation(fields: [cityId], references: [id])
