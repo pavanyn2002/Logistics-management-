@@ -600,6 +600,24 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
   last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
   still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
+- **Checkout slot picker and store connectors (task L34).** `ApiClient.embedKey` (`pk_` + 18 random bytes, not secret)
+  and `embedOrigins` (normalised origins, https only in production). `EmbedController` (public): `GET embed/slots`,
+  `POST embed/holds`, `DELETE embed/holds/:id`, each with `key` and checked against the request's `Origin`; holds go
+  through `SlotsService.hold` as the client's (`SlotBooking.viaPicker`), rate limited per address, and may take at most
+  `pickerHoldCap(capacity)` (half, rounded up) of a slot's places, counted under the slot's lock. `GET embed/slot-picker.js` serves
+  `SLOT_PICKER_JS` (ES5-level code, a shadow root, CSS custom properties, `lms-slot-held` and `lms-slot-released`
+  events; writes the hold, slot and the slot's hub into the target inputs; lets the hold go on a new address) with
+  `Cross-Origin-Resource-Policy: cross-origin`. CORS is a per-request delegate: any origin for `/api/v1/embed/`, the
+  configured origins elsewhere. `apps/connectors` is a separate Node service that calls only the storefront API with
+  each store's key: Shopify (OAuth install with a signed, shop-bound state; `orders/paid`, `orders/create` for cash on
+  delivery, `orders/cancelled`,
+  `app/uninstalled` and compliance webhooks checked by HMAC; fulfilment and fulfilment events through the Admin GraphQL
+  API) and WooCommerce (order webhooks checked by HMAC; notes, meta and status through the REST API). The platform's
+  events reach it at `/events/<shop id>` (Standard Webhooks). Deliveries are processed once (`firstSeen`, forgotten on
+  failure so the retry runs); orders map purely from the store's order, so a retry sends the same request; booked
+  references are kept per shop (bounded), `IDEMPOTENCY_CONFLICT` counts as booked, and `HOLD_EXPIRED` is retried once
+  without the hold. Store secrets are sealed with AES-256-GCM under `CONNECTOR_DATA_KEY` in one JSON file, read again
+  whenever it changed on disk (the add-shop command writes it too) and changed through `update`, on the shop as stored.
 - **Status webhooks, the OpenAPI document and sheet upload (task L33).** `WebhookEndpoint` (per API client: `url`,
   `events` (empty = all), `secretEnc` (AES-GCM with the data key), `active`), `WebhookEvent` (the outbox: `type`,
   `orderId`, `payload` `{type, timestamp, data}`) and `WebhookDelivery` (per event and endpoint: `status` PENDING,

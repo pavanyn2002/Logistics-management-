@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "workspaces": [
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "apps/connectors"
   ],
   "engines": {
     "node": ">=22"

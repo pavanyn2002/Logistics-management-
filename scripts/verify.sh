@@ -63,7 +63,7 @@ migrations_match_schema() {
 }
 
 no_focused_or_skipped_tests() {
-  ! grep -rnE "\b(it|describe|test)\.(only|skip)\(|\bx(it|describe)\(|\bfit\(" apps/api/src apps/api/test apps/web/src apps/web/e2e apps/driver/src apps/driver/App.tsx 2>/dev/null
+  ! grep -rnE "\b(it|describe|test)\.(only|skip)\(|\bx(it|describe)\(|\bfit\(" apps/api/src apps/api/test apps/web/src apps/web/e2e apps/connectors/src apps/connectors/test apps/driver/src apps/driver/App.tsx 2>/dev/null
 }
 
 no_secrets_committed() {
@@ -124,6 +124,10 @@ if [ -f apps/web/package.json ]; then
 else
   skip "web: all steps" "apps/web not present"
 fi
+# Store connectors (L34): built over the storefront API, tested against fake stores and a fake platform.
+step "connectors: typecheck"         npm run typecheck -w apps/connectors
+step "connectors: unit tests"        npm test -w apps/connectors
+step "connectors: production build"  npm run build -w apps/connectors
 # The native driver app lives outside the workspaces (own lock file); its checks run once its packages are installed.
 if [ -d apps/driver/node_modules ]; then
   step "driver app: typecheck"       bash -c "cd apps/driver && npm run typecheck"

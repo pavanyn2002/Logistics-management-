@@ -576,6 +576,44 @@ async function main() {
       await staff.getByRole('heading', { name: 'API clients' }).waitFor();
     });
 
+    await step("a store's checkout page shows the store's slots and holds the one the shopper picks", async () => {
+      // The checkout slot picker (L34): issued in the console, pasted on the store's own site, run in a shopper's browser.
+      const call = (method, p, body) => staffApi(staffCtx, staffAuth, method, p, body);
+      const SHOP = 'https://shop.smoke.test';
+      await call('PUT', '/settings/channels', { value: { apiEnabled: true } });
+      const customer = listOf(await call('GET', `/parties?role=CUSTOMER&q=${encodeURIComponent(data.customerName)}`)).find((p) => p.name === data.customerName);
+      assert(customer, 'The smoke customer was not found');
+      const clientName = `Smoke store ${tag}`;
+      await call('POST', '/api-clients', { name: clientName, customerId: customer.id });
+      await staff.goto(`${BASE}/admin/api-clients`);
+      const card = staff.locator('.card', { hasText: clientName }).first();
+      const picker = card.getByTestId('embed-picker');
+      await picker.getByTestId('embed-sites-input').fill(SHOP);
+      await picker.getByTestId('embed-sites-save').click();
+      await staff.getByText('Sites saved').waitFor();
+      await picker.getByTestId('embed-issue').click();
+      const snippet = picker.getByTestId('embed-snippet');
+      await snippet.waitFor();
+      const code = (await snippet.inputValue()).replace('data-lms-slot-picker ', 'data-lms-slot-picker data-hub-code="MAIN" ');
+      assert(code.includes('/api/v1/embed/slot-picker.js'), `The picker code does not load the script: ${code}`);
+
+      const shopCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      try {
+        const shop = await shopCtx.newPage();
+        await shop.route(`${SHOP}/**`, (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Checkout</title><h1>Checkout</h1>${code}` }));
+        await shop.goto(`${SHOP}/checkout`);
+        const slot = shop.locator('button.slot').first();
+        await slot.waitFor({ timeout: TIMEOUT });
+        await slot.click();
+        await shop.waitForFunction(() => document.querySelector('#delivery-hold')?.value.length > 0, null, { timeout: TIMEOUT });
+        assert((await slot.getAttribute('aria-pressed')) === 'true', 'The chosen slot is not shown as chosen');
+        const hub = await shop.locator('#delivery-hub').inputValue();
+        assert(hub === 'MAIN', `The picker did not write the slot's hub for the order: "${hub}"`);
+      } finally {
+        await shopCtx.close();
+      }
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

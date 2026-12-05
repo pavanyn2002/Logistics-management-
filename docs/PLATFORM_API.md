@@ -251,6 +251,40 @@ sent for a change that did not happen and none is lost when your address is down
 `webhook.test` event to check your receiver, rotate the secret (events are signed with the new one at once) and switch
 an address off. Events and their log are kept 30 days.
 
+## Checkout slot picker (task L34, 6 Dec 2026)
+
+For a store's own checkout page, without your secret key in the browser. The operator issues a picker key (`pk_…`,
+not secret) and lists your site's address (`https://shop.example.in`); the picker works only on the listed sites.
+Paste the code from Admin → API clients → *Checkout slot picker* where the checkout asks for delivery:
+
+```html
+<div data-lms-slot-picker data-key="pk_…" data-pincode-input="#shipping-pincode"
+     data-target="#delivery-hold" data-slot-target="#delivery-slot" data-hub-target="#delivery-hub"></div>
+<input type="hidden" id="delivery-hold" name="delivery_hold">
+<input type="hidden" id="delivery-slot" name="delivery_slot">
+<input type="hidden" id="delivery-hub" name="delivery_hub">
+<script src="https://<install>/api/v1/embed/slot-picker.js" async></script>
+```
+
+It lists the slots for the shopper's PIN code (or `data-hub-code`), holds the one chosen (letting go the one chosen
+before), fills the three inputs, and fires `lms-slot-held` on the element with `{holdId, slotId, expiresAt, date, from,
+to, hubCode}`. Your server then sends `slotId`, `slotHoldId` and `hubCode` with the order (`POST /platform/orders`): a
+slot is booked only at its own hub. A new PIN code (`setAddress`) lets the hold go, empties the inputs and fires
+`lms-slot-released`. A Shopify store uses the console's *Shopify cart page* code instead: it has its own PIN code box and
+saves the three values as cart attributes, which the Shopify connector reads from the order. Style it with
+CSS custom properties on the element: `--lms-accent`, `--lms-accent-text`, `--lms-border`, `--lms-radius`, `--lms-font`,
+`--lms-bg`, `--lms-muted`; or `::part(slot)`. From script: `LmsSlotPicker.mount(el, {key, pincode, hubCode})` returns
+`{setAddress({pincode}), reload(), hold()}`.
+
+The calls it makes are public and can be made from your own code too, from a listed site: `GET /embed/slots?key=&pincode=`
+(or `lat`, `lng`, `hubCode`, `days` up to 14), `POST /embed/holds {key, slotId}`, `DELETE /embed/holds/:id?key=`. Holds
+are limited per shopper address and lapse after the operator's hold time. Since the key is public, picker holds may take
+at most half of a slot's places (rounded up) at once: past that `POST /embed/holds` answers 409 `SLOT_FULL`, while your
+server, with its secret key, can still hold or book the remaining places.
+
+Shopify and WooCommerce stores can use the store connectors instead of calling the API themselves
+(`apps/connectors/README.md`).
+
 ## Errors
 
 Every error is JSON: `{code, message, details?}`.

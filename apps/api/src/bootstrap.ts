@@ -20,7 +20,11 @@ export async function createApp(): Promise<INestApplication> {
   app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }, crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.useBodyParser('json', { limit: '256kb' });
   app.useBodyParser('urlencoded', { limit: '64kb', extended: false });
-  app.enableCors({ origin: config.corsOrigins.length ? config.corsOrigins : false, credentials: false, maxAge: 600 });
+  // The checkout slot picker runs on stores' own sites: its calls answer any origin, and the picker key's list of sites
+  // decides (EmbedService). Every other route keeps the configured origins.
+  const staffCors = { origin: config.corsOrigins.length ? config.corsOrigins : false, credentials: false, maxAge: 600 };
+  const embedCors = { origin: true, methods: ['GET', 'POST', 'DELETE'], credentials: false, maxAge: 600 };
+  app.enableCors((req: { url?: string }, cb: (err: Error | null, options: object) => void) => cb(null, req.url?.startsWith('/api/v1/embed/') ? embedCors : staffCors));
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
   return app;

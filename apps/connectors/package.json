@@ -1,0 +1,19 @@
+{
+  "name": "@lms/connectors",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Store connectors (Shopify, WooCommerce) built over the platform's storefront API, as any outside integrator would (PRD STF-4, STF-5).",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "start": "node dist/server.js",
+    "add-shop": "node dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9",
+    "vitest": "^5.1.2"
+  }
+}

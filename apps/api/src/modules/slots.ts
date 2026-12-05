@@ -180,17 +180,25 @@ export class SlotsService {
   // --- holds (SLT-3) ---
 
   /** Holds a place in an open slot for a checkout; it lapses on its own after `slots.holdMinutes`. */
-  async hold(client: ApiClientPrincipal, slotId: string) {
+  async hold(client: ApiClientPrincipal, slotId: string, opts: { viaPicker?: boolean } = {}) {
     const { slot } = await this.resolve(slotId, { ownerId: client.customerId });
     const { slots: config } = await this.settings.get();
     return this.prisma.$transaction(async (tx) => {
-      const now = await this.takePlace(tx, slot, true);
+      const { now, capacity } = await this.takePlace(tx, slot, true);
+      // The picker's key is public, so anyone can hold with it from many addresses: its holds may take at most half of a
+      // slot's places, and the rest stays for orders the store's server places.
+      if (opts.viaPicker) {
+        const pickerHolds = await tx.slotBooking.count({
+          where: { templateId: slot.templateId, date: slot.date, viaPicker: true, status: SlotBookingStatus.HELD, holdExpiresAt: { gt: now } },
+        });
+        if (pickerHolds >= pickerHoldCap(capacity)) throw new DomainError('SLOT_FULL', 'Every place in that slot is held at checkout just now: choose another', 409);
+      }
       // A hold never outlives the cut-off: past it, the slot is no longer booked by storefronts.
       const expires = Math.min(now.getTime() + config.holdMinutes * 60_000, slot.cutoffAt.getTime());
       const hold = await tx.slotBooking.create({
         data: {
           templateId: slot.templateId, date: slot.date, startsAt: slot.startsAt, endsAt: slot.endsAt, status: SlotBookingStatus.HELD,
-          customerId: client.customerId, apiClientId: client.clientId, holdExpiresAt: new Date(expires),
+          customerId: client.customerId, apiClientId: client.clientId, holdExpiresAt: new Date(expires), viaPicker: opts.viaPicker === true,
         },
       });
       return { holdId: hold.id, slotId: slot.slotId, expiresAt: hold.holdExpiresAt };
@@ -310,7 +318,7 @@ export class SlotsService {
    * Counts the slot's places under its lock and refuses when none is free or, when asked, when its cut-off has passed.
    * The caller then writes its booking in the same transaction, before the lock is let go.
    */
-  private async takePlace(tx: Tx, slot: Slot, enforceCutoff: boolean): Promise<Date> {
+  private async takePlace(tx: Tx, slot: Slot, enforceCutoff: boolean): Promise<{ now: Date; capacity: number }> {
     const now = await this.lockSlot(tx, slot.slotId);
     // Capacity as it is now: staff may have changed it since the slot was listed.
     const template = await tx.slotTemplate.findUniqueOrThrow({ where: { id: slot.templateId }, select: { capacity: true } });
@@ -319,7 +327,7 @@ export class SlotsService {
     const state = slotState({ cutoffAt: enforceCutoff ? slot.cutoffAt : slot.endsAt, capacity: template.capacity }, taken, now);
     if (state === 'CLOSED') throw new DomainError('SLOT_CLOSED', enforceCutoff ? 'That slot is past its cut-off' : 'That slot has ended', 409);
     if (state === 'FULL') throw new DomainError('SLOT_FULL', 'That slot is full: choose another', 409);
-    return now;
+    return { now, capacity: template.capacity };
   }
 
   /** Takes the slot's lock and answers the database's time, the one clock every API process shares. */
@@ -361,6 +369,9 @@ export class SlotsService {
     return new Map(rows.map((r) => [slotIdOf(r.templateId, r.date), r._count._all]));
   }
 }
+
+/** How many places of a slot the checkout picker may hold at once: half, rounded up, so a slot of one can still be held. */
+export const pickerHoldCap = (capacity: number) => Math.ceil(capacity / 2);
 
 /** A place is taken by an unexpired hold, or by a confirmed booking whose order was not cancelled. */
 const TAKEN = (now: Date): Prisma.SlotBookingWhereInput => ({

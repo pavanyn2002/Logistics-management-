@@ -478,6 +478,8 @@ model SlotBooking {
   /// The storefront that held it; null for staff.
   apiClientId   String?
   holdExpiresAt DateTime?
+  /// Held by the checkout slot picker (public key), which may hold only part of a slot (L34).
+  viaPicker     Boolean           @default(false)
   orderId       String?
   order         Order?            @relation(fields: [orderId], references: [id])
   createdAt     DateTime          @default(now())
@@ -925,6 +927,10 @@ model ApiClient {
   customerId    String
   customer      Party             @relation(fields: [customerId], references: [id])
   active        Boolean           @default(true)
+  /// The checkout slot picker's publishable key (PRD STF-3; task L34): lists slots and holds one, nothing else.
+  embedKey      String?           @unique
+  /// The web addresses allowed to use the picker, as browsers send them in the Origin header.
+  embedOrigins  String[]          @default([])
   createdById   String
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
