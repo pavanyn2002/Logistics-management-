@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 0.3 |
-| Date | 3 Dec 2026 (0.3: release 1 additions from a comparison with similar products and a review of consumer, gig-worker and carriage rules; rows marked "(0.3)") |
+| Version | 0.4 |
+| Date | 5 Dec 2026 (0.4: merchant delivery from stores and hubs, owner, 5 Dec 2026: sections 5.23–5.27, assumptions A8–A10, rows marked "(0.4)"). 3 Dec 2026 (0.3: release 1 additions from a comparison with similar products and a review of consumer, gig-worker and carriage rules; rows marked "(0.3)") |
 | Status | Direction set by the owner on 2 Dec 2026 (section 2). Release 0 (intercity back office) is built; release 1 is the Bengaluru same-city pilot. |
 | Change | 0.2: one install per client company; orders from configurable channels (platforms, customer booking, staff); own drivers, agencies and third-party carriers; Bengaluru same-city goods first. New sections 5.14–5.21. |
 | Related | [TRD](TRD.md) · [Compliance](COMPLIANCE.md) · [Plan](PLAN.md) · [Progress](PROGRESS.md) |
@@ -37,6 +37,14 @@ Three service types share one order model: **same-city on demand** (book now, ne
 **same-city scheduled** (slots, multi-drop routes, as in Scrollengine), and **intercity full truck
 load** (release 0).
 
+(0.4, owner, 5 Dec 2026) One install serves **both delivery models**: it moves other people's goods, Porter-style
+(customer booking, platforms, business customers), and it delivers **a merchant's own store orders** (the client's
+own, or a merchant the client contracts with) from the merchant's stores, warehouses and hubs in several locations:
+the customer's location decides which hub serves the order, the customer picks a delivery slot at checkout, and the
+day's orders leave each hub on optimised multi-stop routes driven by the client's own drivers, gig drivers, agencies
+or carriers. Any storefront can connect: a custom-built store through the storefront API, Shopify and WooCommerce
+through ready adapters, or a sheet upload (sections 5.23–5.27).
+
 The first market is **Bengaluru**: same-city goods by mini-truck, pickup and truck, for the materials
 marketplace and the operator's own customers. Other cities and intercity lanes follow, then all of India.
 Passenger transport is out of scope (section 2, A2).
@@ -55,7 +63,10 @@ refuses to dispatch a trip that is not legally compliant.
 | A4 | Customers are **businesses and individuals**; orders also arrive from **platforms through the API**. Which channels are open is an admin setting. | Consumer booking, online payment and cash collection are in scope from release 1. |
 | A5 | Drivers use low-end Android phones with patchy data, and many prefer Kannada, Hindi or another regional language to English. | Offline-first app, voice and icon-led UI, WhatsApp fallback. |
 | A6 | Scale per install: a pilot of 50–500 bookings a day and 50–300 drivers, designed to reach 50,000 bookings a day and 10,000 drivers online at once across cities. | Real-time dispatch and tracking must scale horizontally (TRD §16). |
-| A7 | **One install per client company, one codebase for all clients.** Clients differ by admin settings, branding and enabled adapters, never by forked code. | Upgrades must run safely across many installs; every client-specific need becomes a setting or an adapter. |
+| A7 | **One install per client company, one codebase for all clients.** Clients differ by admin settings, branding and enabled adapters, never by forked code. (0.4, owner, 5 Dec 2026) The vendor hosts and runs each install as a managed service under a contract with the client, who gets the link; no multi-tenancy. | Upgrades must run safely across many installs; every client-specific need becomes a setting or an adapter. |
+| A8 | (0.4, owner, 5 Dec 2026) **A client may run several stores, warehouses or hubs in several locations**, and so may the merchants it delivers for. Which hub serves an order depends on where the customer is. | Hubs are first-class records with the area they serve, opening hours, cut-offs and slot capacity; routes start and end at a hub. |
+| A9 | (0.4, owner, 5 Dec 2026) **Storefronts are many and often custom-built**; some use Shopify or similar. The platform works with any of them through one storefront API, with adapters for the common ones. | No storefront-specific logic in the core; each storefront is an adapter over the same API. |
+| A10 | (0.4, proposed, to confirm) **Stock stays in the storefront.** The platform says which hubs and slots can serve an address; the storefront checks its own stock at that hub and sends the order with the hub chosen. | Keeps warehouse management out of scope (section 9) while letting the store pick a hub that has the goods. |
 
 ## 3. What existing software does
 
@@ -297,8 +308,8 @@ Only after assumption A2 is revisited and licences are in hand.
 | SVC-1 | Each order has a service type: same-city on demand, same-city scheduled, intercity full truck load. Admin enables the types the operator sells. | P0 |
 | SVC-2 | Cities and serviceable zones (polygons). A same-city order whose pickup or drop is outside the zones is refused with a clear message. Adding a city is configuration, not code. | P0 |
 | SVC-3 | Vehicle catalogue: vehicle types offered (two-wheeler, three-wheeler, mini-truck, pickup, light and heavy trucks), photo, payload and body size, and the service types that use them. | P0 |
-| SVC-4 | Scheduled bookings with time slots and slot capacity per zone and vehicle type. | P1 |
-| SVC-5 | Multi-stop orders (one pickup, several drops) with a delivery code per stop (extends ORD-4). | P1 |
+| SVC-4 | Scheduled bookings with time slots and slot capacity per zone and vehicle type. Replaced by SLT-1 to SLT-5 (0.4). | P1 |
+| SVC-5 | Multi-stop orders (one pickup, several drops) with a delivery code per stop (extends ORD-4). Replaced by RTS-1 to RTS-9 (0.4). | P1 |
 
 ### 5.16 Fares and driver earnings
 
@@ -392,6 +403,62 @@ drivers and agencies are the main supply**; carriers mainly cover small parcels 
 | GIG-1 | Platform-worker register: e-Shram UAN and state worker ID per driver; daily joiner and exit export; monthly engagement export; 14-day notice before deactivation; grievance tickets (Compliance §0.1). | P0 |
 | GIG-2 | (0.3) **Karnataka gig-worker Act 2025 duties** (Compliance §0.1, ⚠ wording for the client's lawyer): versioned driver terms that state the right to refuse tasks, with 14 days' notice of changes and each driver's acceptance kept (s.12); a published explanation, in Kannada and English, of the automated decisions on dispatch, fares, earnings and ratings (s.13); deactivation only on listed grounds, with written reasons and an appeal, immediate suspension only for harm to people (s.14); payouts at least weekly with every deduction explained (s.15); a named person drivers can reach, and an internal dispute committee with a written action report within 14 days and a link to the Board (ss.17, 18, 22); transaction reports to the State's verification system, or quarterly returns until it runs (s.21). | P0 |
 
+### 5.23 Stores, warehouses and hubs (0.4)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| HUB-1 | Hubs (store, warehouse, dark store, hub) owned by the client or by a business customer it delivers for: address, map point, contact, city, opening hours per weekday, holidays, the vehicle types that can load there. Added and closed, never deleted. | P0 |
+| HUB-2 | The area each hub serves: zones (SVC-2) and PIN codes, with a priority when areas overlap. | P0 |
+| HUB-3 | Hub lookup: for a customer address (map point or PIN code) and a merchant, the hubs that can serve it, nearest or highest priority first, with the earliest slot each can offer. | P0 |
+| HUB-4 | Every order can name the hub it ships from (by the merchant's own hub code); its pickup is then taken from the hub. An order without a hub is unchanged (free pickup address). | P0 |
+| HUB-5 | Hub-to-hub transfers as ordinary trips between two hubs (stock replenishment), shown on both hubs' boards. | P1 |
+
+### 5.24 Delivery slots (0.4; replaces SVC-4)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| SLT-1 | Slot templates per hub and weekday (for example 10:00–12:00), each with a capacity in orders (or stops) and a cut-off before its start; holidays close slots. Effective-dated like fare rules. | P0 |
+| SLT-2 | Available slots for an address and a hub (or for the best hub, HUB-3), counting orders already booked; a slot full or past its cut-off is not offered. | P0 |
+| SLT-3 | A slot is held for a few minutes during checkout and confirmed by the order; two checkouts racing for the last place get one each only if there is room (guarded count). Holds expire on their own. | P0 |
+| SLT-4 | The customer or the storefront moves an order to another slot before its cut-off; staff can move it later. The old place is freed. | P1 |
+| SLT-5 | Delivery fee per slot (for example express or evening slots) as a fare line, set by the merchant; zero by default. | P1 |
+
+### 5.25 Routes and multi-stop delivery (0.4; replaces SVC-5, extends ORD-4, DSP-7, RTE-7)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| RTS-1 | A route: hub, date and shift, vehicle, driver, start and end point, and an ordered list of stops. A stop is a pickup, a drop or a return pickup tied to one order, with its time window, planned arrival, parcels and its own status. | P0 |
+| RTS-2 | Each stop has its own proof of delivery (code, photo, signature or receiver name), its own arrival check (TRP-12), and fails on its own (receiver absent, refused, wrong address) without stopping the route; failed stops go back to their hub. | P0 |
+| RTS-3 | Parcels per order with a label (barcode or QR); the driver scans them at loading and at each drop; a missing or wrong parcel is flagged. | P1 |
+| RTS-4 | Route planning: the day's or a slot's orders at a hub grouped into routes and ordered, respecting time windows, vehicle capacity (weight, volume, count), drivers' shifts and the city's entry windows (CTY-1), minimising distance and late stops. Behind an adapter: a self-hosted open-source solver first; a commercial one may be added. | P0 |
+| RTS-5 | Planners see the plan on a map and a list, move stops between routes, lock a stop, and re-plan the rest; a new or failed order can be added to a route already on the road. | P0 |
+| RTS-6 | A route is assigned to an own-fleet driver, offered whole to a gig driver or an agency (accepting it is atomic, as DSP-4), or handed to a carrier stop by stop. | P0 |
+| RTS-7 | Route board: routes by hub with planned against actual, late and failed stops, and drivers' progress through the day. | P0 |
+| RTS-8 | The receiver is told the delivery window on the day, then "you are next" or "arriving in about N minutes" from the route's progress, with the tracking link; they can leave instructions or ask to move the slot. | P1 |
+| RTS-9 | A failed drop is offered the next slot (the receiver chooses by link, or staff choose), or returned to the merchant; a reverse pickup is an order with a pickup stop. | P1 |
+
+### 5.26 Storefront integration (0.4)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| STF-1 | One storefront API for any store (custom-built included): hub lookup (HUB-3), slots (SLT-2), slot hold (SLT-3), order with the hub, slot, items or parcels, the cash to collect and the receiver's details, cancel, slot change, status and proof of delivery. Idempotent by the store's order reference (CHN-2). Documented with an OpenAPI file and examples. | P0 |
+| STF-2 | Status pushed to the storefront by signed webhook (CHN-4) for every order, stop and route event the store needs, with retries and a delivery log; polling stays available. | P0 |
+| STF-3 | A checkout slot picker a store can embed in its own pages (a small script or an iframe) that shows the slots for the shopper's address and holds the chosen one, styled by the merchant. | P1 |
+| STF-4 | Shopify adapter: an app the merchant installs that brings paid orders in, maps the merchant's locations to hubs, writes fulfilment and tracking back, and offers slots at checkout where the merchant's plan allows it. | P1 |
+| STF-5 | WooCommerce adapter: a plugin with the same scope as STF-4. | P1 |
+| STF-6 | Sheet upload of a day's orders with row-level errors (CHN-7), with hub and slot columns. | P0 |
+| STF-7 | Each storefront is an API client (CHN-3) belonging to a merchant (the client itself or a business customer); it sees only its own hubs, orders and routes. | P0 |
+
+### 5.27 Own fleet and merchant money (0.4)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FLT-1 | Drivers employed by the client (or by a merchant) as well as gig drivers: an employment type on each driver; employed drivers work shifts at a hub and are assigned routes rather than offered jobs; gig-worker duties (GIG-2) apply to gig drivers only (⚠ lawyer to confirm the line). | P0 |
+| FLT-2 | Driver shifts and hub assignment, used by route planning (replaces DSP-8 for own fleet). | P0 |
+| FLT-3 | A merchant's own-goods deliveries raise no transport invoice: the delivery fee belongs to the store's sale; the platform records the route's cost (driver, vehicle, fuel, carrier) per order and per merchant for reports. Deliveries for other merchants are billed as today (TAX-1). ⚠ CA to confirm per client. | P0 |
+| FLT-4 | Cash on delivery of the goods' value (BKG-13): collected per stop, reconciled per route at the hub, paid on to the merchant with a remittance statement. | P1 |
+| FLT-5 | Merchant reports: on-time rate by slot, stops per route and per hour, failed-delivery reasons, cost per drop, by hub and day. | P1 |
+
 ## 6. Key journeys
 
 **J1 — Order to cash (happy path)**
@@ -472,7 +539,8 @@ notified with new ETA → costs split by policy at settlement.
 ## 9. Out of scope
 
 - Passenger vehicles of any kind
-- Part-load, hub operations and warehouse management
+- Part-load consolidation and warehouse management (stock, picking, packing, sorting at a hub). Hubs as places
+  orders and routes start from are in scope (0.4, section 5.23); stock stays in the storefront (A10).
 - Several client companies sharing one install (each client gets its own install, A7)
 - Our own lending to drivers (advances against trips only; any credit product would go
   through a licensed partner)

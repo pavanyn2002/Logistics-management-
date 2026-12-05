@@ -144,10 +144,15 @@ ship-task skill (owner, 3 Dec 2026):
    until after the pilot (`docs/PLAN.md`): it needs two trips per driver across dispatch, sourcing, presence and the
    driver app, and pilot trip data to tune. Mutation checks: L17 35 of 35 effective changes caught (after one test
    gained a drop point); L18 37 of 38 caught, the one left equivalent (a body code of 201 is 2xx either way). L26 (after its review, bug log 213-219) 14 of 15 caught, the one left equivalent (a beat after a stop finds every demo driver offline).
-8. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
+8. **Release 2 — merchant delivery from stores and hubs** (owner, 5 Dec 2026; PRD 0.4 §5.23–5.27, `docs/PLAN.md`
+   §0.1a): L27 hubs, L28 slots, L29 routes and stops, L30 route planning, L31 driver app route mode, L32 own fleet,
+   L33 storefront API and webhooks, L34 slot picker, Shopify and WooCommerce, L35 cash on delivery, L36 the receiver's
+   day and reattempts, L37 reports and transfers. **Next: L27.** Open: A10 (stock stays in the storefront) and the
+   go-ahead for webhooks in L33.
+9. **L13 — materials marketplace adapter**: built in the bundle fork `materials-commerce-platform-logistics`, branch
    `feat/logistics-platform-adapter` (2 Dec 2026). Left: switch it to webhooks once L2 is configured, and map the
    failed-delivery statuses from L21 (`HELD`, `RETURNING` → its `failed`; `RETURNED` → `returned`; they show as timeline notes until then). See `docs/BUNDLE.md`.
-9. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
+10. Waiting for an account or decision: **L2** status webhooks (on hold until the client confirms them with the
    businesses, owner, 2 Dec 2026; platforms poll meanwhile), publishing **L12** (Play Console), **L14** Karnataka rule
    pack (lawyer), the SMS vendor account and DLT registration (L15 live), and the live checks of Borzo and the other
    providers.
