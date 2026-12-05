@@ -137,6 +137,8 @@ interface OrderForm {
   expectedDeliveryAt: string;
   distanceKm: string;
   price: string;
+  cod: string;
+  receiverPays: boolean;
   notes: string;
 }
 
@@ -147,7 +149,7 @@ function initialOrder(): OrderForm {
     customer: null, hubCode: '', slotId: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
     pickupLat: '', pickupLng: '', dropLat: '', dropLng: '',
     consigneePhone: '', material: '', weightKg: '', packages: '', volumeL: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
-    reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', notes: '',
+    reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', cod: '', receiverPays: false, notes: '',
   };
 }
 
@@ -215,6 +217,7 @@ export function OrderNew() {
       expectedDeliveryAt: v.expectedDeliveryAt && (!expected ? 'Enter a valid date and time' : reporting && expected <= reporting ? 'Must be after the reporting time' : undefined),
       distanceKm: intError(v.distanceKm, 1, 6000, false),
       price: rupeesError(v.price, { required: false }) ?? undefined,
+      cod: rupeesError(v.cod, { required: false }) ?? undefined,
       notes: textError(v.notes, 0, 500, false),
     });
   });
@@ -268,6 +271,8 @@ export function OrderNew() {
           expectedDeliveryAt: localInputToIso(f.expectedDeliveryAt),
           distanceKm: f.distanceKm ? Number(f.distanceKm) : undefined,
           pricePaise: f.price.trim() ? (parseRupees(f.price) ?? undefined) : undefined,
+          codPaise: f.cod.trim() ? (parseRupees(f.cod) ?? undefined) : undefined,
+          fareAtDrop: f.receiverPays || undefined,
           notes: f.notes.trim(),
         }),
       ),
@@ -391,6 +396,14 @@ export function OrderNew() {
                 </Notice>
               )}
             </div>
+            <TextField
+              label="Cash on delivery (₹)" inputMode="decimal" value={v.cod} onChange={(e) => form.set('cod', e.target.value)} error={form.errors.cod}
+              hint="The goods' value the driver takes at the drop and you pay on to the customer. Leave blank if the goods are paid for." data-testid="order-cod"
+            />
+            <CheckField
+              label="The receiver pays the fare at the drop" checked={v.receiverPays} onChange={(e) => form.set('receiverPays', e.target.checked)}
+              hint="A cash order: the driver takes the fare at the drop, before the proof of delivery." data-testid="order-receiver-pays"
+            />
             <div className="span-2">
               <TextAreaField label="Notes" rows={2} value={v.notes} onChange={(e) => form.set('notes', e.target.value)} error={form.errors.notes} maxLength={500} />
             </div>

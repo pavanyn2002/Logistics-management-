@@ -10,6 +10,7 @@ import { OrderUpload } from './OrderUpload';
 import { Carriers, VehicleCatalogue } from './Catalogue';
 import { LiveTrips, MapsProviders } from './Maps';
 import { PaymentGateways, Payments } from './Payments';
+import { CodRemittances } from './Cod';
 import { Cities } from './Cities';
 import { ComplianceOverrides, ComplianceRules } from './Compliance';
 import { Dashboard } from './Dashboard';
@@ -105,6 +106,7 @@ export default function StaffApp() {
         <Route path="finance/trial-balance" element={<Guard needs="ledger.view"><TrialBalance /></Guard>} />
         <Route path="finance/ledger" element={<Guard needs="ledger.view"><Ledger /></Guard>} />
         <Route path="finance/payments" element={<Guard needs="payment.list"><Payments /></Guard>} />
+        <Route path="finance/cod" element={<Guard needs="cod.remit"><CodRemittances /></Guard>} />
         <Route path="compliance/rules" element={<ComplianceRules />} />
         <Route path="compliance/overrides" element={<Guard needs="compliance.overrides"><ComplianceOverrides /></Guard>} />
         <Route path="admin/users" element={<Guard needs="users.manage"><Users /></Guard>} />

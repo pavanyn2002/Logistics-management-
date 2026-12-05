@@ -224,6 +224,15 @@ export interface Order {
   paymentMode?: string;
   /** ONLINE orders: AWAITING until paid (not dispatched meanwhile), then PAID. */
   paymentStatus?: 'NOT_DUE' | 'AWAITING' | 'PAID';
+  /** The goods' value the driver takes at the drop for the customer (PRD BKG-13); 0 if none. */
+  codPaise?: number;
+  /** The receiver pays the fare at the drop (PRD BKG-14). */
+  fareAtDrop?: boolean;
+  /** What the driver took at the drop for the goods, and the statement it was paid on in (staff). */
+  codCollection?: {
+    amountPaise: number; mode: 'CASH' | 'UPI'; reference: string | null; collectedAt: string; outstandingPaise: number;
+    remittance: { id: string; remittanceNo: string; status: 'DRAFT' | 'PAID' | 'CANCELLED' } | null;
+  } | null;
   payBy?: string | null;
   status: OrderStatus;
   notes: string | null;

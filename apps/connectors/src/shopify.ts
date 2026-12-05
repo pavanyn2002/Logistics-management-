@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import type { StoreOrder } from './orders.js';
+import { moneyToPaise, type StoreOrder } from './orders.js';
 import { sameText } from './signatures.js';
 
 /**
@@ -31,6 +31,8 @@ export interface ShopifyOrder {
   created_at: string;
   phone?: string | null;
   total_price?: string;
+  /** What is still to pay: less than the total when part was paid by a gift card. */
+  total_outstanding?: string;
   location_id?: number | null;
   shipping_address?: ShopifyAddress | null;
   line_items: Array<{ quantity: number; grams?: number | null; requires_shipping?: boolean }>;
@@ -63,6 +65,7 @@ export function fromShopifyOrder(o: ShopifyOrder, hubs: Record<string, string>):
     slotId: attr(o, 'delivery_slot'),
     holdId: attr(o, 'delivery_hold'),
     valueRupees: Number(o.total_price ?? 0) || 0,
+    codPaise: isCashOnDelivery(o) ? (moneyToPaise(o.total_outstanding) ?? moneyToPaise(o.total_price) ?? 0) : 0,
     placedAt: new Date(o.created_at),
   };
 }

@@ -1,4 +1,4 @@
-import type { StoreOrder } from './orders.js';
+import { moneyToPaise, type StoreOrder } from './orders.js';
 
 /**
  * WooCommerce (PRD STF-5): the store sends order webhooks to the connector (WooCommerce → Settings → Advanced →
@@ -17,6 +17,8 @@ export interface WooOrder {
   status: string;
   date_created_gmt?: string;
   total?: string;
+  /** The payment gateway: `cod` for WooCommerce's cash on delivery. */
+  payment_method?: string;
   shipping?: WooAddress;
   billing?: WooAddress;
   line_items: Array<{ quantity: number; meta_data?: Array<{ key: string; value: unknown }> }>;
@@ -51,6 +53,7 @@ export function fromWooOrder(o: WooOrder, site: string, hubs: Record<string, str
     slotId: meta(o, '_lms_slot_id'),
     holdId: meta(o, '_lms_hold_id'),
     valueRupees: Number(o.total ?? 0) || 0,
+    codPaise: o.payment_method === 'cod' ? (moneyToPaise(o.total) ?? 0) : 0,
     placedAt: new Date(o.date_created_gmt ? `${o.date_created_gmt.replace(/Z?$/, '')}Z` : Date.now()),
   };
 }

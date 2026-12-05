@@ -600,6 +600,23 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   leaving an assigned route, `hirePricePaise` for the target); re-planning a running route starts from the driver's
   last position when fresher than `STALE_SIGNAL_MIN`, else from the last stop reached, with the reached stops' load
   still counted. The board's `etaAt` per stop and `expectedLate` per route come from the same start (`etaFrom`).
+- **Cash on delivery (task L35).** `Order.codPaise` (the goods' value, capped by `cash.codMaxPaise`) and
+  `Order.fareAtDrop` (forces `paymentMode` CASH). `CodCollection` (one per order and trip: amount, `mode` CASH or UPI,
+  `reference`, `outstandingPaise` still on the driver, `remittanceId`) and `CashCollection.mode`/`reference` for fares.
+  `CodService.collect` locks the trip, needs `AT_THE_DROP` and the exact amount, and posts driver cash (or bank for UPI)
+  against `COD_PAYABLE` for the merchant; `CashService.collect` does the same for a fare at the drop.
+  `TripsService.submitPod` calls `requireDoorPayments` (unless returning to the sender). The route's cash-up
+  (`CashDeposit.routeId`, unique; `expectedPaise`, `shortPaise`, `note`) runs under the driver's cash lock, takes the
+  count off the route's open collections oldest first with guarded `updateMany`, and posts cash against driver cash;
+  `CashService.deposit` allocates over fare and COD collections the same way. Remittances (`CodRemittance`, numbered
+  `COD/<FY>/<n>` from `nextCounter`) are drafted under an advisory lock per merchant from collections with nothing
+  outstanding and no statement; paying moves DRAFT to PAID with a guarded update and posts `COD_PAYABLE` against bank;
+  withdrawing releases the collections. A UPI collection is ready only once finance confirms it (`upiConfirmedAt`); a
+  rejected one becomes CASH owed by the driver (driver cash against bank). References are unique on both collection
+  tables and checked across them. A door payment is refunded (`/cod/refund`, `/cash/refund`, reversing entries, a
+  `COD_REFUNDED` or `FARE_REFUNDED` event) before `deliveryFailed`, which refuses while one stands; the cash-up needs the
+  route COMPLETED. `PlatformCodController` shows a client its own merchant's statements. The
+  driver web and native apps show a door payments card; the connectors map Shopify and WooCommerce COD orders.
 - **Checkout slot picker and store connectors (task L34).** `ApiClient.embedKey` (`pk_` + 18 random bytes, not secret)
   and `embedOrigins` (normalised origins, https only in production). `EmbedController` (public): `GET embed/slots`,
   `POST embed/holds`, `DELETE embed/holds/:id`, each with `key` and checked against the request's `Origin`; holds go

@@ -9,6 +9,7 @@ import { bpsToPercent, formatPaise, parseRupees } from '../lib/money';
 import { ACTIVE_TRIP_STATUSES, ARRIVAL_STATUSES, type TripDetail, type TripMessages, type TripStatus } from '../lib/types';
 import { Button, ErrorBanner, Modal, SelectField, TextAreaField, TextField, useAction } from '../ui';
 import { currentPosition } from './geo';
+import { DoorPayments } from './DoorPayments';
 import { DriverError } from './errors';
 import { FailedDelivery, ParcelScan, SignaturePad } from './StopTools';
 import { StatusPill } from './Trips';
@@ -624,6 +625,7 @@ export function TripScreen() {
       <ParcelScan trip={trip} />
       <NextStep trip={trip} />
       {trip.status === 'AT_DROP' && <FailedDelivery trip={trip} />}
+      {!trip.returnToSender && <DoorPayments trip={trip} />}
       {showPod && <PodSection trip={trip} />}
       {PAID_LIVE.includes(trip.status) && <PaidForCustomer trip={trip} />}
       {MESSAGE_LIVE.includes(trip.status) && <QuickMessages trip={trip} />}

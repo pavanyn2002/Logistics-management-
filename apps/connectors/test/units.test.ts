@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Sealer } from '../src/crypto.js';
-import { type StoreOrder, phoneDigits, platformOrder } from '../src/orders.js';
+import { type StoreOrder, moneyToPaise, phoneDigits, platformOrder } from '../src/orders.js';
 import { fromShopifyOrder, installState, installStateOk, shopDomainOk } from '../src/shopify.js';
 import { saveShop } from '../src/shops.js';
 import { platformEventOk, shopifyQueryOk, shopifyWebhookOk, wooWebhookOk } from '../src/signatures.js';
@@ -17,7 +17,7 @@ const order = (over: Partial<StoreOrder> = {}): StoreOrder => ({
   externalRef: 'shopify-1001', label: '#1001',
   address: { name: 'Asha Rao', line1: '12, 4th Cross', line2: 'BTM 2nd Stage', city: 'Bengaluru', state: 'KA', zip: '560 076', phone: '+91 98450 12345', lat: 12.91, lng: 77.61 },
   items: [{ quantity: 2, grams: 700, shipped: true }, { quantity: 1, grams: null, shipped: true }, { quantity: 1, grams: 0, shipped: false }],
-  hubCode: null, slotId: null, holdId: null, valueRupees: 1499.5, placedAt: new Date('2026-12-06T04:00:00Z'), ...over,
+  hubCode: null, slotId: null, holdId: null, valueRupees: 1499.5, codPaise: 0, placedAt: new Date('2026-12-06T04:00:00Z'), ...over,
 });
 
 describe('store orders to platform orders', () => {
@@ -69,6 +69,24 @@ describe('store orders to platform orders', () => {
     expect(fromShopifyOrder({ id: 1, name: '#1', created_at: '2026-12-06T00:00:00Z', line_items: [], shipping_address: { country_code: 'US' } }, {})).toBeNull();
   });
 
+  it('takes the amount still to pay at the door on a cash on delivery order, and none on a paid one', () => {
+    const base = {
+      id: 5002, name: '#1002', created_at: '2026-12-06T04:00:00Z', total_price: '1,499.50', line_items: [{ quantity: 1 }],
+      shipping_address: { address1: 'BTM', city: 'Bengaluru', province_code: 'KA', zip: '560076', country_code: 'IN' },
+    };
+    expect(fromShopifyOrder({ ...base, payment_gateway_names: ['Cash on Delivery (COD)'] }, {})?.codPaise).toBe(1499_50);
+    // Part paid by a gift card: only what is outstanding is taken at the door.
+    expect(fromShopifyOrder({ ...base, payment_gateway_names: ['gift_card', 'Cash on Delivery (COD)'], total_outstanding: '999.5' }, {})?.codPaise).toBe(999_50);
+    expect(fromShopifyOrder({ ...base, payment_gateway_names: ['razorpay'] }, {})?.codPaise).toBe(0);
+    expect(platformOrder({ ...order(), codPaise: 1499_50 }, settings)).toMatchObject({ body: { codPaise: 1499_50 } });
+    expect('codPaise' in ((platformOrder(order(), settings) as { body: object }).body)).toBe(false);
+  });
+
+  it('reads store money figures in paise without rounding errors', () => {
+    expect(['0.1', '0.29', '1499.5', '1,23,456.78', '7'].map(moneyToPaise)).toEqual([10, 29, 1499_50, 1_23_456_78, 700]);
+    expect(['', '-5', '1.234', 'abc', undefined].map(moneyToPaise)).toEqual([null, null, null, null, null]);
+  });
+
   it('reads a WooCommerce order: the plugin\'s meta, the shipping method mapped to a hub, the billing phone', () => {
     const w = fromWooOrder({
       id: 88, number: '88', status: 'processing', date_created_gmt: '2026-12-06T04:00:00', total: '450.00',
@@ -76,7 +94,9 @@ describe('store orders to platform orders', () => {
       billing: { phone: '9845012345' }, line_items: [{ quantity: 3 }], shipping_lines: [{ method_id: 'flat_rate', instance_id: '4' }],
       meta_data: [{ key: '_lms_slot_id', value: 's@2026-12-08' }, { key: '_lms_hold_id', value: 'h' }],
     }, 'acme', { 'flat_rate:4': 'MAIN' });
-    expect(w).toMatchObject({ externalRef: 'woo-acme-88', label: '#88', hubCode: 'MAIN', slotId: 's@2026-12-08', holdId: 'h', address: { phone: '9845012345' }, placedAt: new Date('2026-12-06T04:00:00Z') });
+    expect(w).toMatchObject({ externalRef: 'woo-acme-88', label: '#88', hubCode: 'MAIN', slotId: 's@2026-12-08', holdId: 'h', address: { phone: '9845012345' }, placedAt: new Date('2026-12-06T04:00:00Z'), codPaise: 0 });
+    const cod = fromWooOrder({ id: 89, status: 'processing', total: '450.00', payment_method: 'cod', billing: { address_1: 'MG Road', city: 'Bengaluru', state: 'KA', country: 'IN' }, line_items: [{ quantity: 1 }] }, 'acme', {});
+    expect(cod?.codPaise).toBe(450_00);
   });
 });
 

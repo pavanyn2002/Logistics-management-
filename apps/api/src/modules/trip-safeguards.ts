@@ -133,6 +133,16 @@ export class TripSafeguardsService {
     const to: TripStatus = dto.action === 'RETURN' ? 'RETURNING' : 'HELD';
     // The status change and the return charge commit together.
     const returnCharge = await this.prisma.$transaction(async (tx) => {
+      // Money taken at the door goes back before the goods do (review of L35): the trip row lock orders this against a
+      // payment being recorded at the same moment.
+      await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${id} FOR UPDATE`;
+      const [goods, fare] = await Promise.all([
+        tx.codCollection.findUnique({ where: { tripId: id }, select: { id: true } }),
+        tx.cashCollection.findFirst({ where: { tripId: id, trip: { order: { fareAtDrop: true } } }, select: { id: true } }),
+      ]);
+      if (goods || fare) {
+        throw new DomainError('DOOR_PAYMENT_TAKEN', 'The receiver paid at the door: give the payment back and record that before reporting the failed delivery', 409);
+      }
       await this.trips.move(tx, trip, to, user.id, { note: dto.note ?? FAIL_TEXT[reason] }, { failReason: reason, ...(to === 'RETURNING' ? { returnToSender: true } : {}) });
       await tx.tripEvent.create({ data: { tripId: id, type: 'DELIVERY_FAILED', actorId: user.id, note: dto.note ?? null, data: { action: dto.action, reason, waitedMin, from: trip.status } } });
       // The parcels are back on the vehicle: a later attempt scans them off again (review of L31).

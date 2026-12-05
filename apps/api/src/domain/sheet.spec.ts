@@ -60,6 +60,14 @@ describe("a row's order", () => {
     expect(rowFields({ ...base, pickupAt: '2026-02-30 09:00' })).toMatchObject({ ok: false, errors: [expect.stringMatching(/not a date/)] });
   });
 
+  it('reads cash on delivery and the receiver paying the fare at the drop', () => {
+    const row = { reference: 'SO-1', dropName: 'Asha', dropAddress: 'BTM', dropCity: 'Bengaluru', dropState: '29', material: 'Retail', weightKg: '2', vehicleType: 'TWO_WHEELER', pickupAt: '2026-12-08 09:00' };
+    expect(rowFields({ ...row, codRupees: '1,499.50', receiverPays: 'Yes' })).toMatchObject({ ok: true, fields: { codPaise: 149950, fareAtDrop: true } });
+    expect(rowFields({ ...row, receiverPays: 'no' })).toMatchObject({ ok: true, fields: { fareAtDrop: false } });
+    const bad = rowFields({ ...row, codRupees: 'all', receiverPays: 'maybe' });
+    expect((bad as { errors: string[] }).errors).toEqual([expect.stringMatching(/^codRupees:/), expect.stringMatching(/^receiverPays:/)]);
+  });
+
   it('turns rupees into paise without floating point', () => {
     expect(rupeesToPaise('0.29')).toBe(29);
     expect(rupeesToPaise('1,00,000')).toBe(10_000_000);

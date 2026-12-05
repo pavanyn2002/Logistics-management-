@@ -563,6 +563,8 @@ export class TripsService {
     if (dto.signatureFileId && !(await this.prisma.storedFile.count({ where: { id: dto.signatureFileId, tripId: id, mime: { startsWith: 'image/' } } }))) {
       throw new DomainError('BAD_FILES', "The signature must be an image taken on this trip's drop");
     }
+    // Money taken at the door comes first (PRD BKG-13, BKG-14): the goods are not handed over unpaid.
+    if (!trip.returnToSender) await this.requireDoorPayments(trip);
     // Every labelled parcel scanned off at the drop, or the shortage said (RTS-3); a return is handed back whole.
     const short = trip.returnToSender ? [] : missingAt(await this.prisma.parcel.findMany({ where: { orderId: trip.orderId } }), 'DROP');
     if (short.length && !dto.shortageNote?.trim()) {
@@ -584,6 +586,19 @@ export class TripsService {
       await this.move(tx, trip, 'POD_SUBMITTED', user.id, { note: otpVerified ? confirmedBy : 'POD photo submitted' });
       return tx.trip.findUnique({ where: { id }, include: { pod: true } });
     });
+  }
+
+  private async requireDoorPayments(trip: Trip) {
+    const order = await this.prisma.order.findUniqueOrThrow({
+      where: { id: trip.orderId },
+      select: { codPaise: true, fareAtDrop: true, paymentMode: true, codCollection: { select: { id: true } }, trips: { where: { id: trip.id }, select: { cashCollection: { select: { id: true } } } } },
+    });
+    if (order.codPaise > 0 && !order.codCollection) {
+      throw new DomainError('COD_NOT_COLLECTED', 'Take the cash on delivery for the goods (cash or UPI) before handing them over', 409, { codPaise: order.codPaise });
+    }
+    if (order.fareAtDrop && order.paymentMode === 'CASH' && !order.trips[0]?.cashCollection) {
+      throw new DomainError('FARE_NOT_COLLECTED', 'The receiver pays the fare at the drop: take it (cash or UPI) before the proof of delivery', 409);
+    }
   }
 
   async verifyPod(id: string, dto: VerifyPodDto, user: AuthUser) {

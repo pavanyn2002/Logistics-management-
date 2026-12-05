@@ -196,6 +196,7 @@ model Party {
   apiClients     ApiClient[]
   hubs           Hub[]
   shifts         DriverShift[]
+  codRemittances CodRemittance[]
 
   @@index([phone])
   @@index([parentId])
@@ -707,6 +708,11 @@ model Order {
   /// The client's own store's goods (PRD FLT-3): no transport invoice. Fixed when the order is created, as the tax mode is.
   ownGoods            Boolean             @default(false)
   paymentMode         OrderPaymentMode    @default(CREDIT)
+  /// Cash on delivery of the goods' value for the sender (PRD BKG-13), in paise; 0 for none. Fixed when the order is made.
+  codPaise            Int                 @default(0)
+  /// The receiver pays the fare at the drop, in cash or by UPI (PRD BKG-14); only with paymentMode CASH.
+  fareAtDrop          Boolean             @default(false)
+  codCollection       CodCollection?
   /// An online order is not dispatched, assigned or handed to a carrier until it is PAID (task L16).
   paymentStatus       OrderPaymentStatus  @default(NOT_DUE)
   /// An online order still not paid by then is cancelled.
@@ -1130,6 +1136,7 @@ model Trip {
   settlement     Settlement?
   invoice        Invoice?
   cashCollection CashCollection?
+  codCollection  CodCollection?
   carrierBooking CarrierBooking?
   calls          Call[]
   messages       TripMessage[]
@@ -1428,30 +1435,99 @@ model DriverPresence {
 
 /// Cash the driver collected from the customer on a cash order (PRD PAY-1); one per trip.
 model CashCollection {
-  id               String   @id @default(uuid())
-  tripId           String   @unique
-  trip             Trip     @relation(fields: [tripId], references: [id])
+  id               String      @id @default(uuid())
+  tripId           String      @unique
+  trip             Trip        @relation(fields: [tripId], references: [id])
   driverId         String
   supplierId       String
   customerId       String
   amountPaise      Int
   /// What the driver still holds of it: reduced when it is netted in the trip's settlement or by a deposit.
   outstandingPaise Int
-  collectedAt      DateTime @default(now())
+  /// CASH, or UPI paid to the operator's account at the drop (nothing then stays with the driver).
+  mode             PaymentMode @default(CASH)
+  /// The UPI reference the receiver's app showed; never used twice (a reference stands for one payment).
+  reference        String?     @unique
+  collectedAt      DateTime    @default(now())
   recordedById     String
 
   @@index([driverId, collectedAt])
 }
 
+/// The goods' value taken at the drop for the sender (PRD BKG-13, FLT-4): owed to the merchant until it is remitted.
+model CodCollection {
+  id               String         @id @default(uuid())
+  orderId          String         @unique
+  order            Order          @relation(fields: [orderId], references: [id])
+  tripId           String         @unique
+  trip             Trip           @relation(fields: [tripId], references: [id])
+  driverId         String
+  /// The merchant it is owed to (the order's customer).
+  customerId       String
+  amountPaise      Int
+  /// CASH or UPI.
+  mode             PaymentMode
+  /// The UPI reference the receiver's app showed; never used twice.
+  reference        String?        @unique
+  /// Cash the driver still holds of it, until the route's cash-up or a deposit; 0 for UPI.
+  outstandingPaise Int
+  /// Finance found the UPI payment on the bank statement: only then is it paid on to the merchant.
+  upiConfirmedAt   DateTime?
+  upiConfirmedById String?
+  /// Finance found no such UPI payment: it became cash the driver owes (mode CASH, outstanding the full amount).
+  upiRejectedAt    DateTime?
+  upiRejectNote    String?
+  collectedAt      DateTime       @default(now())
+  recordedById     String
+  remittanceId     String?
+  remittance       CodRemittance? @relation(fields: [remittanceId], references: [id])
+
+  @@index([driverId, collectedAt])
+  @@index([customerId, remittanceId])
+  @@index([remittanceId])
+}
+
+enum RemittanceStatus {
+  DRAFT
+  PAID
+  CANCELLED
+}
+
+/// A statement of COD paid on to a merchant (PRD FLT-4): drafted from collections the operator holds, then paid by bank.
+model CodRemittance {
+  id           String           @id @default(uuid())
+  remittanceNo String           @unique
+  customerId   String
+  customer     Party            @relation(fields: [customerId], references: [id])
+  status       RemittanceStatus @default(DRAFT)
+  totalPaise   Int
+  /// The bank transfer's reference (UTR), when paid.
+  reference    String?
+  createdById  String
+  createdAt    DateTime         @default(now())
+  paidAt       DateTime?
+  paidById     String?
+  collections  CodCollection[]
+
+  @@index([customerId, createdAt])
+  @@index([status])
+}
+
 /// Cash a driver handed over to the operator, applied to the oldest collections first.
 model CashDeposit {
-  id          String      @id @default(uuid())
-  driverId    String
-  amountPaise Int
-  mode        PaymentMode
-  reference   String?
-  createdById String
-  createdAt   DateTime    @default(now())
+  id            String      @id @default(uuid())
+  driverId      String
+  amountPaise   Int
+  mode          PaymentMode
+  reference     String?
+  /// Set for a route's cash-up at the hub: what the route's drops took in cash, and what was short of it.
+  routeId       String?     @unique
+  route         Route?      @relation(fields: [routeId], references: [id])
+  expectedPaise Int?
+  shortPaise    Int?
+  note          String?
+  createdById   String
+  createdAt     DateTime    @default(now())
 
   @@index([driverId, createdAt])
 }
@@ -2031,35 +2107,37 @@ enum StopKind {
 /// keeps its own proof of delivery, arrival check and failed delivery. Stop and route progress are read from the trips
 /// (src/domain/routes.ts).
 model Route {
-  id             String      @id @default(uuid())
-  routeNo        String      @unique
+  id             String       @id @default(uuid())
+  routeNo        String       @unique
   hubId          String
-  hub            Hub         @relation(fields: [hubId], references: [id])
+  hub            Hub          @relation(fields: [hubId], references: [id])
   /// Local date, YYYY-MM-DD.
   date           String
   /// The shift, as instants (from the local date and times).
   startsAt       DateTime
   endsAt         DateTime
-  status         RouteStatus @default(PLANNED)
+  status         RouteStatus  @default(PLANNED)
   vehicleId      String?
-  vehicle        Vehicle?    @relation(fields: [vehicleId], references: [id])
+  vehicle        Vehicle?     @relation(fields: [vehicleId], references: [id])
   driverId       String?
-  driver         Party?      @relation("RouteDriver", fields: [driverId], references: [id])
+  driver         Party?       @relation("RouteDriver", fields: [driverId], references: [id])
   /// The vehicle's owner, paid for its trips.
   supplierId     String?
   /// A fixed hire for the whole route, split over its orders' trips; it stays the same when an order leaves (the
   /// unsettled trips share it again) and grows by an added order's hire. Null: each trip is paid on its own.
   hirePricePaise Int?
-  supplier       Party?      @relation("RouteSupplier", fields: [supplierId], references: [id])
+  supplier       Party?       @relation("RouteSupplier", fields: [supplierId], references: [id])
   note           String?
   cancelNote     String?
   createdById    String
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
   stops          RouteStop[]
   orders         Order[]
   trips          Trip[]
   costs          RouteCost[]
+  /// The driver's cash for the route, counted at the hub (PRD FLT-4).
+  cashUp         CashDeposit?
 
   @@index([hubId, date])
   @@index([driverId, status])

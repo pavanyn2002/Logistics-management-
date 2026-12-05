@@ -163,6 +163,7 @@ export class CarriersService {
     if (order.paymentStatus === 'AWAITING') throw new DomainError('AWAITING_PAYMENT', 'This booking is to be paid online first', 409);
     if (order.routeId) throw new DomainError('ORDER_ON_ROUTE', 'This order is a stop of a route: take it off the route first', 409);
     if (order.paymentMode === 'CASH') throw new DomainError('CASH_NOT_FOR_CARRIERS', 'Cash orders go to our own drivers: a carrier cannot collect for us', 422);
+    if (order.codPaise > 0) throw new DomainError('CASH_NOT_FOR_CARRIERS', 'Cash on delivery orders go to our own drivers: a carrier cannot collect for the sender', 422);
     const { eway } = await this.settings.get();
     if (ewayRequired(order.declaredValueRupees, eway.thresholdRupees)) {
       throw new DomainError('EWAY_NOT_FOR_CARRIERS', 'Goods needing an e-way bill go in our own vehicles, whose numbers we know', 422);

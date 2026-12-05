@@ -10,7 +10,7 @@ export const SHEET_COLUMNS = [
   'pickupName', 'pickupAddress', 'pickupCity', 'pickupState', 'pickupPincode',
   'dropName*', 'dropAddress*', 'dropCity*', 'dropState*', 'dropPincode', 'dropLat', 'dropLng', 'receiverPhone',
   'material*', 'weightKg*', 'packages', 'volumeL', 'vehicleType*', 'declaredValueRupees', 'priceRupees', 'paymentMode',
-  'distanceKm', 'helpers', 'notes',
+  'codRupees', 'receiverPays', 'distanceKm', 'helpers', 'notes',
 ] as const;
 
 const NAMES = SHEET_COLUMNS.map((c) => c.replace('*', ''));
@@ -121,6 +121,17 @@ export function rowFields(values: Record<string, string>): { ok: true; reference
     const paise = rupeesToPaise(v.priceRupees);
     if (paise == null || paise < 1) errors.push('priceRupees: an amount such as 450 or 450.50');
     else fields.pricePaise = paise;
+  }
+  // Cash on delivery for the goods (PRD BKG-13), and the receiver paying the fare at the drop (PRD BKG-14).
+  if (v.codRupees !== undefined) {
+    const paise = rupeesToPaise(v.codRupees);
+    if (paise == null) errors.push('codRupees: the amount to collect for the goods, such as 1499 or 1499.50');
+    else fields.codPaise = paise;
+  }
+  if (v.receiverPays !== undefined) {
+    const yes = /^(yes|y|true|1)$/i.test(v.receiverPays);
+    if (!yes && !/^(no|n|false|0)$/i.test(v.receiverPays)) errors.push('receiverPays: yes or no');
+    else fields.fareAtDrop = yes;
   }
   if (fields.serviceType === undefined && v.hubCode) fields.serviceType = 'CITY_SCHEDULED';
 

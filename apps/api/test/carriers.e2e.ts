@@ -90,6 +90,9 @@ describe('carriers', () => {
       expect(quotes).toEqual([{ carrier: 'mock', name: 'Test carrier', available: true, costPaise: RATE, marginPaise: order.pricePaise - RATE }]);
       const cash = await openOrder({ paymentMode: 'CASH' });
       expect((await A().get(`/orders/${cash.id}/carrier-quotes`).expect(422)).body.code).toBe('CASH_NOT_FOR_CARRIERS');
+      // A carrier cannot take the goods' value for the sender either (PRD BKG-13).
+      const cod = await openOrder({ codPaise: 100_00 });
+      expect((await A().get(`/orders/${cod.id}/carrier-quotes`).expect(422)).body.code).toBe('CASH_NOT_FOR_CARRIERS');
       const valuable = await openOrder({ declaredValueRupees: 80_000 });
       expect((await A().post(`/orders/${valuable.id}/carrier-bookings`, { carrier: 'mock' }).expect(422)).body.code).toBe('EWAY_NOT_FOR_CARRIERS');
     });

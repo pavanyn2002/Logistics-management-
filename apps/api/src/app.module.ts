@@ -11,6 +11,7 @@ import { CONFIG, loadConfig } from './config';
 import { AuthController, AuthService, OtpService } from './modules/auth';
 import { BookingController, BookingService, BookingUsersController, BookingUsersService } from './modules/booking';
 import { CashController, CashService } from './modules/cash';
+import { CodController, CodService, PlatformCodController } from './modules/cod';
 import { PresenceController, PresenceService } from './modules/presence';
 import { DispatchController, DispatchService } from './modules/dispatch';
 import { StreamController, StreamService } from './modules/stream';
@@ -64,7 +65,7 @@ import { PaymentsController, PaymentsService } from './modules/payments';
     AuthController, UsersController, PartiesController, VehiclesController, FilesController, DocumentsController,
     OrdersController, SourcingController, MapsController, TripsController, FinanceController, ComplianceController, AlertsController,
     ReportsController, SettingsController, ApiClientsController, PlatformOrdersController, CitiesController, VehicleTypesController, BrandingController,
-    FareRulesController, EarningRulesController, FaresController, BookingController, BookingUsersController, CashController,
+    FareRulesController, EarningRulesController, FaresController, BookingController, BookingUsersController, CashController, CodController, PlatformCodController,
     PresenceController,
     DispatchController,
     StreamController,
@@ -99,7 +100,7 @@ import { PaymentsController, PaymentsService } from './modules/payments';
     { provide: CONFIG, useFactory: () => loadConfig() },
     PrismaService, RedisService, RateLimiter, Notifier, SeedService,
     SettingsService, OtpService, AuthService, PartiesService, OrdersService, SourcingService, TripsService, FinanceService, AlertsService,
-    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService, HubsService, SlotsService, RoutesService, RoutePlannerService, RoutePlanningService, EntryRulesService, ParcelsService, FleetService, WebhooksService, OrderUploadService, EmbedService,
+    ApiClientsService, PlatformOrdersService, CitiesService, FaresService, BookingService, BookingUsersService, CashService, CodService, PresenceService, DispatchService, StreamService, RealtimeService, CarriersService, MessagingService, PushService, VoiceService, TripSafeguardsService, BookingRulesService, HelpdeskService, GigService, PaymentsService, MapsService, DemoService, HubsService, SlotsService, RoutesService, RoutePlannerService, RoutePlanningService, EntryRulesService, ParcelsService, FleetService, WebhooksService, OrderUploadService, EmbedService,
     // Guards run in this order: throttle first so floods are cheap to reject, then authenticate.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

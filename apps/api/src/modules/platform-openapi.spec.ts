@@ -5,6 +5,7 @@ import { PlatformHubsController } from './hubs';
 import { PlatformOpenApiController, platformOpenApi } from './platform-openapi';
 import { PlatformOrdersController } from './platform';
 import { PlatformSlotsController } from './slots';
+import { PlatformCodController } from './cod';
 
 type Ctor = new (...args: never[]) => object;
 
@@ -27,7 +28,7 @@ describe('the platform API document (OpenAPI)', () => {
   const doc = platformOpenApi() as { openapi: string; paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { example?: unknown }> }> }>>; webhooks: Record<string, unknown> };
 
   it('lists exactly the routes the platform controllers serve', () => {
-    const served = [PlatformOrdersController, PlatformHubsController, PlatformSlotsController, PlatformOpenApiController].flatMap((c) => routesOf(c as unknown as Ctor)).sort();
+    const served = [PlatformOrdersController, PlatformHubsController, PlatformSlotsController, PlatformOpenApiController, PlatformCodController].flatMap((c) => routesOf(c as unknown as Ctor)).sort();
     const documented = Object.entries(doc.paths).flatMap(([path, ops]) => Object.keys(ops).map((m) => `${m} ${path}`)).sort();
     expect(documented).toEqual(served);
     expect(doc.openapi).toBe('3.1.0');

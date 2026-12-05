@@ -92,6 +92,14 @@ export function arrivalProblem(code: string): string | null {
     case 'POSITION_STALE': return 'error.stale';
     case 'POSITION_REQUIRED': return 'error.noPosition';
     case 'MOCK_LOCATION': return 'error.mock';
+    case 'COD_NOT_COLLECTED': return 'error.codFirst';
+    case 'FARE_NOT_COLLECTED': return 'error.fareFirst';
+    case 'COD_AMOUNT_MISMATCH': return 'error.codChanged';
+    case 'NOT_AT_DROP': return 'error.notAtDrop';
+    case 'DOOR_PAYMENT_TAKEN': return 'error.doorPaid';
+    case 'UPI_REFERENCE_USED': return 'error.upiUsed';
+    case 'FARE_AMOUNT_MISMATCH': return 'error.wholeFare';
+    case 'UPI_REFUND_BY_OFFICE': return 'error.upiRefund';
     default: return null;
   }
 }

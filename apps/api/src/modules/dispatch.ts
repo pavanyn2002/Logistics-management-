@@ -10,6 +10,7 @@ import { RealtimeService } from '../common/realtime.service';
 import { gatePasses } from '../domain/compliance';
 import { AppSettings } from '../domain/settings';
 import { driverCashHeld } from './cash';
+import { takesCash } from '../domain/cod';
 import { FaresService } from './fares';
 import { NearbyDriver, PresenceService } from './presence';
 import { lockOrder } from '../common/order-lock';
@@ -316,7 +317,7 @@ export class DispatchService {
     // An employed driver is given routes in their shifts, never offered jobs (PRD FLT-1).
     const driver = await this.prisma.party.findUnique({ where: { id: c.driverId }, select: { employment: true } });
     if (!driver || driver.employment === 'EMPLOYED') return false;
-    if (order.paymentMode === 'CASH' && (await driverCashHeld(this.prisma, c.driverId)) >= settings.cash.driverCashLimitPaise) return false;
+    if (takesCash(order) && (await driverCashHeld(this.prisma, c.driverId)) >= settings.cash.driverCashLimitPaise) return false;
     try {
       return gatePasses(await this.sourcing.evaluate(this.prisma, order, c.vehicleId, c.driverId, this.sourcing.plannedEnd(order)));
     } catch (err) {

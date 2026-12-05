@@ -161,6 +161,24 @@ const en = {
   'common.save': 'Save',
   'common.signOut': 'Sign out',
   'common.language': 'Language',
+  // L35: money taken at the door
+  'door.title': "Money to take at the door",
+  'door.cash': "Cash",
+  'door.upi': "UPI to the company",
+  'door.upiRef': "UPI reference from the payer's app",
+  'door.takeGoods': "Took the goods' value {amount}",
+  'door.takeFare': "Took the fare {amount}",
+  'door.atDrop': "Take {amount} at the drop, with the goods.",
+  'door.beforePod': "Take it before the proof of delivery.",
+  'error.codFirst': "Take the goods' value first, then submit the proof of delivery.",
+  'error.fareFirst': "Take the fare first, then submit the proof of delivery.",
+  'error.codChanged': "The amount has changed. Open the trip again and take the amount shown.",
+  'error.notAtDrop': "Take this at the drop, with the goods.",
+  'door.giveBack': "The receiver refused: gave the cash back",
+  'error.doorPaid': "The receiver paid at the door. Give the money back first.",
+  'error.upiUsed': "This UPI reference is already used. Check the payer's app.",
+  'error.wholeFare': "Take the whole fare shown.",
+  'error.upiRefund': "A UPI payment is refunded by the office. Call them.",
 };
 
 export type StringKey = keyof typeof en;
@@ -321,6 +339,24 @@ const hi: Record<StringKey, string> = {
   'common.save': 'सहेजें',
   'common.signOut': 'साइन आउट',
   'common.language': 'भाषा',
+  // L35: money taken at the door
+  'door.title': "दरवाज़े पर लेने वाली रकम",
+  'door.cash': "नकद",
+  'door.upi': "कंपनी को UPI",
+  'door.upiRef': "देने वाले के ऐप से UPI रेफ़रेंस",
+  'door.takeGoods': "सामान की कीमत {amount} ली",
+  'door.takeFare': "किराया {amount} लिया",
+  'door.atDrop': "ड्रॉप पर सामान देते समय {amount} लें।",
+  'door.beforePod': "डिलीवरी का सबूत भेजने से पहले लें।",
+  'error.codFirst': "पहले सामान की कीमत लें, फिर डिलीवरी का सबूत भेजें।",
+  'error.fareFirst': "पहले किराया लें, फिर डिलीवरी का सबूत भेजें।",
+  'error.codChanged': "रकम बदल गई है। ट्रिप फिर से खोलें और दिखाई गई रकम लें।",
+  'error.notAtDrop': "इसे ड्रॉप पर, सामान के साथ लें।",
+  'door.giveBack': "पाने वाले ने मना किया: नकद लौटा दिया",
+  'error.doorPaid': "पाने वाले ने दरवाज़े पर भुगतान किया है। पहले पैसे लौटाएँ।",
+  'error.upiUsed': "यह UPI रेफ़रेंस पहले ही इस्तेमाल हो चुका है। देने वाले का ऐप जाँचें।",
+  'error.wholeFare': "दिखाया गया पूरा किराया लें।",
+  'error.upiRefund': "UPI भुगतान ऑफ़िस लौटाता है। उन्हें कॉल करें।",
 };
 
 const kn: Record<StringKey, string> = {
@@ -479,6 +515,24 @@ const kn: Record<StringKey, string> = {
   'common.save': 'ಉಳಿಸಿ',
   'common.signOut': 'ಸೈನ್ ಔಟ್',
   'common.language': 'ಭಾಷೆ',
+  // L35: money taken at the door
+  'door.title': "ಬಾಗಿಲಲ್ಲಿ ಪಡೆಯಬೇಕಾದ ಹಣ",
+  'door.cash': "ನಗದು",
+  'door.upi': "ಕಂಪನಿಗೆ UPI",
+  'door.upiRef': "ಪಾವತಿಸಿದವರ ಆ್ಯಪ್‌ನಿಂದ UPI ರೆಫರೆನ್ಸ್",
+  'door.takeGoods': "ಸರಕಿನ ಬೆಲೆ {amount} ಪಡೆದೆ",
+  'door.takeFare': "ಬಾಡಿಗೆ {amount} ಪಡೆದೆ",
+  'door.atDrop': "ಡ್ರಾಪ್‌ನಲ್ಲಿ ಸರಕು ಕೊಡುವಾಗ {amount} ಪಡೆಯಿರಿ.",
+  'door.beforePod': "ಡೆಲಿವರಿ ಪುರಾವೆ ಕಳುಹಿಸುವ ಮೊದಲು ಪಡೆಯಿರಿ.",
+  'error.codFirst': "ಮೊದಲು ಸರಕಿನ ಬೆಲೆ ಪಡೆಯಿರಿ, ನಂತರ ಡೆಲಿವರಿ ಪುರಾವೆ ಕಳುಹಿಸಿ.",
+  'error.fareFirst': "ಮೊದಲು ಬಾಡಿಗೆ ಪಡೆಯಿರಿ, ನಂತರ ಡೆಲಿವರಿ ಪುರಾವೆ ಕಳುಹಿಸಿ.",
+  'error.codChanged': "ಮೊತ್ತ ಬದಲಾಗಿದೆ. ಟ್ರಿಪ್ ಮತ್ತೆ ತೆರೆಯಿರಿ ಮತ್ತು ತೋರಿಸಿದ ಮೊತ್ತ ಪಡೆಯಿರಿ.",
+  'error.notAtDrop': "ಇದನ್ನು ಡ್ರಾಪ್‌ನಲ್ಲಿ, ಸರಕಿನೊಂದಿಗೆ ಪಡೆಯಿರಿ.",
+  'door.giveBack': "ಸ್ವೀಕರಿಸುವವರು ನಿರಾಕರಿಸಿದರು: ನಗದು ಹಿಂತಿರುಗಿಸಿದೆ",
+  'error.doorPaid': "ಸ್ವೀಕರಿಸುವವರು ಬಾಗಿಲಲ್ಲಿ ಪಾವತಿಸಿದ್ದಾರೆ. ಮೊದಲು ಹಣ ಹಿಂತಿರುಗಿಸಿ.",
+  'error.upiUsed': "ಈ UPI ರೆಫರೆನ್ಸ್ ಈಗಾಗಲೇ ಬಳಕೆಯಾಗಿದೆ. ಪಾವತಿಸಿದವರ ಆ್ಯಪ್ ಪರಿಶೀಲಿಸಿ.",
+  'error.wholeFare': "ತೋರಿಸಿದ ಪೂರ್ಣ ಬಾಡಿಗೆ ಪಡೆಯಿರಿ.",
+  'error.upiRefund': "UPI ಪಾವತಿಯನ್ನು ಕಚೇರಿ ಹಿಂತಿರುಗಿಸುತ್ತದೆ. ಅವರಿಗೆ ಕರೆ ಮಾಡಿ.",
 };
 
 export const STRINGS: Record<Language, Record<StringKey, string>> = { en, hi, kn };

@@ -99,6 +99,8 @@ class BookingOrderDto {
   @IsOptional() @IsInt() @Min(0) expectedPricePaise?: number;
   /** Cash to the driver (the default), or online before a vehicle is looked for when the quote offered it (task L16). */
   @IsOptional() @IsIn(['CASH', 'ONLINE']) paymentMode?: 'CASH' | 'ONLINE';
+  /** The receiver pays the fare at the drop, in cash or by UPI, instead of the customer at the pickup (PRD BKG-14). */
+  @IsOptional() @IsBoolean() receiverPays?: boolean;
 }
 
 class CancelBookingDto {
@@ -338,6 +340,7 @@ export class BookingService {
     }
     const extras = { declaredValuePaise: dto.declaredValueRupees != null ? dto.declaredValueRupees * 100 : null, carrierRisk: !!dto.carrierRisk, expectedPricePaise: dto.expectedPricePaise };
     const online = dto.paymentMode === 'ONLINE';
+    if (online && dto.receiverPays) throw new DomainError('FARE_AT_DROP_IS_CASH', 'The receiver pays the driver at the drop: choose cash, not online', 400);
     if (online && !(await this.payments.onlineAvailable())) throw conflict('ONLINE_PAYMENT_OFF', 'Paying online is not available just now; choose cash to the driver');
     const { payments: paySettings } = await this.settings.get();
     const order = await this.orders.create(
@@ -349,6 +352,7 @@ export class BookingService {
         dropPincode: t.dropPincode ?? undefined, dropLat: t.dropLat ?? undefined, dropLng: t.dropLng ?? undefined,
         consigneePhone: dto.consigneePhone, material: dto.material, weightKg: t.weightKg, packages: dto.packages, helpers: t.helpers,
         distanceKm: t.distanceKm ?? undefined, reportingAt: quote.pickupAt.toISOString(), notes: dto.notes, declaredValueRupees: dto.declaredValueRupees,
+        fareAtDrop: dto.receiverPays === true,
       },
       {
         channel: OrderChannel.BOOKING, createdById: user.id,

@@ -11,6 +11,7 @@ import type { FareLine } from '../domain/fares';
 import { PINCODE } from '../domain/service-area';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
+import { codAmountProblem } from '../domain/cod';
 import { CitiesService } from './cities';
 import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
 import { CURRENT_SLOT, SLOT_ID, SLOT_ID_MESSAGE, SlotsService, bookedSlotView } from './slots';
@@ -89,6 +90,10 @@ export class OrderFieldsDto {
   @IsOptional() @IsInt() @Min(0) @Max(6) helpers?: number;
   /** A quote to book on: the order keeps its price if it is unused, unexpired and for the same trip (PRD FARE-2). */
   @IsOptional() @IsUUID() quoteId?: string;
+  /** Cash on delivery: the goods' value the driver takes from the receiver for the sender, in paise (PRD BKG-13). */
+  @IsOptional() @IsInt() @Min(0) @Max(MAX_PAISE) codPaise?: number;
+  /** The receiver pays the fare at the drop, in cash or by UPI (PRD BKG-14). The order is then a cash order. */
+  @IsOptional() @IsBoolean() fareAtDrop?: boolean;
 }
 
 class CreateOrderDto extends OrderFieldsDto {
@@ -210,6 +215,7 @@ export class OrdersService {
     }
     if (price.pricePaise > MAX_PAISE) throw new DomainError('PRICE_TOO_LARGE', 'Computed price is out of range');
     const pricePaise = price.pricePaise;
+    const { paymentMode, codPaise } = this.doorTerms(dto, settings.cash.codMaxPaise);
 
     return this.prisma.$transaction(async (tx) => {
       const fy = financialYear(new Date());
@@ -225,7 +231,7 @@ export class OrdersService {
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
-          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT,
+          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode, codPaise, fareAtDrop: dto.fareAtDrop === true,
           channel: source.channel, serviceType, cityId: place.cityId, hubId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
@@ -236,6 +242,21 @@ export class OrdersService {
       await recordOrderEvent(tx, order.id, 'order.created', {}, true);
       return order;
     });
+  }
+
+  /**
+   * What is taken at the drop (PRD BKG-13, BKG-14): the goods' value for the sender, up to `cash.codMaxPaise`, and the
+   * fare when the receiver pays it, which makes the order a cash order (a credit or online order is paid otherwise).
+   */
+  private doorTerms(dto: NewOrderInput, codMaxPaise: number): { paymentMode: OrderPaymentMode; codPaise: number } {
+    const codPaise = dto.codPaise ?? 0;
+    const problem = codAmountProblem(codPaise, codMaxPaise);
+    if (problem) throw new DomainError('COD_TOO_LARGE', problem);
+    if (!dto.fareAtDrop) return { paymentMode: dto.paymentMode ?? OrderPaymentMode.CREDIT, codPaise };
+    if (dto.paymentMode && dto.paymentMode !== OrderPaymentMode.CASH) {
+      throw new DomainError('FARE_AT_DROP_IS_CASH', 'When the receiver pays the fare at the drop, the order is paid in cash (or UPI) to the driver: leave paymentMode out or send CASH', 400);
+    }
+    return { paymentMode: OrderPaymentMode.CASH, codPaise };
   }
 
   /** The delivery slot an order names: at the hub it ships from, and not ending before the pickup (PRD SLT-3). */
@@ -315,6 +336,7 @@ export class OrdersService {
         hub: { select: { id: true, code: true, name: true, kind: true } },
         slotBookings: CURRENT_SLOT,
         route: { select: { id: true, routeNo: true, date: true } },
+        codCollection: { select: { amountPaise: true, mode: true, reference: true, collectedAt: true, outstandingPaise: true, remittance: { select: { id: true, remittanceNo: true, status: true } } } },
       },
     });
     if (!order) throw notFound('Order');

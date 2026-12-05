@@ -1,3 +1,4 @@
+import { RouteCashUp } from './Cod';
 import { RouteCostsCard } from './Fleet';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -485,6 +486,7 @@ export function RouteDetail() {
             {canEdit && (r.status === 'PLANNED' || r.status === 'ASSIGNED') && r.stops.length > 0 && <MoveOrder route={r} />}
             {canEdit && takesOrders(r, new Date()) && <AddOrders route={r} />}
             {r.status === 'PLANNED' && r.stops.length > 0 && can(user.role, 'order.assign') && <AssignRoute route={r} />}
+            {r.status === 'COMPLETED' && can(user.role, 'cod.cashUp') && <RouteCashUp routeId={r.id} />}
             {r.status !== 'PLANNED' && can(user.role, 'cost.manage') && <RouteCostsCard routeId={r.id} />}
             {r.status === 'ASSIGNED' && canEdit && (
               <p className="hint">

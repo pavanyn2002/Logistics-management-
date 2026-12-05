@@ -91,7 +91,8 @@ const PLATFORM_ORDER_SELECT = {
   pickupName: true, pickupAddress: true, pickupCity: true, pickupState: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropCity: true, dropState: true, dropPincode: true, dropLat: true, dropLng: true,
   material: true, weightKg: true, packages: true, volumeL: true, vehicleType: true, reportingAt: true, expectedDeliveryAt: true,
-  externalRequestHash: true, createdAt: true, updatedAt: true,
+  externalRequestHash: true, createdAt: true, updatedAt: true, codPaise: true, fareAtDrop: true,
+  codCollection: { select: { amountPaise: true, mode: true, collectedAt: true, remittance: { select: { remittanceNo: true, status: true } } } },
   hub: { select: { code: true } },
   slotBookings: CURRENT_SLOT,
   trips: {
@@ -140,6 +141,10 @@ export interface PlatformOrderView {
   reportingAt: Date;
   expectedDeliveryAt: Date | null;
   trip: { tripNo: string; status: string; lrNumber: string | null; trackingUrl: string | null; pickupCode: string | null } | null;
+  /** Cash on delivery taken for the merchant at the drop (PRD BKG-13), and whether the receiver pays the fare there. */
+  codPaise: number;
+  fareAtDrop: boolean;
+  cod: { amountPaise: number; mode: string; collectedAt: Date; remittanceNo: string | null } | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -164,6 +169,14 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
           tripNo: t.tripNo, status: t.status, lrNumber: t.lrNumber, trackingUrl: trackingLive && publicBaseUrl ? `${publicBaseUrl}/track/${t.trackingToken}` : null,
           // The code the sender gives the driver at handover (PRD TRP-11), for the platform to show its seller until loading.
           pickupCode: t.pickupCode && (t.status === 'ASSIGNED' || t.status === 'AT_PICKUP') ? t.pickupCode.code : null,
+        }
+      : null,
+    codPaise: o.codPaise, fareAtDrop: o.fareAtDrop,
+    cod: o.codCollection
+      ? {
+          amountPaise: o.codCollection.amountPaise, mode: o.codCollection.mode, collectedAt: o.codCollection.collectedAt,
+          // A withdrawn draft's collections went back, so a statement named here is a live one.
+          remittanceNo: o.codCollection.remittance && o.codCollection.remittance.status !== 'CANCELLED' ? o.codCollection.remittance.remittanceNo : null,
         }
       : null,
     createdAt: o.createdAt, updatedAt: o.updatedAt,

@@ -242,6 +242,7 @@ reconciliation (PRD FIN-3).
 | Holding other people's money | Collecting from customers and paying out to third parties as a service is regulated payment aggregation. | Under assumption A1 we pay suppliers from our own account as a business expense. Use a licensed payment aggregator and payouts provider; do not build a stored-value wallet. |
 | Wallets | A stored-value wallet is a regulated prepaid instrument. | Driver "balance" is a ledger of what we owe, paid out to bank or UPI; not a wallet. |
 | Credit | Lending to drivers needs a licensed lender and follows digital-lending rules. | Trip advances only; any credit product through a licensed partner. |
+| Cash on delivery for merchants (L35) | RBI's Payment Aggregator Directions exempt cash on delivery (row above). Receiving ₹2 lakh or more in cash from one person in one transaction (or one day, or for one event) is barred: Income-tax Act 1961 s.269ST; ⚠ verify the section in the 2025 Act. UPI collected at the door goes to the operator's own account and is paid on to the merchant, which is the same model as cash on delivery. ⚠ verify whether UPI cash on delivery needs a payment aggregator. | `cash.codMaxPaise` (default ₹50,000, never above ₹1,99,999) caps an order's cash on delivery; the driver takes the exact amount, cash or UPI to the operator's account; a remittance statement per merchant, paid by bank with its reference. |
 
 ## 7. Government and network integrations worth using
 

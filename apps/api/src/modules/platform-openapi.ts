@@ -47,7 +47,13 @@ const ORDER = {
   pickup: PLACE('Jayanagar store', '9th Main, Jayanagar', '560011', 12.93, 77.58), drop: PLACE('Asha', '12, 4th Cross, BTM 2nd Stage', '560076', 12.91, 77.61),
   material: 'Groceries', weightKg: 12, packages: 2, volumeL: null, vehicleType: 'THREE_WHEELER', reportingAt: '2026-12-08T04:30:00.000Z', expectedDeliveryAt: '2026-12-08T06:30:00.000Z',
   trip: { tripNo: 'TRP/2026-27/000456', status: 'ASSIGNED', lrNumber: null, trackingUrl: 'https://logistics.example.in/track/Xy7…', pickupCode: null },
+  codPaise: 149950, fareAtDrop: false, cod: null,
   createdAt: '2026-12-06T10:15:00.000Z', updatedAt: '2026-12-08T03:55:00.000Z',
+};
+const REMITTANCE = {
+  id: '3b2a1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d', remittanceNo: 'COD/2026-27/000012', customerId: '6f5e4d3c-2b1a-4c0d-9e8f-7a6b5c4d3e2f',
+  customer: { id: '6f5e4d3c-2b1a-4c0d-9e8f-7a6b5c4d3e2f', name: 'Acme Stores' }, status: 'PAID', totalPaise: 2549900, reference: 'HDFCR52026120912345',
+  createdAt: '2026-12-09T05:00:00.000Z', paidAt: '2026-12-09T09:30:00.000Z',
 };
 const ORDER_BODY = {
   externalRef: 'SHOP-1001', serviceType: 'CITY_SCHEDULED', hubCode: 'WH-01', slotId: SLOT.slotId, slotHoldId: '5c0a8f6e-1d2b-4e3f-8a9b-0c1d2e3f4a5b',
@@ -90,8 +96,16 @@ const PLATFORM_ORDER_SCHEMA = obj({
   quoteId: nullable(str()), helpers: int(), hubCode: nullable(str()), slot: nullable(ref('BookedSlot')), pickup: ref('Place'), drop: ref('Place'),
   material: str(), weightKg: int(), packages: nullable(int()), volumeL: nullable(int()), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: nullable(str(undefined, { format: 'date-time' })),
   trip: nullable(obj({ tripNo: str(), status: str(), lrNumber: nullable(str()), trackingUrl: nullable(str()), pickupCode: nullable(str('The handover code, while the vehicle is on its way to or at the pickup.')) })),
+  codPaise: int('Cash on delivery the driver takes for you at the drop, in paise; 0 for none.'), fareAtDrop: bool('The receiver pays the fare at the drop.'),
+  cod: nullable(obj({ amountPaise: int(), mode: str('CASH or UPI'), collectedAt: str(undefined, { format: 'date-time' }), remittanceNo: nullable(str('The statement it was paid on to you in, once drafted.')) })),
   createdAt: str(undefined, { format: 'date-time' }), updatedAt: str(undefined, { format: 'date-time' }),
 });
+
+const REMITTANCE_FIELDS = {
+  id: str(), remittanceNo: str(), customerId: str(), customer: obj({ id: str(), name: str() }), status: str('DRAFT, PAID or CANCELLED'), totalPaise: int(),
+  reference: nullable(str('The bank transfer reference (UTR), once paid.')), createdAt: str(undefined, { format: 'date-time' }), paidAt: nullable(str(undefined, { format: 'date-time' })),
+};
+const REMITTANCE_SCHEMA = obj(REMITTANCE_FIELDS);
 
 const ORDER_CREATE_SCHEMA = obj({
   externalRef: str('Your order id; sending it again returns the order already made.', { pattern: '^[A-Za-z0-9._:-]{1,100}$' }),
@@ -103,6 +117,8 @@ const ORDER_CREATE_SCHEMA = obj({
   consigneePhone: str('The receiver\'s mobile; gets the delivery code.'), material: str(), weightKg: int(undefined, { minimum: 1 }), packages: int(), volumeL: int(),
   declaredValueRupees: int(), isHazmat: bool(), isOdc: bool(), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: str(undefined, { format: 'date-time' }),
   distanceKm: int(), notes: str(), helpers: int(undefined, { minimum: 0, maximum: 6 }), quoteId: str(undefined, { format: 'uuid' }),
+  codPaise: int("Cash on delivery: the goods' value the driver takes from the receiver for you, in paise, up to the operator's limit.", { minimum: 0 }),
+  fareAtDrop: bool('The receiver pays the fare at the drop, in cash or by UPI.'),
 }, ['externalRef', 'serviceType', 'dropName', 'dropAddress', 'dropCity', 'dropState', 'material', 'weightKg', 'vehicleType', 'reportingAt']);
 
 const op = (summary: string, extra: Obj) => ({ summary, security: [{ apiKey: [] }], ...extra });
@@ -146,6 +162,7 @@ export function platformOpenApi(): Obj {
         BookedSlot: obj({ slotId: str(), date: str(), from: str(), to: str(), startsAt: str(), endsAt: str() }),
         PlatformOrder: PLATFORM_ORDER_SCHEMA,
         OrderCreate: ORDER_CREATE_SCHEMA,
+        Remittance: REMITTANCE_SCHEMA,
         Quote: obj({ quoteId: str(), expiresAt: str(), serviceType: str(), vehicleType: str(), vehicleName: str(), pricePaise: int(), currency: str(), pricing: str(), estimated: bool(), distanceKm: nullable(int()), durationMin: nullable(int()), lines: arr(obj({ code: str(), label: str(), amountPaise: int() })), city: str(), cityCode: str(), transitDays: int() }),
         Event: obj({ at: str(), kind: str(undefined, { enum: ['ORDER_CREATED', 'TRIP_STATUS', 'ORDER_CANCELLED'] }), milestone: str(), tripNo: nullable(str()), tripStatus: nullable(str()) }),
         Pod: obj({ tripNo: str(), status: str(undefined, { enum: ['SUBMITTED', 'VERIFIED', 'REJECTED'] }), receiverName: nullable(str()), otpVerified: bool(), shortageNote: nullable(str()), submittedAt: str(), verifiedAt: nullable(str()), files: arr(obj({ id: str(), mime: str(), size: int(), path: str() })) }),
@@ -162,6 +179,29 @@ export function platformOpenApi(): Obj {
     },
     paths: {
       '/platform/openapi.json': { get: { summary: 'This document.', security: [], responses: { 200: { description: 'OpenAPI 3.1' } } } },
+      '/platform/cod/remittances': {
+        get: op('Your cash on delivery statements, newest first.', { responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('Remittance')) }), { items: [REMITTANCE] }) }, ...errors(401, 429) } }),
+      },
+      '/platform/cod/remittances/{id}': {
+        get: op('A statement with the collections on it.', {
+          parameters: [{ name: 'id', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }],
+          responses: {
+            200: {
+              description: 'OK',
+              content: json(obj({ ...REMITTANCE_FIELDS, collections: arr(obj({ id: str(), amountPaise: int(), mode: str(), reference: nullable(str()), collectedAt: str(), order: obj({ id: str(), orderNo: str(), externalRef: nullable(str()) }) })) }), {
+                ...REMITTANCE, collections: [{ id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', amountPaise: 149950, mode: 'CASH', reference: null, collectedAt: '2026-12-08T06:10:00.000Z', order: { id: ORDER.id, orderNo: ORDER.orderNo, externalRef: ORDER.externalRef } }],
+              }),
+            },
+            ...errors(401, 429), ...refused(404, 'No such statement of yours.', 'NOT_FOUND', 'Remittance not found'),
+          },
+        }),
+      },
+      '/platform/cod/remittances/{id}/csv': {
+        get: op('The statement as CSV, with a total.', {
+          parameters: [{ name: 'id', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }],
+          responses: { 200: { description: 'CSV', content: { 'text/csv': { schema: str() } } }, ...errors(401, 429), ...refused(404, 'No such statement of yours.', 'NOT_FOUND', 'Remittance not found') },
+        }),
+      },
       '/platform/hubs': { get: op('Your hubs, closed ones included.', { responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('Hub')) }), { items: [HUB] }) }, ...errors(401, 429) } }) },
       '/platform/hubs/lookup': {
         get: op('Which of your hubs deliver to an address, best first.', {

@@ -30,13 +30,17 @@ const trip = (status: string, extra: object = {}) => ({
 
 const NO_PARCELS = { items: [], progress: null };
 
-function fakeApi(states: object[], post: (path: string, body: unknown) => Promise<unknown>, parcels: object = NO_PARCELS) {
+const NO_DOOR = { cod: { codPaise: 0, collection: null } as object, fare: { paymentMode: 'CREDIT', toCollectPaise: null, collection: null } as object };
+
+function fakeApi(states: object[], post: (path: string, body: unknown) => Promise<unknown>, parcels: object = NO_PARCELS, door = NO_DOOR) {
   const posts: Array<[string, unknown]> = [];
   let i = 0;
   const api = {
     get: jest.fn(async (path: string) => {
       if (path.endsWith('/messages')) return { presets: [{ code: 'ON_THE_WAY', text: 'On the way' }] };
       if (path.endsWith('/parcels')) return parcels;
+      if (path.endsWith('/cod')) return door.cod;
+      if (path.endsWith('/cash')) return door.fare;
       return states[Math.min(i++, states.length - 1)];
     }),
     post: jest.fn(async (path: string, body: unknown) => { posts.push([path, body]); return post(path, body); }),
@@ -263,4 +267,38 @@ describe('a drop that cannot be made', () => {
     await fireEvent.press(await screen.findByText('Take the goods back'));
     expect(await screen.findByText('Wait 4 more minute(s) and call the receiver, then try again.')).toBeTruthy();
   });
+
+  it("takes the goods' value and the receiver's fare at the drop, by UPI with the reference", async () => {
+    const door = { cod: { codPaise: 799_00, collection: null }, fare: { paymentMode: 'CASH', toCollectPaise: 120_00, atDrop: true, collection: null } };
+    const { api, posts } = fakeApi([trip('AT_DROP')], async () => ({}), NO_PARCELS, door);
+    await show(api);
+    expect(await screen.findByText('Money to take at the door')).toBeTruthy();
+    await fireEvent.press(screen.getByText('UPI to the company'));
+    // No reference yet: nothing can be recorded.
+    await fireEvent.press(screen.getByText("Took the goods' value ₹799.00"));
+    expect(posts).toEqual([]);
+    await fireEvent.changeText(screen.getByLabelText("UPI reference from the payer's app"), '4123 5678 9012');
+    await fireEvent.press(screen.getByText("Took the goods' value ₹799.00"));
+    await waitFor(() => expect(posts).toEqual([['/trips/t1/cod', { amountPaise: 799_00, mode: 'UPI', reference: '412356789012' }]]));
+    await fireEvent.press(screen.getByText('Cash'));
+    await fireEvent.press(screen.getByText('Took the fare ₹120.00'));
+    await waitFor(() => expect(posts[1]).toEqual(['/trips/t1/cash', { amountPaise: 120_00, mode: 'CASH' }]));
+  });
+
+  it('says before the drop what waits for it, and offers nothing to take yet', async () => {
+    const door = { cod: { codPaise: 799_00, collection: null }, fare: { paymentMode: 'CREDIT', toCollectPaise: null, collection: null } };
+    const { api } = fakeApi([trip('IN_TRANSIT')], async () => ({}), NO_PARCELS, door);
+    await show(api);
+    expect(await screen.findByText('Take ₹799.00 at the drop, with the goods.')).toBeTruthy();
+    expect(screen.queryByText("Took the goods' value ₹799.00")).toBeNull();
+  });
+
+  it('gives the cash back when the receiver refuses the goods after paying', async () => {
+    const door = { cod: { codPaise: 799_00, collection: { amountPaise: 799_00, mode: 'CASH', collectedAt: '2026-12-06T06:00:00Z' } }, fare: { paymentMode: 'CREDIT', toCollectPaise: null, collection: null } };
+    const { api, posts } = fakeApi([trip('AT_DROP')], async () => ({}), NO_PARCELS, door);
+    await show(api);
+    await fireEvent.press(await screen.findByText('The receiver refused: gave the cash back'));
+    await waitFor(() => expect(posts).toEqual([['/trips/t1/cod/refund', {}]]));
+  });
 });
+

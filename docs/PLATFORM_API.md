@@ -63,6 +63,8 @@ A staff login token does not work on these routes, and an API key does not work 
 | `serviceType` | yes | `INTERCITY_FTL`, `CITY_ON_DEMAND`, `CITY_SCHEDULED` — only those the install sells. |
 | `quoteId` | no | A quote from `POST /platform/quotes`. The order keeps the quoted price if the quote is yours, unused, unexpired and for the same trip. |
 | `helpers` | no | Loading or unloading helpers, 0–6; priced by the operator's fare. |
+| `codPaise` | no | Cash on delivery (task L35): the goods' value, in paise, the driver takes at the drop and the operator pays on to you. At most the operator's limit (`422 COD_TOO_LARGE`). |
+| `fareAtDrop` | no | `true` when the receiver pays the fare at the drop, in cash or by UPI (task L35). |
 
 You cannot set the customer or the price. The customer is the account your API client is tied to. The price is the
 quote's when you send `quoteId`; otherwise it is worked out when the order is created, from your rate card or the
@@ -82,6 +84,8 @@ vehicle is assigned — the trip number, trip status, consignment note number an
 when the trip closes. The hire price, supplier, driver and vehicle details are never returned. On a same-city trip the
 trip also carries `pickupCode` while the vehicle is on its way to or at the pickup: show it to whoever hands over the
 goods, who gives it to the driver (the driver cannot mark the goods loaded without it). It is null at other times.
+With cash on delivery the order shows `codPaise`, `fareAtDrop` and `cod`: null until the driver takes the money, then
+`{amountPaise, mode, collectedAt, remittanceNo}` (`mode` `CASH` or `UPI`; `remittanceNo` once it is on a statement).
 
 ## Cities, zones and quotes
 
@@ -284,6 +288,18 @@ server, with its secret key, can still hold or book the remaining places.
 
 Shopify and WooCommerce stores can use the store connectors instead of calling the API themselves
 (`apps/connectors/README.md`).
+
+## Cash on delivery remittances (task L35, 6 Dec 2026)
+
+What the drivers take at the door for your goods is paid on to you by statement. Cash counts once the driver's route
+has been counted in at the hub; UPI at once. The operator drafts a statement of the collections ready, pays it by bank
+transfer and marks it paid with the transfer reference.
+
+| Call | What it does |
+|---|---|
+| `GET /platform/cod/remittances` | Your statements, newest first: `{items: [{id, remittanceNo, status, totalPaise, reference, createdAt, paidAt}]}`. `status` is `DRAFT`, `PAID` or `CANCELLED` (withdrawn; its collections go on the next one). |
+| `GET /platform/cod/remittances/:id` | One statement with its lines (order, your reference, when and how it was taken, amount). `404` for another account's. |
+| `GET /platform/cod/remittances/:id/csv` | The same as CSV, to reconcile against your orders. |
 
 ## Errors
 

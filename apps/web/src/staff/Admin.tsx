@@ -145,7 +145,7 @@ const FIELD_LABEL: Record<string, string> = {
   gstin: 'GSTIN', stateCode: 'State code (2 digits)', carrierRegistrationNo: 'Carrier registration no.', controlRoomPhone: 'Control room phone (receives SOS)',
   forwardRateBps: 'Forward-charge GST rate', individualBps: 'Individual / HUF rate', otherBps: 'Other suppliers rate', noPanBps: 'Rate when no PAN',
   thresholdRupees: 'Goods value above which an e-way bill is needed (₹)', kmPerDay: 'Validity: km per day', odcKmPerDay: 'Validity: km per day for ODC', expiryAlertHours: 'Alert this many hours before expiry',
-  dailyCapPaise: 'Daily cash cap per supplier', documentExpiryDays: 'Document expiry reminders (days before)', staleTrackingMinutes: 'Alert when no location for (minutes)',
+  dailyCapPaise: 'Daily cash cap per supplier', codMaxPaise: 'Most cash on delivery per order', driverCashLimitPaise: 'Most cash a driver may hold', documentExpiryDays: 'Document expiry reminders (days before)', staleTrackingMinutes: 'Alert when no location for (minutes)',
   geofenceRadiusM: 'Arrival radius around a site (metres)', freeHoursPickup: 'Free waiting hours at pickup', freeHoursDrop: 'Free waiting hours at drop',
   milestones: 'Send milestone messages to customers', expiryReminders: 'Send document expiry reminders',
   consoleEnabled: 'Console: staff create orders', apiEnabled: 'API: booking platforms create orders with a key', bookingEnabled: 'Booking app: customers book themselves',

@@ -5,6 +5,7 @@ import { useUser } from '../auth';
 import { ApiError, api } from '../lib/api';
 import { fmtDateTime, label, localInputToIso, mapsUrl, stateName, textError } from '../lib/format';
 import { formatPaise, formatRupees, parseRupees, rupeesError } from '../lib/money';
+import { codText } from '../lib/cod';
 import { can } from '../lib/perm';
 import { CarrierBookings, CarrierHandOff, DropChanges } from './OrderExtras';
 import { OrderPayments } from './Payments';
@@ -448,7 +449,13 @@ export function OrderDetail() {
                 <Info label="Distance">{o.distanceKm ? `${o.distanceKm} km` : '—'}</Info>
                 <Info label="Price" testId="order-price">
                   <strong>{formatPaise(o.pricePaise)}</strong>
+                  {o.fareAtDrop && <span className="muted"> · the receiver pays it at the drop</span>}
                 </Info>
+                {(o.codPaise ?? 0) > 0 && (
+                  <Info label="Cash on delivery" testId="order-cod">
+                    <strong>{formatPaise(o.codPaise ?? 0)}</strong> <span className="muted">{codText(o.codCollection)}</span>
+                  </Info>
+                )}
                 <Info label="Notes">{o.notes ?? '—'}</Info>
               </dl>
             </Card>

@@ -295,9 +295,9 @@ describe('booking app and cash orders', () => {
       await move(t.driver, t.tripId, ['LOADED']);
       expect((await t.driver.post(`/trips/${t.tripId}/cash`, { amountPaise: due.toCollectPaise + 1 }).expect(422)).body.code).toBe('CASH_OVER_DUE');
       const collected = (await t.driver.post(`/trips/${t.tripId}/cash`, { amountPaise: due.toCollectPaise }).expect(201)).body;
-      expect(collected).toEqual({ id: expect.any(String), amountPaise: due.toCollectPaise, collectedAt: expect.any(String) });
+      expect(collected).toEqual({ id: expect.any(String), amountPaise: due.toCollectPaise, mode: 'CASH', collectedAt: expect.any(String) });
       const seen = (await t.driver.get(`/trips/${t.tripId}/cash`).expect(200)).body;
-      expect(seen.collection).toEqual({ amountPaise: due.toCollectPaise, collectedAt: collected.collectedAt });
+      expect(seen.collection).toEqual({ amountPaise: due.toCollectPaise, mode: 'CASH', collectedAt: collected.collectedAt });
       expect((await t.driver.post(`/trips/${t.tripId}/cash`, { amountPaise: 1 }).expect(409)).body.code).toBe('ALREADY_COLLECTED');
       expect((await t.driver.get('/cash/me').expect(200)).body).toMatchObject({ heldPaise: due.toCollectPaise, atLimit: false });
       expect((await C(t.c.token).get(`/booking/orders/${t.order.id}/receipt`).expect(200)).body).toMatchObject({ kind: 'PROVISIONAL', paidInCashPaise: due.toCollectPaise });

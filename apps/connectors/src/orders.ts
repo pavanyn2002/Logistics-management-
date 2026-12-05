@@ -14,6 +14,8 @@ export interface StoreOrder {
   slotId: string | null;
   holdId: string | null;
   valueRupees: number;
+  /** The amount the driver takes at the door for the store (cash on delivery), in paise; 0 when it is paid. */
+  codPaise: number;
   /** When the shopper placed it: the reporting time counts from here, so a retried webhook sends the same request. */
   placedAt: Date;
 }
@@ -21,6 +23,13 @@ export interface StoreOrder {
 const SLOT_ID = /^[0-9a-fA-F-]{36}@\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const HUB_CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+
+/** A store's money figure ("1499.5", "1,499.50") in paise, without floating point; null when it is not a figure. */
+export function moneyToPaise(raw: string | null | undefined): number | null {
+  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec((raw ?? '').replace(/,/g, '').trim());
+  if (!m) return null;
+  return Number(m[1]) * 100 + Number((m[2] ?? '0').padEnd(2, '0'));
+}
 
 const clip = (s: string, max: number) => s.trim().replace(/\s+/g, ' ').slice(0, max);
 
@@ -76,6 +85,7 @@ export function platformOrder(o: StoreOrder, s: ShopSettings): OrderPlan {
   if (/^[1-9][0-9]{5}$/.test(pin)) body.dropPincode = pin;
   if (phone) body.consigneePhone = phone;
   if (o.address.lat != null && o.address.lng != null) Object.assign(body, { dropLat: o.address.lat, dropLng: o.address.lng });
+  if (o.codPaise > 0) body.codPaise = o.codPaise;
   if (slot) {
     body.slotId = slot;
     if (o.holdId && UUID.test(o.holdId)) body.slotHoldId = o.holdId;

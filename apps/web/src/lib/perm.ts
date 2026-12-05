@@ -77,6 +77,9 @@ const RULES = {
   'payment.list': ['ADMIN', 'FINANCE', 'OPS'],
   'payment.refund': ['ADMIN', 'FINANCE'],
   'payment.reconcile': ['ADMIN', 'FINANCE'],
+  // L35: cod.ts
+  'cod.cashUp': ['ADMIN', 'OPS', 'FINANCE'],
+  'cod.remit': ['ADMIN', 'FINANCE'],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof RULES;

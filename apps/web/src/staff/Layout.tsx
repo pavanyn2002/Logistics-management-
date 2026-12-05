@@ -59,6 +59,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/finance/trial-balance', text: 'Trial balance', needs: 'ledger.view' },
       { to: '/finance/ledger', text: 'Ledger', needs: 'ledger.view' },
       { to: '/finance/payments', text: 'Online payments', needs: 'payment.list' },
+      { to: '/finance/cod', text: 'Cash on delivery', needs: 'cod.remit' },
     ],
   },
   {

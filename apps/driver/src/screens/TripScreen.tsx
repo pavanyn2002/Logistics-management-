@@ -9,6 +9,7 @@ import { arrivalBody, arrivalProblem, canAddPassThrough, canReportFailedDelivery
 import { actionQueue } from '../services';
 import { useApp } from '../state';
 import { Button, Card, Field, Note, s, Screen } from '../ui';
+import { DoorPayments } from './DoorPayments';
 import { FailedDelivery } from './FailedDelivery';
 import { flushQueue, queuedStatus } from './queue';
 import { queuedScans, ScanPanel } from './ScanPanel';
@@ -18,6 +19,7 @@ interface Trip {
   tripNo: string;
   status: TripStatus;
   pickupCode?: { required: boolean; attemptsLeft: number };
+  returnToSender?: boolean;
   order: { orderNo: string; material: string; weightKg: number; packages: number | null; pickupName: string; pickupAddress: string; pickupLat: number | null; pickupLng: number | null; dropName: string; dropAddress: string; dropLat: number | null; dropLng: number | null };
 }
 interface Presets { presets: { code: string; text: string }[] }
@@ -258,6 +260,8 @@ export function TripScreen({ api, tripId }: { api: ApiClient; tripId: string }) 
         ) : null}
         {step && !pod.open ? <Button label={t(step.label as StringKey)} onPress={handleStep} busy={busy} disabled={blocked} /> : null}
         {!step && status !== 'CANCELLED' ? <Note text={t('trip.waiting')} /> : null}
+
+        {trip.returnToSender ? null : <DoorPayments api={api} tripId={trip.id} status={status} run={run} busy={busy} />}
 
         {pod.open ? (
           <Card>

@@ -60,4 +60,6 @@ The command prints the addresses to give the platform (status webhooks) and WooC
 - **The PHP plugin is not run by the gate** (no PHP on the gate VM). Its logic is small; the connector it feeds is tested.
 - **Deployment**: the connector runs as its own process; adding it to `deploy/docker-compose.yml` behind nginx comes
   with the first store that uses it.
-- **Cash on delivery** amounts come with L35.
+- **Cash on delivery**: a Shopify order paid by a manual "Cash on Delivery" method sends what is still to pay
+  (`total_outstanding`, else the total) as `codPaise`; a WooCommerce order with `payment_method` `cod` sends its total.
+  An amount above the operator's cash on delivery limit is refused by the platform and flagged on the store.

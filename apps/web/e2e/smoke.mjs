@@ -625,6 +625,14 @@ async function main() {
       }
     });
 
+    await step('staff open cash on delivery: what is owed to merchants and the statements', async () => {
+      // The goods' value drivers take at the drops, paid on to merchants by statement (L35).
+      await staff.goto(`${BASE}/finance/cod`);
+      await staff.getByRole('heading', { name: 'Cash on delivery' }).waitFor();
+      await staff.getByTestId('cod-due').waitFor();
+      await staff.getByTestId('cod-remittances').waitFor();
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

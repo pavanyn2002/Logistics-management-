@@ -12,6 +12,7 @@ import { covering, crewProblem } from '../domain/fleet';
 import { newPickupCode } from '../domain/safeguards';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { driverCashHeld } from './cash';
+import { takesCash } from '../domain/cod';
 import { FaresService } from './fares';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
@@ -211,7 +212,7 @@ export class SourcingService {
       if (!route && vehicle.vehicleType !== order.vehicleType) throw new DomainError('WRONG_VEHICLE_TYPE', `Order needs ${order.vehicleType}; this vehicle is ${vehicle.vehicleType}`);
       if (vehicleBusy) throw new DomainError('VEHICLE_BUSY', `Vehicle is already on trip ${vehicleBusy.tripNo}`, 409);
       if (driverBusy) throw new DomainError('DRIVER_BUSY', `Driver is already on trip ${driverBusy.tripNo}`, 409);
-      if (order.paymentMode === 'CASH') {
+      if (takesCash(order)) {
         // A driver holding too much of the operator's cash takes no more cash orders until they deposit (PRD PAY-1).
         const held = await driverCashHeld(db, dto.driverId);
         const limit = settings.cash.driverCashLimitPaise;

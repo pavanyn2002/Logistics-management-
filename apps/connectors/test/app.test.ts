@@ -183,7 +183,9 @@ describe('store connectors against fake Shopify, WooCommerce and platform server
     platform.answers.push({ status: 201, body: { orderNo: 'ORD/26/0010' } });
     const cod = paidOrder(5010, { payment_gateway_names: ['Cash on Delivery (COD)'] });
     expect(await (await shopifyHook('orders/create', cod, 'evt-c1')).json()).toMatchObject({ sent: true, orderNo: 'ORD/26/0010' });
-    expect(platform.take()).toHaveLength(1);
+    const [booked] = platform.take();
+    // The driver takes the order's total at the door.
+    expect(booked.body).toMatchObject({ externalRef: 'shopify-5010', codPaise: 999_00 });
     // Marked paid at the door later: already booked, so the platform is not asked again.
     expect(await (await shopifyHook('orders/paid', cod, 'evt-c2')).json()).toMatchObject({ sent: true, repeat: true });
     expect(platform.take()).toHaveLength(0);
