@@ -61,14 +61,20 @@ export type StopState = 'PLANNED' | 'PENDING' | 'ARRIVED' | 'DONE' | 'FAILED' | 
 
 const finished = (s: StopState) => s === 'DONE' || s === 'FAILED' || s === 'CANCELLED';
 
-/** The index of the next drop to be made on a route (stops in order), or -1 when every drop is done. */
-export function nextDropIndex(stops: readonly { kind: 'PICKUP' | 'DROP'; status: StopState }[]): number {
-  return stops.findIndex((s) => s.kind === 'DROP' && !finished(s.status));
+/**
+ * Whether a stop is where the order's customer waits for the driver: its drop, or for a reverse pickup (`toHub`) its
+ * pickup at the customer's address (task L43).
+ */
+export const isVisit = (s: { kind: 'PICKUP' | 'DROP'; toHub?: boolean }): boolean => s.kind === (s.toHub ? 'PICKUP' : 'DROP');
+
+/** The index of the next visit to be made on a route (stops in order), or -1 when every visit is done. */
+export function nextVisitIndex(stops: readonly { kind: 'PICKUP' | 'DROP'; toHub?: boolean; status: StopState }[]): number {
+  return stops.findIndex((s) => isVisit(s) && !finished(s.status));
 }
 
-/** How many drops are still to be made before the stop at `index`. */
-export function dropsBefore(stops: readonly { kind: 'PICKUP' | 'DROP'; status: StopState }[], index: number): number {
-  return stops.slice(0, Math.max(0, index)).filter((s) => s.kind === 'DROP' && !finished(s.status)).length;
+/** How many visits (drops, reverse pickups) are still to be made before the stop at `index`. */
+export function visitsBefore(stops: readonly { kind: 'PICKUP' | 'DROP'; toHub?: boolean; status: StopState }[], index: number): number {
+  return stops.slice(0, Math.max(0, index)).filter((s) => isVisit(s) && !finished(s.status)).length;
 }
 
 /** Whole minutes until `etaAt`, at least 1 (a driver "arriving in 0 minutes" reads as wrong). */

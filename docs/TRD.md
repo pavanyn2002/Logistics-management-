@@ -621,7 +621,10 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   with hire of its own is settled through `FinanceService.buildSettlement` like a verified POD (`NO_HIRE_ON_ATTEMPT`
   when its hire was shared); paying it leaves the trip REBOOKED (no move to SETTLED). `ENDED_TRIP_STATUSES`
   (cancelled, rebooked) are left out wherever the order's live trip is looked up. `DELIVERY_MISSED` asks the receiver to
-  choose a slot after a hold while attempts are left (`receiver.maxAttempts`, default 3). Reverse pickups:
+  choose a slot after a hold while attempts are left (`receiver.maxAttempts`, default 3). Since L43 the notices
+  cover reverse pickups too: `noticeWhere` takes a delivery in its drop statuses and a `toHub` order while `ASSIGNED`,
+  the window is the pickup stop's, the next visit is `nextVisitIndex` (a drop, or a reverse pickup's pickup, from the
+  board's `detail[].toHub`), and the texts are `PICKUP_WINDOW`, `PICKUP_WINDOW_CHANGED` and `PICKUP_NEXT`. Reverse pickups:
   `Order.toHub` with a hub code swaps the ends (collected at the address sent, dropped at the hub), refuses COD and
   fare at the drop, and `loadsAtHub` keeps it out of the hub's loading at the route's start.
 - **Reports, slot fees and transfers (task L37).** `SlotTemplate.feePaise` (0 to Rs 2,000, `slotFeeProblem`) rides on

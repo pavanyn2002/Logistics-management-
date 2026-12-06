@@ -30,6 +30,11 @@ describe('the receiver on the tracking page', () => {
     expect(nearness({ status: 'LOADED', dropsBefore: 3 })).toEqual({ key: 'trAhead', n: 3 });
     expect(nearness({ status: 'AT_DROP', dropsBefore: 0 })).toBeNull();
     expect(nearness({ status: 'IN_TRANSIT', dropsBefore: null })).toBeNull();
+    // A reverse pickup is near while the driver comes to collect it, not after (L43).
+    expect(nearness({ status: 'ASSIGNED', dropsBefore: 0, reversePickup: true })).toEqual({ key: 'trNextUp' });
+    expect(nearness({ status: 'ASSIGNED', dropsBefore: 2, reversePickup: true })).toEqual({ key: 'trAhead', n: 2 });
+    expect(nearness({ status: 'IN_TRANSIT', dropsBefore: 0, reversePickup: true })).toBeNull();
+    expect(nearness({ status: 'ASSIGNED', dropsBefore: 0 })).toBeNull();
   });
 
   it('names a slot by its day in India time and its hours', () => {

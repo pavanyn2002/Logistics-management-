@@ -85,6 +85,7 @@ accounts. Each task is one run of the ship-task skill, in this order:
 | L40 | Gap from L33. Built 6 Dec 2026: `order.eta_changed` webhooks when re-planning an assigned route moves an order's arrival by 15 minutes or more | CHN-4, STF-2 | — |
 | L41 | Gap from L36. Built 6 Dec 2026: the receiver is sent a corrected delivery window when a re-plan on the road moves it 15 minutes or more, or the route will miss their slot | RTS-8 | — |
 | L42 | Gap from L36. Built 6 Dec 2026: the supplier is paid for a failed attempt booked again, through a settlement with maker-checker, the trip left REBOOKED | FIN-4, RTS-9 | — |
+| L43 | Gap from L36. Built 6 Dec 2026: the person handing a reverse pickup over is sent the pickup window, corrections and "you are next"; the tracking link shows the pickup window | RTS-8, RTS-9 | — |
 
 Release 1's own remaining items (live provider checks, L2 for platforms, L14, publishing L12, L25 after the pilot)
 are unchanged.

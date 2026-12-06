@@ -371,6 +371,57 @@ describe('the receiver\'s day', () => {
     await A().post(`/trips/${third.trips[0]}/delivery-failed`, { action: 'RETURN', note: 'Three attempts made' }).expect(201);
   });
 
+  it('tells the person handing a reverse pickup over its window and that they are next; the receivers of deliveries as before (L43)', async () => {
+    const m = await merchant([2]);
+    const out = (await hubOrder(m, 2).expect(201)).body;
+    const back = (await hubOrder(m, 2, { toHub: true }).expect(201)).body;
+    const { routeId, trips: [to, tb], tokens: [, kb], D } = await route(m, 2, [out.id, back.id]);
+    const sentToBack = () => sentTo(back.consigneePhone);
+
+    // The day's message: the slot is when it is collected.
+    await receiver().tick(at(day(2), '07:05'));
+    expect(sentToBack()).toEqual([
+      `We collect order ${back.orderNo} for ${m.customer.name} from you today, 10:00 am to 12:00 pm. Keep it ready; leave instructions for the driver: https://app.test.local/track/${kb}`,
+    ]);
+    expect(sentTo(out.consigneePhone)).toEqual([expect.stringContaining('arrives today, 10:00 am to 12:00 pm.')]);
+    expect((await link(kb).get().expect(200)).body).toMatchObject({ reversePickup: true, window: { text: '10:00 am to 12:00 pm' }, dropsBefore: null });
+
+    // On the road, the delivery ahead of it is next first; once made, the reverse pickup is, and only its person is told.
+    await drive(D, to, ['AT_PICKUP', 'LOADED', 'IN_TRANSIT']);
+    await receiver().tick(at(day(2), '10:00'));
+    expect(sentTo(out.consigneePhone).at(-1)).toMatch(/^You are next: the driver with order/);
+    expect(sentToBack()).toHaveLength(1);
+    expect((await link(kb).get().expect(200)).body).toMatchObject({ dropsBefore: 1 });
+    await drive(D, to, ['AT_DROP', 'UNLOADED']);
+    await receiver().tick(at(day(2), '10:30'));
+    expect(sentToBack().at(-1)).toMatch(new RegExp(`^You are next: the driver collecting order ${back.orderNo} arrives in about \\d+ minutes\\. Track: https://app\\.test\\.local/track/${kb}$`));
+    expect((await link(kb).get().expect(200)).body).toMatchObject({ dropsBefore: 0 });
+    await receiver().tick(at(day(2), '10:31'));
+    expect(sentToBack()).toHaveLength(2);
+
+    // Collected: nothing more goes to the person who handed it over, even with every notice armed again.
+    await drive(D, tb, ['AT_PICKUP', 'LOADED']);
+    await ctx.app.get(RoutePlanningService).replan(routeId, adminUser(), at(day(2), '12:30'));
+    await ctx.prisma.trip.update({ where: { id: tb }, data: { windowNoticeAt: null, nextNoticeAt: null, windowRecheckAt: new Date(), windowFrom: null, windowTo: null } });
+    await receiver().tick(at(day(2), '12:31'));
+    expect(sentToBack()).toHaveLength(2);
+  });
+
+  it('does not tell a reverse pickup it is next before its route is on its way (review of L43)', async () => {
+    const m = await merchant([2]);
+    const back = (await hubOrder(m, 2, { toHub: true }).expect(201)).body;
+    const { trips: [tb], tokens: [kb] } = await route(m, 2, [back.id]);
+    const nextTo = () => sentTo(back.consigneePhone).filter((t) => t.startsWith('You are next'));
+    // The route's start has passed, but the driver has not reached a stop or sent a position.
+    await receiver().tick(at(day(2), '08:05'));
+    expect(nextTo()).toHaveLength(0);
+    expect((await link(kb).get().expect(200)).body.dropsBefore).toBeNull();
+    // A fresh position from the driver: on its way.
+    await ctx.prisma.trip.update({ where: { id: tb }, data: { lastLocationAt: at(day(2), '08:09'), lastLat: 12.93, lastLng: 77.58 } });
+    await receiver().tick(at(day(2), '08:10'));
+    expect(nextTo()).toEqual([expect.stringContaining(`the driver collecting order ${back.orderNo} arrives in about`)]);
+  });
+
   it('collects a reverse pickup at the address sent and brings it to the hub, with nothing taken at the door', async () => {
     const m = await merchant([2]);
     expect((await hubOrder(m, 2, { toHub: true, codPaise: 100_00 }).expect(400)).body.code).toBe('REVERSE_PICKUP_NO_DOOR_PAYMENT');

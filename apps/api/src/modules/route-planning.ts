@@ -766,7 +766,7 @@ function boardRow(r: BoardRoute, now: Date, since: number, routing: { lateGraceM
     const finished = status === 'DONE' || status === 'FAILED' || status === 'CANCELLED';
     // A stop not yet driven to is late only once the route is out; a planned route's stops are not "late".
     const late = r.status === 'ASSIGNED' && status !== 'CANCELLED' ? minutesLate(s.plannedAt, finished ? doneAt : null, now, grace) : 0;
-    return { id: s.id, kind: s.kind, orderId: s.orderId, orderNo: s.order.orderNo, status, plannedAt: s.plannedAt, doneAt: finished ? doneAt : null, minutesLate: late, etaAt: null as Date | null, expectedLateMinutes: 0 };
+    return { id: s.id, kind: s.kind, orderId: s.orderId, orderNo: s.order.orderNo, toHub: s.order.toHub, status, plannedAt: s.plannedAt, doneAt: finished ? doneAt : null, minutesLate: late, etaAt: null as Date | null, expectedLateMinutes: 0 };
   });
   // Expected arrivals for a route on the road: from the driver's fresh position, else the last stop made, else the hub.
   const ahead = stops.map((_s, i) => i).filter((i) => stops[i].status === 'PLANNED' || stops[i].status === 'PENDING' || stops[i].status === 'ARRIVED');

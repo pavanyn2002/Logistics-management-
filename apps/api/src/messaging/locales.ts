@@ -49,6 +49,9 @@ const hi: Record<TranslatedKind, LocalText> = {
   DELIVERY_WINDOW: { title: 'आज डिलीवरी', render: (p) => `${p.store} से आपका ऑर्डर ${p.orderNo} आज ${p.window} के बीच पहुंचेगा। ड्राइवर के लिए निर्देश छोड़ें या स्लॉट बदलें: ${p.trackUrl}` },
   DELIVERY_NEXT: { title: 'अगला नंबर आपका है', render: (p) => `अगला नंबर आपका है: ऑर्डर ${p.orderNo} लेकर ड्राइवर लगभग ${p.minutes} मिनट में पहुंचेगा। ट्रैक करें: ${p.trackUrl}` },
   DELIVERY_WINDOW_CHANGED: { title: 'डिलीवरी का समय बदला', render: (p) => `${p.store} से आपके ऑर्डर ${p.orderNo} की डिलीवरी का नया समय: आज ${p.window} के बीच। ट्रैक करें या ड्राइवर के लिए निर्देश छोड़ें: ${p.trackUrl}` },
+  PICKUP_WINDOW: { title: 'आज पिकअप', render: (p) => `${p.store} के लिए ऑर्डर ${p.orderNo} हम आज ${p.window} के बीच आपसे लेंगे। सामान तैयार रखें; ड्राइवर के लिए निर्देश छोड़ें: ${p.trackUrl}` },
+  PICKUP_WINDOW_CHANGED: { title: 'पिकअप का समय बदला', render: (p) => `${p.store} के लिए ऑर्डर ${p.orderNo} के पिकअप का नया समय: आज ${p.window} के बीच। ट्रैक करें या ड्राइवर के लिए निर्देश छोड़ें: ${p.trackUrl}` },
+  PICKUP_NEXT: { title: 'अगला नंबर आपका है', render: (p) => `अगला नंबर आपका है: ऑर्डर ${p.orderNo} लेने ड्राइवर लगभग ${p.minutes} मिनट में पहुंचेगा। ट्रैक करें: ${p.trackUrl}` },
   DELIVERY_MISSED: { title: 'हम आप तक नहीं पहुंच सके', render: (p) => `आज ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी। सामान हमारे पास सुरक्षित है: यहां डिलीवरी का दूसरा स्लॉट चुनें: ${p.trackUrl}` },
 };
 
@@ -89,6 +92,9 @@ const kn: Record<TranslatedKind, LocalText> = {
   DELIVERY_WINDOW: { title: 'ಇಂದು ಡೆಲಿವರಿ', render: (p) => `${p.store} ನಿಂದ ನಿಮ್ಮ ಆರ್ಡರ್ ${p.orderNo} ಇಂದು ${p.window} ನಡುವೆ ತಲುಪುತ್ತದೆ. ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ ಅಥವಾ ಸ್ಲಾಟ್ ಬದಲಾಯಿಸಿ: ${p.trackUrl}` },
   DELIVERY_NEXT: { title: 'ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು', render: (p) => `ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು: ಆರ್ಡರ್ ${p.orderNo} ಹೊತ್ತ ಚಾಲಕರು ಸುಮಾರು ${p.minutes} ನಿಮಿಷಗಳಲ್ಲಿ ತಲುಪುತ್ತಾರೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ: ${p.trackUrl}` },
   DELIVERY_WINDOW_CHANGED: { title: 'ಡೆಲಿವರಿ ಸಮಯ ಬದಲಾಗಿದೆ', render: (p) => `${p.store} ನಿಂದ ನಿಮ್ಮ ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿಗೆ ಹೊಸ ಸಮಯ: ಇಂದು ${p.window} ನಡುವೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ ಅಥವಾ ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ: ${p.trackUrl}` },
+  PICKUP_WINDOW: { title: 'ಇಂದು ಪಿಕಪ್', render: (p) => `${p.store} ಗಾಗಿ ಆರ್ಡರ್ ${p.orderNo} ಅನ್ನು ಇಂದು ${p.window} ನಡುವೆ ನಿಮ್ಮಿಂದ ಪಡೆಯುತ್ತೇವೆ. ಸಿದ್ಧವಾಗಿಡಿ; ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ: ${p.trackUrl}` },
+  PICKUP_WINDOW_CHANGED: { title: 'ಪಿಕಪ್ ಸಮಯ ಬದಲಾಗಿದೆ', render: (p) => `${p.store} ಗಾಗಿ ಆರ್ಡರ್ ${p.orderNo} ಪಿಕಪ್‌ಗೆ ಹೊಸ ಸಮಯ: ಇಂದು ${p.window} ನಡುವೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ ಅಥವಾ ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ: ${p.trackUrl}` },
+  PICKUP_NEXT: { title: 'ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು', render: (p) => `ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು: ಆರ್ಡರ್ ${p.orderNo} ಪಡೆಯಲು ಚಾಲಕರು ಸುಮಾರು ${p.minutes} ನಿಮಿಷಗಳಲ್ಲಿ ತಲುಪುತ್ತಾರೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ: ${p.trackUrl}` },
   DELIVERY_MISSED: { title: 'ನಿಮ್ಮನ್ನು ತಲುಪಲಾಗಲಿಲ್ಲ', render: (p) => `ಇಂದು ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ. ಸರಕು ನಮ್ಮ ಬಳಿ ಸುರಕ್ಷಿತವಾಗಿದೆ: ಡೆಲಿವರಿಗೆ ಬೇರೆ ಸ್ಲಾಟ್ ಇಲ್ಲಿ ಆಯ್ಕೆಮಾಡಿ: ${p.trackUrl}` },
 };
 

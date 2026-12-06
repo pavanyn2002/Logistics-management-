@@ -19,8 +19,10 @@ export function trackSteps(returned: boolean | undefined): TripStatus[] {
 export const receiverCanMessage = (status: TripStatus): boolean => RECEIVER_CAN_MESSAGE.includes(status);
 
 /** How near the delivery is, as the receiver reads it (task L36): next, a count before it, or nothing yet. */
-export function nearness(d: { status: TripStatus; dropsBefore: number | null }): { key: 'trNextUp' } | { key: 'trAhead'; n: number } | null {
-  if (d.dropsBefore == null || (d.status !== 'LOADED' && d.status !== 'IN_TRANSIT')) return null;
+export function nearness(d: { status: TripStatus; dropsBefore: number | null; reversePickup?: boolean }): { key: 'trNextUp' } | { key: 'trAhead'; n: number } | null {
+  // A delivery is near once loaded; a reverse pickup while the driver is on the way to collect it (L43).
+  const onTheWay = d.reversePickup ? d.status === 'ASSIGNED' : d.status === 'LOADED' || d.status === 'IN_TRANSIT';
+  if (d.dropsBefore == null || !onTheWay) return null;
   return d.dropsBefore === 0 ? { key: 'trNextUp' } : { key: 'trAhead', n: d.dropsBefore };
 }
 

@@ -8,7 +8,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import {
-  NOTE_OPEN, cleanNote, deliveryWindow, dropsBefore, minuteOfDay, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowMoved, windowText,
+  NOTE_OPEN, cleanNote, deliveryWindow, minuteOfDay, minutesUntil, nextVisitIndex, rebookProblem, receiverNoteProblem, visitsBefore, windowMoved, windowText,
 } from '../domain/receiver';
 import { localDate, paidSlotFee } from '../domain/slots';
 import { Notifier } from './notify';
@@ -22,6 +22,20 @@ const TICK_MS = 60_000;
 const BEFORE_DROP: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'];
 /** Trips whose receiver may be told "you are next": the goods are on the van. */
 const ON_THE_WAY: TripStatus[] = ['LOADED', 'IN_TRANSIT'];
+/** A reverse pickup's trip until the driver reaches the customer: its window and "you are next" (task L43). */
+const BEFORE_PICKUP: TripStatus[] = ['ASSIGNED'];
+/** The messages of a delivery and of a reverse pickup (L43). */
+const TEXTS = {
+  window: { drop: 'DELIVERY_WINDOW', pickup: 'PICKUP_WINDOW' },
+  changed: { drop: 'DELIVERY_WINDOW_CHANGED', pickup: 'PICKUP_WINDOW_CHANGED' },
+  next: { drop: 'DELIVERY_NEXT', pickup: 'PICKUP_NEXT' },
+} as const;
+const textFor = (kind: keyof typeof TEXTS, toHub: boolean) => TEXTS[kind][toHub ? 'pickup' : 'drop'];
+/**
+ * Whether a route is on its way, for a reverse pickup whose trip stays ASSIGNED until the driver reaches it: a stop
+ * already reached, or the driver's position fresh (review of L43). Its start time alone is not enough.
+ */
+const onItsWay = (route: { status: string; etaFrom: string | null }) => route.status === 'IN_PROGRESS' || route.etaFrom === 'LIVE';
 /** Trips a receiver's notices are about, per tick. */
 const BATCH = 200;
 
@@ -86,9 +100,12 @@ export class ReceiverService {
     return { window, changed, next: await this.nextNotices(now) };
   }
 
-  /** The window a trip's receiver is told now: its slot, or around its drop's planned arrival. */
-  private async windowOf(t: { routeId: string | null; orderId: string; order: { slotBookings: { startsAt: Date; endsAt: Date }[] } }, windowMinutes: number) {
-    const stop = await this.prisma.routeStop.findFirst({ where: { routeId: t.routeId!, orderId: t.orderId, kind: 'DROP' }, select: { plannedAt: true } });
+  /**
+   * The window a trip's customer is told now: its slot, or around the planned arrival at the visit (the drop, or a
+   * reverse pickup's pickup; task L43).
+   */
+  private async windowOf(t: { routeId: string | null; orderId: string; order: { toHub: boolean; slotBookings: { startsAt: Date; endsAt: Date }[] } }, windowMinutes: number) {
+    const stop = await this.prisma.routeStop.findFirst({ where: { routeId: t.routeId!, orderId: t.orderId, kind: t.order.toHub ? 'PICKUP' : 'DROP' }, select: { plannedAt: true } });
     const slot = t.order.slotBookings[0];
     return deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, windowMinutes);
   }
@@ -97,20 +114,24 @@ export class ReceiverService {
     return `${this.config.publicBaseUrl}/track/${token}`;
   }
 
-  /** Whom a receiver's notice goes to: deliveries from a hub on today's assigned routes, with a receiver's number. */
-  private noticeWhere(now: Date, statuses: TripStatus[]) {
+  /**
+   * Whom a notice goes to: deliveries from a hub, and reverse pickups to one (task L43), on today's assigned routes with
+   * the customer's number; a delivery in `dropStatuses`, a reverse pickup in `pickupStatuses`. Not transfers.
+   */
+  private noticeWhere(now: Date, dropStatuses: TripStatus[], pickupStatuses: TripStatus[]) {
     return {
-      status: { in: statuses }, route: { date: localDate(now), status: 'ASSIGNED' as const },
-      order: { consigneePhone: { not: null }, toHub: false, transferToHubId: null, hubId: { not: null } },
+      route: { date: localDate(now), status: 'ASSIGNED' as const },
+      order: { consigneePhone: { not: null }, transferToHubId: null, hubId: { not: null } },
+      OR: [{ status: { in: dropStatuses }, order: { toHub: false } }, { status: { in: pickupStatuses }, order: { toHub: true } }],
     };
   }
 
   private async windowNotices(now: Date, windowMinutes: number): Promise<number> {
     const due = await this.prisma.trip.findMany({
-      where: { ...this.noticeWhere(now, BEFORE_DROP), windowNoticeAt: null },
+      where: { ...this.noticeWhere(now, BEFORE_DROP, BEFORE_PICKUP), windowNoticeAt: null },
       select: {
         id: true, routeId: true, orderId: true, trackingToken: true, windowRecheckAt: true,
-        order: { select: { orderNo: true, consigneePhone: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
+        order: { select: { orderNo: true, consigneePhone: true, toHub: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
       },
       take: BATCH,
     });
@@ -124,7 +145,7 @@ export class ReceiverService {
         data: { windowNoticeAt: now, windowRecheckAt: null, windowFrom: w?.from ?? null, windowTo: w?.to ?? null },
       });
       if (claimed.count !== 1 || !w) continue;
-      const ok = await this.notifier.send('DELIVERY_WINDOW', t.order.consigneePhone!, {
+      const ok = await this.notifier.send(textFor('window', t.order.toHub), t.order.consigneePhone!, {
         orderNo: t.order.orderNo, store: t.order.customer.name, window: windowText(w), trackUrl: this.trackUrl(t.trackingToken),
       }, { type: 'TRIP', id: t.id });
       if (ok) sent++;
@@ -140,10 +161,10 @@ export class ReceiverService {
    */
   private async windowChanges(now: Date, windowMinutes: number): Promise<number> {
     const due = await this.prisma.trip.findMany({
-      where: { ...this.noticeWhere(now, BEFORE_DROP), windowNoticeAt: { not: null }, windowRecheckAt: { not: null } },
+      where: { ...this.noticeWhere(now, BEFORE_DROP, BEFORE_PICKUP), windowNoticeAt: { not: null }, windowRecheckAt: { not: null } },
       select: {
         id: true, routeId: true, orderId: true, trackingToken: true, windowFrom: true, windowTo: true, windowRecheckAt: true,
-        order: { select: { orderNo: true, consigneePhone: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
+        order: { select: { orderNo: true, consigneePhone: true, toHub: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
       },
       take: BATCH,
     });
@@ -157,7 +178,7 @@ export class ReceiverService {
         data: { windowRecheckAt: null, ...(tell ? { windowFrom: tell.from, windowTo: tell.to } : {}) },
       });
       if (claimed.count !== 1 || !tell) continue;
-      const ok = await this.notifier.send(told ? 'DELIVERY_WINDOW_CHANGED' : 'DELIVERY_WINDOW', t.order.consigneePhone!, {
+      const ok = await this.notifier.send(textFor(told ? 'changed' : 'window', t.order.toHub), t.order.consigneePhone!, {
         orderNo: t.order.orderNo, store: t.order.customer.name, window: windowText(tell), trackUrl: this.trackUrl(t.trackingToken),
       }, { type: 'TRIP', id: t.id });
       if (ok) sent++;
@@ -165,23 +186,26 @@ export class ReceiverService {
     return sent;
   }
 
-  /** "You are next": the receiver of the next drop of each route on the road, once its arrival can be estimated. */
+  /**
+   * "You are next": the customer at each route's next visit (a drop, or a reverse pickup's address; task L43), once the
+   * route is on the road and its arrival can be estimated.
+   */
   private async nextNotices(now: Date): Promise<number> {
     const waiting = await this.prisma.trip.findMany({
-      where: { ...this.noticeWhere(now, ON_THE_WAY), nextNoticeAt: null },
-      select: { id: true, routeId: true, orderId: true, trackingToken: true, order: { select: { orderNo: true, consigneePhone: true } } },
+      where: { ...this.noticeWhere(now, ON_THE_WAY, BEFORE_PICKUP), nextNoticeAt: null },
+      select: { id: true, routeId: true, orderId: true, trackingToken: true, order: { select: { orderNo: true, consigneePhone: true, toHub: true } } },
       take: BATCH,
     });
     let sent = 0;
     for (const routeId of new Set(waiting.map((t) => t.routeId!))) {
       const route = await this.planning.progress(routeId, now);
       if (!route) continue;
-      const next = route.detail[nextDropIndex(route.detail)];
+      const next = route.detail[nextVisitIndex(route.detail)];
       const trip = next && waiting.find((t) => t.routeId === routeId && t.orderId === next.orderId);
-      if (!trip || !next.etaAt) continue;
+      if (!trip || !next.etaAt || (trip.order.toHub && !onItsWay(route))) continue;
       const claimed = await this.prisma.trip.updateMany({ where: { id: trip.id, nextNoticeAt: null }, data: { nextNoticeAt: now } });
       if (claimed.count !== 1) continue;
-      const ok = await this.notifier.send('DELIVERY_NEXT', trip.order.consigneePhone!, {
+      const ok = await this.notifier.send(textFor('next', trip.order.toHub), trip.order.consigneePhone!, {
         orderNo: trip.order.orderNo, minutes: String(minutesUntil(next.etaAt, now)), trackUrl: this.trackUrl(trip.trackingToken),
       }, { type: 'TRIP', id: trip.id });
       if (ok) sent++;
@@ -238,13 +262,16 @@ export class ReceiverService {
     const trip = await this.linkTrip(token);
     const { receiver } = await this.settings.get();
     const slot = trip.order.slotBookings[0];
-    const stop = trip.routeId ? await this.prisma.routeStop.findFirst({ where: { routeId: trip.routeId, orderId: trip.orderId, kind: 'DROP' }, select: { plannedAt: true } }) : null;
-    const window = trip.order.toHub || trip.order.transferToHubId ? null : deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, receiver.windowMinutes);
+    // The customer's visit: the drop, or a reverse pickup's pickup at their address (task L43).
+    const kind = trip.order.toHub ? 'PICKUP' : 'DROP';
+    const stop = trip.routeId ? await this.prisma.routeStop.findFirst({ where: { routeId: trip.routeId, orderId: trip.orderId, kind }, select: { plannedAt: true } }) : null;
+    const window = trip.order.transferToHubId ? null : deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, receiver.windowMinutes);
     let ahead: { dropsBefore: number; etaAt: Date | null } | null = null;
-    if (trip.routeId && ON_THE_WAY.includes(trip.status)) {
+    if (trip.routeId && (trip.order.toHub ? BEFORE_PICKUP : ON_THE_WAY).includes(trip.status)) {
       const route = await this.planning.progress(trip.routeId, now);
-      const index = route ? route.detail.findIndex((s) => s.orderId === trip.orderId && s.kind === 'DROP') : -1;
-      if (route && index >= 0) ahead = { dropsBefore: dropsBefore(route.detail, index), etaAt: route.detail[index].etaAt };
+      const index = route ? route.detail.findIndex((s) => s.orderId === trip.orderId && s.kind === kind) : -1;
+      // A reverse pickup counts the stops before it once the route is on its way, not before it leaves.
+      if (route && index >= 0 && (!trip.order.toHub || onItsWay(route))) ahead = { dropsBefore: visitsBefore(route.detail, index), etaAt: route.detail[index].etaAt };
     }
     return {
       orderNo: trip.order.orderNo, status: trip.status, reversePickup: trip.order.toHub,

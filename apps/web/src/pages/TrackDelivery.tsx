@@ -30,7 +30,7 @@ export function TrackDeliveryCard({ token }: { token: string }) {
         ) : (
           d.window && (
             <p data-testid="track-window">
-              {t('trWindow')}: <strong>{d.window.text}</strong>
+              {t(d.reversePickup ? 'trPickupWindow' : 'trWindow')}: <strong>{d.window.text}</strong>
             </p>
           )
         )}

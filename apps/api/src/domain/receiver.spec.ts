@@ -1,4 +1,4 @@
-import { cleanNote, clockText, deliveryWindow, dropsBefore, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowMoved, windowNoticeDue, windowText } from './receiver';
+import { cleanNote, clockText, deliveryWindow, minutesUntil, nextVisitIndex, rebookProblem, receiverNoteProblem, visitsBefore, windowMoved, windowNoticeDue, windowText } from './receiver';
 
 describe('the receiver\'s day', () => {
   it('tells a changed window again when either end moved 15 minutes or more (L41)', () => {
@@ -47,10 +47,21 @@ describe('the receiver\'s day', () => {
       { kind: 'DROP' as const, status: 'PENDING' as const },
       { kind: 'DROP' as const, status: 'PENDING' as const },
     ];
-    expect(nextDropIndex(stops)).toBe(4);
-    expect(dropsBefore(stops, 5)).toBe(1);
-    expect(dropsBefore(stops, 4)).toBe(0);
-    expect(nextDropIndex(stops.slice(0, 3))).toBe(-1);
+    expect(nextVisitIndex(stops)).toBe(4);
+    expect(visitsBefore(stops, 5)).toBe(1);
+    expect(visitsBefore(stops, 4)).toBe(0);
+    expect(nextVisitIndex(stops.slice(0, 3))).toBe(-1);
+    // A reverse pickup is a visit at its pickup (the customer hands the goods over), not at its drop at the hub (L43).
+    const back = [
+      { kind: 'PICKUP' as const, status: 'DONE' as const },
+      { kind: 'DROP' as const, status: 'DONE' as const },
+      { kind: 'PICKUP' as const, toHub: true, status: 'PENDING' as const },
+      { kind: 'DROP' as const, status: 'PENDING' as const },
+      { kind: 'DROP' as const, toHub: true, status: 'PENDING' as const },
+    ];
+    expect(nextVisitIndex(back)).toBe(2);
+    expect(visitsBefore(back, 3)).toBe(1);
+    expect(visitsBefore(back, 5)).toBe(2);
     expect(minutesUntil(new Date('2026-12-08T09:10:30Z'), new Date('2026-12-08T09:00:00Z'))).toBe(11);
     expect(minutesUntil(new Date('2026-12-08T08:59:00Z'), new Date('2026-12-08T09:00:00Z'))).toBe(1);
   });
