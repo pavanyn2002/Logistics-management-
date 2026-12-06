@@ -49,6 +49,9 @@ export async function start(): Promise<Ctx> {
   // The trip safeguards (L21) are on in a real install. Suites that drive trips through every step without a phone's
   // position or the sender's code start with them off; safeguards.e2e switches them on.
   await prisma.setting.create({ data: { key: 'safeguards', value: { arrivalCheck: false, pickupCodeCity: false } } });
+  // Maker-checker (L45) is on in a real install. Suites that set rates, bank details and tax settings as one admin start
+  // with it off; approvals.e2e switches it on.
+  await prisma.setting.create({ data: { key: 'approvals', value: { bankDetails: false, rateCards: false, complianceRules: false, settingKeys: [] } } });
   app.get(SettingsService).clearCache();
 
   const server = app.getHttpServer();

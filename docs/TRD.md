@@ -276,7 +276,7 @@ ops console so a provider outage never stops dispatch.
 |---|---|
 | Authentication | Mobile OTP for drivers and suppliers; email plus password with mandatory two-factor for staff; short-lived access tokens with refresh rotation; device binding for the driver app |
 | Authorisation | Role-based with scope (branch, customer, supplier). Suppliers see only their own vehicles, drivers and trips; customers only their own orders. Enforced in the API layer and tested |
-| Maker–checker | Payouts, compliance overrides, rate changes, bank-detail changes and rule edits need a second approver |
+| Maker–checker | Payouts, compliance overrides, rate changes, bank-detail changes and rule edits need a second approver (rates, bank details, compliance rules and named settings since L45, §16.27) |
 | Encryption | TLS 1.2+ in transit; encryption at rest for database, backups and object storage; field-level encryption for PAN, bank account and identity references with keys in a managed key service |
 | Aadhaar | Never stored in full. Keep masked number, verification reference and result |
 | Documents | Private bucket; access by short-lived signed URLs only; downloads logged |
@@ -1356,3 +1356,43 @@ As built (4 Dec 2026). PRD ADM-5; operator's guide `docs/DEMO.md`.
 - Tests: `domain/demo.spec.ts`, `modules/demo.spec.ts`, `modules/otp.spec.ts`, `test/demo.e2e.ts` (with codes not
   echoed; a site without a point; a restart with another type; two starts at once; a suspended driver left out; a stop
   during a beat), web `lib/demo.test.ts`.
+
+### 16.27 Maker-checker for money and legal changes (L45)
+
+- What: bank details (`Party` account, IFSC, UPI id), lane rates (add, remove), fare and earning rules (add, end),
+  compliance rule edits and the settings groups named in `approvals.settingKeys` (default `gst`, `tds`, `taxModes`,
+  `taxModesUnregistered`) change only when a second person approves. Each check is a setting (`approvals.bankDetails`,
+  `rateCards`, `complianceRules`, all on by default), and so are the roles that approve (`approverRoles`, default ADMIN
+  and FINANCE). The approvals group itself needs approval while any check is on, so one admin cannot switch them off.
+- Who can approve (`USER_ACCESS`, L45 review): while any check is on, making a user with an approver role, changing a
+  role into or out of one, and deactivating, reactivating or resetting the password of an approver wait too
+  (`touchesApproverAccess`); else one admin makes a second approver, or takes one over with a new password, or
+  deactivates the others so their change applies at once. The new password's hash waits in `secretEnc`. Other user
+  edits apply at once (`src/modules/user-access.ts` writes both ways).
+- Settings changes keep only the fields that differ from the group as it stands (`changedSettingFields`, read past the
+  cache), so approving an older request never puts back a field a newer one changed; saving a group unchanged asks
+  nothing.
+- How: callers describe a change and call `ApprovalsService.submit` (`src/modules/approvals.ts`). Not needed: applied
+  at once. Needed: the change is tried inside a savepoint and rolled back (the person asking hears at once what would be
+  refused), then kept as a `ChangeRequest` (`PENDING`, the payload without secrets, a new account number encrypted in
+  `secretEnc`). A later bank change for the same party replaces a waiting one (advisory lock per party). With no other
+  active user holding an approver role, the change is applied at once and recorded `APPROVED` with the note "No other
+  approver" (a one-admin install still works; add a finance user to get a second person).
+- Deciding: `POST /approvals/:id/approve` checks `decisionProblem` (an approver role, not the person who asked, still
+  pending: `NOT_AN_APPROVER`, `SELF_APPROVAL` 403, `NOT_PENDING` 409), claims the row with a guarded `updateMany` (two
+  approvers at once: one wins) and applies it in the same transaction with the maker as author (rules keep
+  `createdById`); the kind's rules are checked again, so a change that no longer fits (a rule ended meanwhile) is refused
+  and stays pending. Reject needs a reason; the maker or an admin withdraws. `secretEnc` is cleared once decided; erasing a
+  party withdraws its waiting bank changes and clears their details, and its lane rate requests lose its name; the
+  data export lists bank changes. The install kit skips a rule or setting already waiting, so a re-run asks once.
+- Responses: a change kept for approval answers the endpoint's usual status with `{pendingApproval: true,
+  changeRequest}`; a party create or edit answers the party with `pendingChange`. Nest overwrites a status set on a
+  passthrough response, so the status does not change. The console shows "Sent for approval" for both (`useAction`).
+- Module layout: the rule and settings endpoints live in `rule-controllers.ts` and `settings-controller.ts`, so
+  `fares.ts` and `settings.ts`, which ApprovalsService uses, never import it (a circular import left a dependency of
+  TripsService undefined at start-up).
+- Web: Admin → Approvals (`staff/Approvals.tsx`), a waiting bank change under the party's bank details, the approvals
+  settings group on Admin → Settings.
+- Tests: `domain/approvals.spec.ts`, `test/approvals.e2e.ts`, web `lib/approvals.test.ts`. Other suites start with the
+  checks off (`test/helpers.ts`), as with the trip safeguards.
+

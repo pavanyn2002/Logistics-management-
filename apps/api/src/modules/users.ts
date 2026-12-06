@@ -1,13 +1,14 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles, STAFF_ROLES } from '../common/auth';
 import { hashPassword } from '../common/crypto';
-import { DomainError, notFound } from '../common/errors';
+import { DomainError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
-import { PushService } from './push';
-
-const PARTNER_ROLES: Role[] = [Role.DRIVER, Role.SUPPLIER];
+import { accessSummary, touchesApproverAccess } from '../domain/approvals';
+import { ApprovalsService, answer } from './approvals';
+import { SettingsService } from './settings';
+import { USER_SELECT, createUser, editableUser, updateUser } from './user-access';
 
 class CreateUserDto {
   @IsEmail() @MaxLength(200) email: string;
@@ -22,46 +23,47 @@ class UpdateUserDto {
   @IsOptional() @IsString() @MinLength(12) @MaxLength(200) password?: string;
 }
 
-const select = { id: true, email: true, phone: true, name: true, role: true, partyId: true, active: true, createdAt: true };
-
+/**
+ * Staff accounts. Making an approver, changing a role into or out of an approver role, or deactivating, reactivating
+ * or resetting the password of an approver waits for another approver while approvals are on (task L45): else one
+ * admin could make or take over a second approver account and approve their own change.
+ */
 @Controller('users')
 @Roles(Role.ADMIN)
 export class UsersController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly approvals: ApprovalsService,
+  ) {}
 
   @Get()
   list() {
-    return this.prisma.user.findMany({ select, orderBy: { createdAt: 'asc' }, take: 500 });
+    return this.prisma.user.findMany({ select: USER_SELECT, orderBy: { createdAt: 'asc' }, take: 500 });
   }
 
   @Post()
-  async create(@Body() dto: CreateUserDto) {
-    return this.prisma.user.create({
-      data: { email: dto.email.trim().toLowerCase(), name: dto.name, role: dto.role, passwordHash: await hashPassword(dto.password) },
-      select,
-    });
+  async create(@Body() dto: CreateUserDto, @CurrentUser() me: AuthUser) {
+    const user = { email: dto.email.trim().toLowerCase(), name: dto.name, role: dto.role };
+    const hash = await hashPassword(dto.password);
+    const { approvals } = await this.settings.get();
+    if (!touchesApproverAccess(approvals.approverRoles, null, dto)) return this.prisma.$transaction((tx) => createUser(tx, user, hash));
+    const summary = accessSummary(user.name, null, user);
+    return answer(await this.approvals.submit({ kind: 'USER_ACCESS', targetId: null, summary, payload: { op: 'create', ...user }, secretEnc: hash }, me));
   }
 
   @Patch(':id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto, @CurrentUser() me: AuthUser) {
-    const target = await this.prisma.user.findUnique({ where: { id }, select: { role: true } });
-    if (!target) throw notFound('User');
-    // A driver's or supplier's login follows their party: a driver is deactivated by notice (L24), not here.
-    if (PARTNER_ROLES.includes(target.role)) {
-      throw new DomainError('PARTNER_LOGIN', "Change a driver's or supplier's access through their party: its status, or a deactivation notice for a driver", 422);
-    }
+    const target = await editableUser(this.prisma, id);
     if (id === me.id && (dto.active === false || (dto.role && dto.role !== Role.ADMIN))) {
       throw new DomainError('SELF_LOCKOUT', 'You cannot deactivate or demote your own account');
     }
-    const user = await this.prisma.user.update({
-      where: { id },
-      data: { name: dto.name, role: dto.role, active: dto.active, ...(dto.password ? { passwordHash: await hashPassword(dto.password) } : {}) },
-      select,
-    });
-    if (dto.active === false || dto.password || dto.role) {
-      await this.prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
-      await PushService.forgetDevices(this.prisma, [id]);
-    }
-    return user;
+    const edit = { name: dto.name, role: dto.role, active: dto.active };
+    const hash = dto.password ? await hashPassword(dto.password) : null;
+    const { approvals } = await this.settings.get();
+    if (!touchesApproverAccess(approvals.approverRoles, target, dto)) return this.prisma.$transaction((tx) => updateUser(tx, id, edit, hash));
+    const payload = JSON.parse(JSON.stringify({ op: 'update', ...edit })) as Prisma.InputJsonObject;
+    const summary = accessSummary(target.name, target, dto);
+    return answer(await this.approvals.submit({ kind: 'USER_ACCESS', targetId: id, summary, payload, secretEnc: hash }, me));
   }
 }

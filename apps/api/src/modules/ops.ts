@@ -6,13 +6,14 @@ import { IsBoolean, IsEnum, IsObject, IsOptional, IsUUID } from 'class-validator
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { PageQuery, paging } from '../common/dto';
-import { DomainError } from '../common/errors';
+import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { SkipRateLimit } from '../common/rate-limit';
 import { APP_COMMIT, APP_VERSION } from '../common/version';
 import { RedisService } from '../common/redis.service';
 import { CHECKS } from '../domain/compliance';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, ENDED_TRIP_STATUSES } from '../domain/trip-state';
+import { ApprovalsService, answer } from './approvals';
 import { Notifier } from './notify';
 import { SettingsService } from './settings';
 
@@ -30,7 +31,10 @@ class ChecksQuery {
 
 @Controller('compliance')
 export class ComplianceController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly approvals: ApprovalsService,
+  ) {}
 
   @Get('rules')
   rules() {
@@ -44,11 +48,11 @@ export class ComplianceController {
 
   @Patch('rules/:code')
   @Roles(Role.ADMIN, Role.COMPLIANCE)
-  updateRule(@Param('code') code: string, @Body() dto: UpdateRuleDto) {
-    return this.prisma.complianceRule.update({
-      where: { code },
-      data: { severity: dto.severity, active: dto.active, params: dto.params as Prisma.InputJsonValue | undefined },
-    });
+  async updateRule(@Param('code') code: string, @Body() dto: UpdateRuleDto, @CurrentUser() user: AuthUser) {
+    // Loosening a legal check waits for a second person when the approvals settings say so (task L45).
+    if (!(await this.prisma.complianceRule.findUnique({ where: { code }, select: { code: true } }))) throw notFound('Compliance rule');
+    const what = [dto.active === undefined ? null : dto.active ? 'turn on' : 'turn off', dto.severity ? `severity ${dto.severity}` : null, dto.params ? `parameters ${JSON.stringify(dto.params).slice(0, 200)}` : null].filter(Boolean);
+    return answer(await this.approvals.submit({ kind: 'COMPLIANCE_RULE', targetId: code, summary: `Compliance rule ${code}: ${what.join(', ') || 'no change'}`, payload: { ...dto } as Prisma.InputJsonObject }, user));
   }
 
   @Get('checks')

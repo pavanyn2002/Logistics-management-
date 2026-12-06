@@ -4,6 +4,7 @@ import {
   type ButtonHTMLAttributes, type FormEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { pendingNote } from './lib/approvals';
 import { api, errorDetails, errorMessage } from './lib/api';
 import { label as labelFor, toneFor } from './lib/format';
 import type { Page, Party, PartyRole } from './lib/types';
@@ -224,7 +225,10 @@ export function useAction<V = void, D = unknown>(fn: (vars: V) => Promise<D>, op
     mutationFn: fn,
     onSuccess: async (data) => {
       if (opts.invalidate !== false) await queryClient.invalidateQueries();
-      if (opts.success) toast.success(typeof opts.success === 'function' ? opts.success(data) : opts.success);
+      // A change kept for a second person says so instead of the usual message (task L45).
+      const pending = pendingNote(data);
+      if (pending) toast.success(pending);
+      else if (opts.success) toast.success(typeof opts.success === 'function' ? opts.success(data) : opts.success);
       opts.onSuccess?.(data);
     },
     onError: (err) => {

@@ -127,6 +127,8 @@ const LAST_SETTINGS = ['channels'];
 
 type Step = <T>(label: string, method: 'POST' | 'PUT' | 'PATCH', path: string, body: object) => Promise<T | null>;
 type Keep = (label: string) => void;
+/** Whether a change of this kind already waits for a second approver (task L45), so a re-run does not ask twice. */
+type Waiting = (kind: string, match: (payload: Obj, targetId: string | null) => boolean) => Promise<boolean>;
 
 /**
  * Applies a parsed profile in order: settings, vehicle types, cities (each with its zones and fare rules), earning
@@ -142,7 +144,9 @@ export async function applyProfile(profile: InstallProfile, api: ApiClient, log:
     result.changed.push(label);
     if (dryRun) return null;
     try {
-      return await api.send<T>(method, path, body);
+      const out = await api.send<T>(method, path, body);
+      if (out && typeof out === 'object' && (out as Obj).pendingApproval === true) log(`  waits for a second approver (Admin → Approvals)`);
+      return out;
     } catch (err) {
       throw new Error(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -151,13 +155,20 @@ export async function applyProfile(profile: InstallProfile, api: ApiClient, log:
     log(`unchanged: ${label}`);
     result.unchanged.push(label);
   };
+  let pending: { kind: string; targetId: string | null; payload: Obj }[] | null = null;
+  const waiting: Waiting = async (kind, match) => {
+    pending ??= await api.get<{ kind: string; targetId: string | null; payload: Obj }[]>('/approvals?status=PENDING');
+    return pending.some((c) => c.kind === kind && match(c.payload ?? {}, c.targetId));
+  };
 
   const groups = Object.entries(profile.settings ?? {});
   const stored = groups.length ? await api.get<Record<string, Obj>>('/settings') : {};
   const applySettings = async (entries: [string, Obj][]) => {
     for (const [group, value] of entries) {
       const keys = changedKeys(value, stored[group]);
+      const asked = (p: Obj, target: string | null) => target === group && changedKeys(only(value, keys), p.value as Obj | undefined).length === 0;
       if (!keys.length) keep(`settings "${group}"`);
+      else if (await waiting('SETTING', asked)) keep(`settings "${group}" (waiting for approval)`);
       else await step(`save settings "${group}"${listed(keys)}`, 'PUT', `/settings/${encodeURIComponent(group)}`, { value: only(value, keys) });
     }
   };
@@ -165,13 +176,15 @@ export async function applyProfile(profile: InstallProfile, api: ApiClient, log:
   await applyVehicleTypes(profile.vehicleTypes ?? [], api, step, keep);
   if (profile.cities?.length) {
     const cities = await api.get<(Obj & { id: string; code: string })[]>('/cities');
-    for (const c of profile.cities) await applyCity(c, cities, api, step, keep);
+    for (const c of profile.cities) await applyCity(c, cities, api, step, keep, waiting);
   }
 
   for (const r of profile.earningRules ?? []) {
     const label = `earning rule ${String(r.vehicleType)} ${String(r.kind)} from ${String(r.validFrom)}`;
     const existing = await api.get<{ kind: string; validFrom: string }[]>(`/earning-rules?vehicleType=${encodeURIComponent(String(r.vehicleType))}`);
+    const asked = (x: Obj) => x.vehicleType === r.vehicleType && x.kind === r.kind && sameTime(x.validFrom, r.validFrom);
     if (existing.some((x) => x.kind === r.kind && sameTime(x.validFrom, r.validFrom))) keep(label);
+    else if (await waiting('EARNING_RULE_ADD', asked)) keep(`${label} (waiting for approval)`);
     else await step(`add ${label}`, 'POST', '/earning-rules', r);
   }
 
@@ -200,7 +213,7 @@ async function applyVehicleTypes(types: Obj[], api: ApiClient, step: Step, keep:
   }
 }
 
-async function applyCity(c: Obj, cities: (Obj & { id: string; code: string })[], api: ApiClient, step: Step, keep: Keep): Promise<void> {
+async function applyCity(c: Obj, cities: (Obj & { id: string; code: string })[], api: ApiClient, step: Step, keep: Keep, waiting: Waiting): Promise<void> {
   const code = String(c.code);
   const fields = omit(c, ['zones', 'fareRules']);
   const found = cities.find((x) => x.code === code);
@@ -212,7 +225,7 @@ async function applyCity(c: Obj, cities: (Obj & { id: string; code: string })[],
     else await step(`update city ${code}${listed(keys)}`, 'PATCH', `/cities/${found.id}`, only(fields, keys));
   }
   await applyZones(c, code, cityId, api, step, keep);
-  await applyFareRules(c, code, cityId, api, step, keep);
+  await applyFareRules(c, code, cityId, api, step, keep, waiting);
 }
 
 async function applyZones(c: Obj, code: string, cityId: string | undefined, api: ApiClient, step: Step, keep: Keep): Promise<void> {
@@ -234,12 +247,14 @@ async function applyZones(c: Obj, code: string, cityId: string | undefined, api:
   }
 }
 
-async function applyFareRules(c: Obj, code: string, cityId: string | undefined, api: ApiClient, step: Step, keep: Keep): Promise<void> {
+async function applyFareRules(c: Obj, code: string, cityId: string | undefined, api: ApiClient, step: Step, keep: Keep, waiting: Waiting): Promise<void> {
   for (const r of (c.fareRules as Obj[] | undefined) ?? []) {
     const label = `fare rule ${code} ${String(r.vehicleType)} ${String(r.serviceType)} from ${String(r.validFrom)}`;
     const query = `/fare-rules?cityId=${cityId}&vehicleType=${encodeURIComponent(String(r.vehicleType))}&serviceType=${encodeURIComponent(String(r.serviceType))}`;
     const existing = cityId ? await api.get<{ validFrom: string }[]>(query) : [];
+    const asked = (x: Obj) => x.cityId === cityId && x.vehicleType === r.vehicleType && x.serviceType === r.serviceType && sameTime(x.validFrom, r.validFrom);
     if (existing.some((x) => sameTime(x.validFrom, r.validFrom))) keep(label);
+    else if (cityId && (await waiting('FARE_RULE_ADD', asked))) keep(`${label} (waiting for approval)`);
     else await step(`add ${label}`, 'POST', '/fare-rules', { ...r, cityId: cityId ?? 'new' });
   }
 }

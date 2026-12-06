@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ApiClient, InstallProfile, applyProfile, parseProfile } from '../src/install/profile';
+import { SettingsService } from '../src/modules/settings';
 import { Ctx, World, start } from './helpers';
 
 /** A new client's install profile applied through the API (PRD INS-1, task L19). */
@@ -113,5 +114,30 @@ describe('install profile', () => {
     await applyProfile({ version: 1, carriers: [{ code: 'mock', name: 'Test carrier', enabled: false, config: {} }] }, client(admin.token), () => undefined);
     const carriers = (await ctx.api(admin.token).get('/carriers').expect(200)).body as { code: string; configured: boolean; enabled?: boolean }[];
     expect(carriers.find((c) => c.code === 'mock')).toMatchObject({ configured: true, enabled: false });
+  });
+
+  it('asks once for a change that waits for a second approver, however often it is applied (L45 review)', async () => {
+    await ctx.staff('ADMIN');
+    const approvals = (value: object) =>
+      ctx.prisma.setting.update({ where: { key: 'approvals' }, data: { value } }).then(() => ctx.app.get(SettingsService).clearCache());
+    await approvals({ bankDetails: false, rateCards: true, complianceRules: false, approverRoles: ['ADMIN'], settingKeys: ['gst'] });
+    try {
+      const gst = (await ctx.api(admin.token).get('/settings').expect(200)).body.gst;
+      const profile: InstallProfile = {
+        version: 1,
+        settings: { gst: { forwardRateBps: gst.forwardRateBps === 500 ? 1800 : 500 } },
+        earningRules: [{ vehicleType: 'TATA_ACE', kind: 'SHARE', shareBps: 7500, validFrom: '2027-01-01T00:00:00+05:30' }],
+      };
+      const lines: string[] = [];
+      const first = await applyProfile(profile, client(admin.token), (l) => lines.push(l));
+      expect(first.changed).toHaveLength(2);
+      expect(lines.filter((l) => l.includes('waits for a second approver'))).toHaveLength(2);
+      const second = await applyProfile(profile, client(admin.token), () => undefined);
+      expect(second.changed).toEqual([]);
+      expect(second.unchanged.filter((l) => l.endsWith('(waiting for approval)'))).toHaveLength(2);
+      expect(await ctx.prisma.changeRequest.count({ where: { status: 'PENDING', kind: { in: ['SETTING', 'EARNING_RULE_ADD'] } } })).toBe(2);
+    } finally {
+      await approvals({ bankDetails: false, rateCards: false, complianceRules: false, settingKeys: [] });
+    }
   });
 });

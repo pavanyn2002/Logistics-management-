@@ -38,6 +38,14 @@ curl -s http://localhost/api/v1/health   # {"status":"ok","db":true,"redis":true
 ./enable-tls.sh you@yourcompany.in  # gets a Let's Encrypt certificate and switches to HTTPS
 ```
 
+Bank details, rate cards, compliance rules and tax settings need a second person's approval (Admin → Approvals;
+`approvals` in Admin → Settings). While the first admin is the only user who can approve, such changes apply at once
+and are recorded; add a finance user (or a second admin) before go-live so every change gets a second person.
+Adding that user is the last change one admin makes alone: from then on, making, promoting, deactivating or resetting
+the password of anyone who can approve also waits for another approver. With exactly two approvers, one who forgets
+their password cannot approve their own reset: keep a third approver, or have each change their password themselves
+(the profile menu) before it is lost.
+
 Open `https://app.yourcompany.in`, log in with the admin email and the printed password, then:
 
 1. Change the admin password (Account → Change password) and delete the `ADMIN_PASSWORD` line from `deploy/.env`.

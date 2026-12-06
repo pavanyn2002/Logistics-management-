@@ -5,6 +5,7 @@ import { can, type Permission } from '../lib/perm';
 import { PageHeader } from '../ui';
 import { Account } from './Account';
 import { AuditLogs, Settings, Users } from './Admin';
+import { Approvals } from './Approvals';
 import { ApiClients } from './ApiClients';
 import { OrderUpload } from './OrderUpload';
 import { Carriers, VehicleCatalogue } from './Catalogue';
@@ -113,6 +114,7 @@ export default function StaffApp() {
         <Route path="compliance/overrides" element={<Guard needs="compliance.overrides"><ComplianceOverrides /></Guard>} />
         <Route path="admin/users" element={<Guard needs="users.manage"><Users /></Guard>} />
         <Route path="admin/settings" element={<Settings />} />
+        <Route path="admin/approvals" element={<Approvals />} />
         <Route path="admin/audit" element={<Guard needs="audit.view"><AuditLogs /></Guard>} />
         <Route path="admin/carriers" element={<Guard needs="carrier.list"><Carriers /></Guard>} />
         <Route path="admin/payment-gateways" element={<Guard needs="paymentGateway.list"><PaymentGateways /></Guard>} />

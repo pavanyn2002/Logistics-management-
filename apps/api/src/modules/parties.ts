@@ -10,6 +10,8 @@ import { AppConfig, CONFIG } from '../config';
 import { CONSENT_PURPOSES, consentProblem } from '../domain/consent-texts';
 import { LANGUAGES } from '../domain/languages';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
+import { bankChange, bankSummary } from '../domain/approvals';
+import { ApprovalsService, ChangeView } from './approvals';
 import { PresenceService } from './presence';
 import { PushService } from './push';
 
@@ -81,7 +83,24 @@ export class PartiesService {
     private readonly prisma: PrismaService,
     @Inject(CONFIG) private readonly config: AppConfig,
     private readonly presence: PresenceService,
+    private readonly approvals: ApprovalsService,
   ) {}
+
+  /**
+   * Bank details go through ApprovalsService (task L45): applied at once, or kept for a second person when the approvals
+   * settings say so. Returns the pending request, if any. Runs in the caller's transaction.
+   */
+  private async bank(tx: Prisma.TransactionClient, party: { id: string; name: string; bankIfsc: string | null; upiId: string | null }, dto: PartyFields, user: AuthUser): Promise<ChangeView | null> {
+    const change = bankChange(party, dto);
+    if (!Object.keys(change).length) return null;
+    const { bankAccount, ...clear } = change;
+    const out = await this.approvals.submit({
+      kind: 'PARTY_BANK', targetId: party.id, summary: bankSummary(party.name, change),
+      payload: { ...clear, ...(bankAccount ? { bankAccountLast4: bankAccount.slice(-4) } : {}) },
+      secretEnc: bankAccount ? encryptField(bankAccount, this.config.dataKey) : null,
+    }, user, tx);
+    return 'pending' in out ? out.pending : null;
+  }
 
   private fields(dto: PartyFields): Prisma.PartyUncheckedUpdateInput {
     let phone: string | undefined;
@@ -104,20 +123,16 @@ export class PartiesService {
       tdsExempt: dto.tdsExempt,
       tdsDeclarationValidUntil: dto.tdsDeclarationValidUntil ? new Date(dto.tdsDeclarationValidUntil) : undefined,
       udyamNumber: dto.udyamNumber,
-      bankIfsc: dto.bankIfsc,
-      upiId: dto.upiId,
       aadhaarLast4: dto.aadhaarLast4,
       eshramUan: dto.eshramUan,
       stateWorkerId: dto.stateWorkerId,
       preferredLanguage: dto.preferredLanguage,
       parentId: dto.parentId,
-      ...(dto.bankAccount
-        ? { bankAccountEnc: encryptField(dto.bankAccount, this.config.dataKey), bankAccountLast4: dto.bankAccount.slice(-4), bankVerified: false }
-        : {}),
+      // Bank details (account, IFSC, UPI id) are applied by bank(), under maker-checker.
     };
   }
 
-  async create(dto: CreatePartyDto) {
+  async create(dto: CreatePartyDto, user: AuthUser) {
     const data = this.fields(dto) as Prisma.PartyUncheckedCreateInput;
     const needsLogin = dto.roles.some((r) => r === 'DRIVER' || r === 'AGENCY' || r === 'OWNER');
     if (needsLogin && !data.phone) throw new DomainError('PHONE_REQUIRED', 'A mobile number is required for drivers, owners and agencies', 400);
@@ -136,7 +151,8 @@ export class PartiesService {
         const role = dto.roles.some((r) => r === 'AGENCY' || r === 'OWNER') ? Role.SUPPLIER : Role.DRIVER;
         await tx.user.create({ data: { phone: party.phone, name: party.name, role, partyId: party.id } });
       }
-      return presentParty(party);
+      const pendingChange = await this.bank(tx, party, dto, user);
+      return { ...presentParty(await tx.party.findUniqueOrThrow({ where: { id: party.id } })), pendingChange };
     });
   }
 
@@ -161,7 +177,7 @@ export class PartiesService {
     return presentParty(party);
   }
 
-  async update(id: string, dto: UpdatePartyDto) {
+  async update(id: string, dto: UpdatePartyDto, user: AuthUser) {
     const existing = await this.prisma.party.findUnique({ where: { id } });
     if (!existing) throw notFound('Party');
     const data = this.fields(dto);
@@ -173,7 +189,8 @@ export class PartiesService {
       if (dto.preferredLanguage !== undefined && party.kind === 'PERSON') {
         await tx.user.updateMany({ where: { partyId: id }, data: { language: party.preferredLanguage } });
       }
-      return presentParty(party);
+      const pendingChange = await this.bank(tx, party, dto, user);
+      return { ...presentParty(await tx.party.findUniqueOrThrow({ where: { id } })), pendingChange };
     });
   }
 
@@ -227,7 +244,7 @@ export class PartiesService {
   async exportData(id: string) {
     const party = await this.prisma.party.findUnique({ where: { id }, include: { documents: true, consents: true, vehicles: true } });
     if (!party) throw notFound('Party');
-    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence, driverOffers, hubs] = await Promise.all([
+    const [driverTrips, supplyTrips, logins, orders, cashCollections, cashDeposits, presence, driverOffers, hubs, bankChanges] = await Promise.all([
       this.prisma.trip.findMany({ where: { driverId: id }, select: { tripNo: true, status: true, plannedStartAt: true, plannedEndAt: true } }),
       this.prisma.trip.findMany({ where: { supplierId: id }, select: { tripNo: true, status: true, hirePricePaise: true } }),
       this.prisma.user.findMany({ where: { partyId: id }, select: { name: true, phone: true, email: true, role: true, active: true, createdAt: true } }),
@@ -245,12 +262,14 @@ export class PartiesService {
       this.prisma.driverOffer.findMany({ where: { driverId: id }, select: { orderId: true, vehicleId: true, status: true, distanceM: true, earningPaise: true, offeredAt: true, respondedAt: true }, orderBy: { offeredAt: 'desc' }, take: 5000 }),
       // A customer's stores and warehouses, with the contact person named for each (PRD HUB-1).
       this.prisma.hub.findMany({ where: { ownerId: id }, select: { code: true, name: true, addressLine: true, pincode: true, contactName: true, contactPhone: true, active: true, createdAt: true } }),
+      // Changes to the bank details asked for, and what was decided (task L45; account numbers by their last four digits).
+      this.prisma.changeRequest.findMany({ where: { kind: 'PARTY_BANK', targetId: id }, select: { summary: true, status: true, createdAt: true, decidedAt: true, note: true }, orderBy: { createdAt: 'desc' } }),
     ]);
     // What an agency is paid stays with the agency: its drivers' offers carry no earning.
     const offerVehicles = await this.prisma.vehicle.findMany({ where: { id: { in: [...new Set(driverOffers.map((o) => o.vehicleId))] } }, select: { id: true, ownerId: true } });
     const ownerOf = new Map(offerVehicles.map((v) => [v.id, v.ownerId]));
     const offers = driverOffers.map(({ vehicleId, ...o }) => ({ ...o, earningPaise: ownerOf.get(vehicleId) === id ? o.earningPaise : null }));
-    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence, driverOffers: offers, hubs };
+    return { party: presentParty(party), logins, driverTrips, supplyTrips, orders, cashCollections, cashDeposits, presence, driverOffers: offers, hubs, bankChanges };
   }
 
   /** Erasure request: blank personal details but keep the financial and transport records the law requires. */
@@ -274,6 +293,13 @@ export class PartiesService {
       await tx.order.updateMany({ where: { customerId: id }, data: { consigneePhone: null, notes: null, receiverNote: null, receiverNoteAt: null } });
       // Hubs keep their address (orders refer to it) but lose the contact person, and close.
       await tx.hub.updateMany({ where: { ownerId: id }, data: { contactName: null, contactPhone: null, active: false } });
+      // Bank changes waiting for approval are dropped, and none keeps an account number (task L45).
+      await tx.changeRequest.updateMany({ where: { kind: 'PARTY_BANK', targetId: id, status: 'PENDING' }, data: { status: 'WITHDRAWN', note: 'Erased', decidedAt: new Date() } });
+      await tx.changeRequest.updateMany({ where: { kind: 'PARTY_BANK', targetId: id }, data: { secretEnc: null, summary: 'Bank details of an erased record', payload: {} } });
+      // A lane rate's request names its customer (L45 review): the rate stays, the name goes.
+      const laneRates = { kind: { in: ['LANE_RATE_ADD', 'LANE_RATE_REMOVE'] }, payload: { path: ['customerId'], equals: id } } satisfies Prisma.ChangeRequestWhereInput;
+      await tx.changeRequest.updateMany({ where: { ...laneRates, status: 'PENDING' }, data: { status: 'WITHDRAWN', note: 'Erased', decidedAt: new Date() } });
+      await tx.changeRequest.updateMany({ where: laneRates, data: { summary: 'Lane rate of an erased customer' } });
       const party = await tx.party.update({
         where: { id },
         data: {
@@ -296,8 +322,8 @@ export class PartiesController {
 
   @Post()
   @Roles(Role.ADMIN, Role.OPS, Role.SUPPLY)
-  create(@Body() dto: CreatePartyDto) {
-    return this.parties.create(dto);
+  create(@Body() dto: CreatePartyDto, @CurrentUser() user: AuthUser) {
+    return this.parties.create(dto, user);
   }
 
   @Get()
@@ -313,8 +339,8 @@ export class PartiesController {
 
   @Patch(':id')
   @Roles(Role.ADMIN, Role.OPS, Role.SUPPLY, Role.FINANCE)
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePartyDto) {
-    return this.parties.update(id, dto);
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePartyDto, @CurrentUser() user: AuthUser) {
+    return this.parties.update(id, dto, user);
   }
 
   @Post(':id/status')

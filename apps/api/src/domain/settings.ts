@@ -1,3 +1,4 @@
+import { APPROVER_ROLE_CHOICES } from './approvals';
 import { LANGUAGES } from './languages';
 import { DEACTIVATION_NOTICE_DAYS, MAX_PAYOUT_DAYS } from './gig';
 import { MAX_ACK_HOURS, MAX_RESOLVE_DAYS } from './helpdesk';
@@ -166,6 +167,12 @@ export interface AppSettings {
    * provider requires. Blank: the live view lists trips without a map.
    */
   maps: { tileUrl: string; tileAttribution: string };
+  /**
+   * Maker-checker (task L45): bank details, rate cards (lane rates, fare and earning rules), compliance rules and the settings groups named
+   * in `settingKeys` change only when another user with one of `approverRoles` approves (Admin → Approvals). This group
+   * itself needs approval while any check is on. With no other approver at all, a change applies at once and is recorded.
+   */
+  approvals: { bankDetails: boolean; rateCards: boolean; complianceRules: boolean; approverRoles: string[]; settingKeys: string[] };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -217,10 +224,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   branding: { appName: '', primaryColor: '#0b62c4' },
   payments: { onlineBooking: false, payWithinMinutes: 15 },
   maps: { tileUrl: '', tileAttribution: '' },
+  approvals: { bankDetails: true, rateCards: true, complianceRules: true, approverRoles: ['ADMIN', 'FINANCE'], settingKeys: ['gst', 'tds', 'taxModes', 'taxModesUnregistered'] },
 };
 
 /** Settings that are lists of words; every other list setting is a list of numbers. */
-export const STRING_LIST_SETTINGS = new Set(['bookingRules.restrictedWords']);
+/**
+ * The fields of a settings edit that differ from the group as it stands. A change waiting for approval keeps only
+ * these, so approving it later never puts back a field someone else changed meanwhile (L45 review). Fields the group
+ * does not have are kept, for the check to refuse.
+ */
+export function changedSettingFields(current: Record<string, unknown>, value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([k, v]) => !(k in current) || JSON.stringify(current[k]) !== JSON.stringify(v)));
+}
+
+export const STRING_LIST_SETTINGS = new Set(['bookingRules.restrictedWords', 'approvals.approverRoles', 'approvals.settingKeys']);
 
 interface ValueRule {
   choices?: readonly (string | number)[];
@@ -325,6 +342,12 @@ export function settingGroupProblem(group: string, values: Record<string, unknow
     const words = values.restrictedWords as unknown[];
     if (words.length > 200 || words.some((w) => typeof w !== 'string' || w.trim().length < 2 || w.length > 40)) return 'restrictedWords are up to 200 words of 2 to 40 letters';
     if ((values.cancelFeeArrivedPaise as number) < (values.cancelFeeAssignedPaise as number)) return 'cancelFeeArrivedPaise cannot be less than cancelFeeAssignedPaise';
+  }
+  if (group === 'approvals') {
+    const roles = values.approverRoles as string[];
+    if (roles.length < 1 || roles.some((r) => !(APPROVER_ROLE_CHOICES as readonly string[]).includes(r))) return `approverRoles needs at least one of ${APPROVER_ROLE_CHOICES.join(', ')}`;
+    const keys = values.settingKeys as string[];
+    if (keys.some((k) => !(k in DEFAULT_SETTINGS) || k === 'approvals')) return 'settingKeys are names of settings groups, such as gst (the approvals group is always checked)';
   }
   if (group === 'messaging') {
     const steps = values.retryMinutes as number[];

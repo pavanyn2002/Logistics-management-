@@ -31,6 +31,8 @@ function deps(route: Route, over: Partial<CliDeps> = {}, files: Record<string, s
 const admin: Route = (method, path) => {
   if (method === 'POST' && path === '/auth/login') return { status: 200, body: { accessToken: 'tok', user: { role: 'ADMIN' } } };
   if (method === 'GET' && path === '/settings') return { status: 200, body: { branding: { appName: 'Old name' } } };
+  // Before changing a setting, the kit checks no change to it already waits for approval (L45).
+  if (method === 'GET' && path === '/approvals?status=PENDING') return { status: 200, body: [] };
   return undefined;
 };
 const PROFILE = JSON.stringify({ version: 1, _readme: 'notes', settings: { branding: { appName: 'Ravi Move' } } });
@@ -47,7 +49,7 @@ describe('install CLI', () => {
       return admin(m, p, body, auth);
     }, {}, { 'install.json': PROFILE });
     expect(await runInstall(['install.json'], t.d)).toBe(0);
-    expect(t.calls).toEqual(['POST /auth/login', 'GET /settings', 'PUT /settings/branding']);
+    expect(t.calls).toEqual(['POST /auth/login', 'GET /settings', 'GET /approvals?status=PENDING', 'PUT /settings/branding']);
     expect(sent).toEqual([{ value: { appName: 'Ravi Move' } }]);
     expect(t.out.join('')).toContain('Changed 1; unchanged 0.');
   });
@@ -55,7 +57,7 @@ describe('install CLI', () => {
   it('changes nothing on a dry run', async () => {
     const t = deps(admin, {}, { '-': PROFILE });
     expect(await runInstall(['--dry-run', '-'], t.d)).toBe(0);
-    expect(t.calls).toEqual(['POST /auth/login', 'GET /settings']);
+    expect(t.calls).toEqual(['POST /auth/login', 'GET /settings', 'GET /approvals?status=PENDING']);
     expect(t.out.join('')).toContain('would save settings "branding" (appName)');
     expect(t.out.join('')).toContain('Would change 1');
   });
@@ -99,8 +101,8 @@ describe('install CLI', () => {
   });
 
   it('uses a given token without signing in', async () => {
-    const t = deps((m, p, _b, auth) => (auth === 'Bearer given' && (m === 'PUT' || p === '/settings') ? { status: 200, body: {} } : undefined), { env: { LMS_TOKEN: 'given', LMS_API_URL: 'http://api.test/api/v1' } }, { '-': PROFILE });
+    const t = deps((m, p, _b, auth) => (auth !== 'Bearer given' ? undefined : p === '/approvals?status=PENDING' ? { status: 200, body: [] } : m === 'PUT' || p === '/settings' ? { status: 200, body: {} } : undefined), { env: { LMS_TOKEN: 'given', LMS_API_URL: 'http://api.test/api/v1' } }, { '-': PROFILE });
     expect(await runInstall(['-'], t.d)).toBe(0);
-    expect(t.calls).toEqual(['GET /settings', 'PUT /settings/branding']);
+    expect(t.calls).toEqual(['GET /settings', 'GET /approvals?status=PENDING', 'PUT /settings/branding']);
   });
 });

@@ -75,6 +75,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/admin/users', text: 'Users', needs: 'users.manage' },
       { to: '/admin/settings', text: 'Settings' },
+      { to: '/admin/approvals', text: 'Approvals' },
       { to: '/admin/carriers', text: 'Carriers', needs: 'carrier.list' },
       { to: '/admin/payment-gateways', text: 'Payment gateways', needs: 'paymentGateway.list' },
       { to: '/admin/maps', text: 'Maps', needs: 'maps.manage' },

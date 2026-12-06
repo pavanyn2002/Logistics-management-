@@ -140,8 +140,11 @@ const GROUP_TITLE: Record<string, string> = {
   company: 'Company', gst: 'GST', tds: 'TDS on supplier payments', eway: 'E-way bill', cash: 'Cash', alerts: 'Alerts',
   tracking: 'Tracking', detention: 'Detention', notifications: 'Notifications',
   channels: 'Order channels', gig: 'Platform drivers (gig workers)', branding: 'Booking app branding',
+  approvals: 'Approvals (maker-checker)',
 };
 const FIELD_LABEL: Record<string, string> = {
+  bankDetails: 'Bank details need approval', rateCards: 'Rate cards need approval', complianceRules: 'Compliance rule changes need approval', approverRoles: 'Roles that approve (ADMIN, FINANCE, OPS, COMPLIANCE, SUPPLY)',
+  settingKeys: 'Settings groups that need approval (e.g. gst, tds)',
   gstin: 'GSTIN', stateCode: 'State code (2 digits)', carrierRegistrationNo: 'Carrier registration no.', controlRoomPhone: 'Control room phone (receives SOS)',
   forwardRateBps: 'Forward-charge GST rate', individualBps: 'Individual / HUF rate', otherBps: 'Other suppliers rate', noPanBps: 'Rate when no PAN',
   thresholdRupees: 'Goods value above which an e-way bill is needed (₹)', kmPerDay: 'Validity: km per day', odcKmPerDay: 'Validity: km per day for ODC', expiryAlertHours: 'Alert this many hours before expiry',

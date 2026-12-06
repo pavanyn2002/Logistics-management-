@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, HttpCode, Injectable, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { EarningKind, FareRule, OrderChannel, Prisma, Quote, RateBasis, Role, ServiceType, VehicleType } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -18,6 +18,7 @@ import { MapsService } from './maps';
 import { SettingsService } from './settings';
 import { fareOnlyPaise } from '../domain/booking-rules';
 
+type Db = Prisma.TransactionClient | PrismaService;
 type Tx = Prisma.TransactionClient;
 
 const SAME_CITY: ServiceType[] = [ServiceType.CITY_ON_DEMAND, ServiceType.CITY_SCHEDULED];
@@ -28,7 +29,7 @@ const MINUTES_IN_DAY = 1440;
 
 // ---------- DTOs ----------
 
-class CreateFareRuleDto {
+export class CreateFareRuleDto {
   @IsUUID() cityId: string;
   @IsString() @MaxLength(40) vehicleType: string;
   @IsEnum(ServiceType) serviceType: ServiceType;
@@ -49,7 +50,7 @@ class CreateFareRuleDto {
   @IsOptional() @IsDateString() validTo?: string;
 }
 
-class FareRuleQuery {
+export class FareRuleQuery {
   @IsOptional() @IsUUID() cityId?: string;
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
   @IsOptional() @IsEnum(ServiceType) serviceType?: ServiceType;
@@ -57,12 +58,12 @@ class FareRuleQuery {
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() current?: boolean;
 }
 
-class EndRuleDto {
+export class EndRuleDto {
   /** Defaults to now. A rule that has not started yet is withdrawn. */
   @IsOptional() @IsDateString() validTo?: string;
 }
 
-class CreateEarningRuleDto {
+export class CreateEarningRuleDto {
   @IsString() @MaxLength(40) vehicleType: string;
   @IsEnum(EarningKind) kind: EarningKind;
   @IsOptional() @IsInt() @Min(1) @Max(10_000) shareBps?: number;
@@ -72,7 +73,7 @@ class CreateEarningRuleDto {
   @IsOptional() @IsDateString() validTo?: string;
 }
 
-class EarningRuleQuery {
+export class EarningRuleQuery {
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
 }
 
@@ -374,11 +375,12 @@ export class FaresService {
 
   // ---------- rules ----------
 
-  async createFareRule(dto: CreateFareRuleDto, user: AuthUser) {
+  /** Creates a fare rule; `db` is the approval's transaction when a second person approved it (task L45). */
+  async createFareRule(dto: CreateFareRuleDto, userId: string, db: Db = this.prisma) {
     if (!SAME_CITY.includes(dto.serviceType)) throw new DomainError('SAME_CITY_ONLY', 'Fare rules price same-city service types; intercity orders use rate cards');
     const [city, type] = await Promise.all([
-      this.prisma.city.findUnique({ where: { id: dto.cityId } }),
-      this.prisma.vehicleType.findUnique({ where: { code: dto.vehicleType } }),
+      db.city.findUnique({ where: { id: dto.cityId } }),
+      db.vehicleType.findUnique({ where: { code: dto.vehicleType } }),
     ]);
     if (!city) throw notFound('City');
     if (!type) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${dto.vehicleType}"`);
@@ -390,7 +392,7 @@ export class FaresService {
     const validFrom = new Date(dto.validFrom);
     const validTo = dto.validTo ? new Date(dto.validTo) : null;
     if (validTo && validTo <= validFrom) throw new DomainError('BAD_DATES', 'validTo must be after validFrom', 400);
-    return this.prisma.fareRule.create({ data: { ...dto, validFrom, validTo, createdById: user.id } });
+    return db.fareRule.create({ data: { ...dto, validFrom, validTo, createdById: userId } });
   }
 
   listFareRules(q: FareRuleQuery) {
@@ -403,8 +405,8 @@ export class FaresService {
     });
   }
 
-  async createEarningRule(dto: CreateEarningRuleDto, user: AuthUser) {
-    const type = await this.prisma.vehicleType.findUnique({ where: { code: dto.vehicleType } });
+  async createEarningRule(dto: CreateEarningRuleDto, userId: string, db: Db = this.prisma) {
+    const type = await db.vehicleType.findUnique({ where: { code: dto.vehicleType } });
     if (!type) throw new DomainError('BAD_VEHICLE_TYPE', `Unknown vehicle type "${dto.vehicleType}"`);
     const share = dto.kind === EarningKind.SHARE;
     if (share ? !dto.shareBps || dto.fixedPaise != null || dto.perKmPaise != null : dto.shareBps != null || !((dto.fixedPaise ?? 0) > 0 || (dto.perKmPaise ?? 0) > 0)) {
@@ -413,16 +415,34 @@ export class FaresService {
     const validFrom = new Date(dto.validFrom);
     const validTo = dto.validTo ? new Date(dto.validTo) : null;
     if (validTo && validTo <= validFrom) throw new DomainError('BAD_DATES', 'validTo must be after validFrom', 400);
-    return this.prisma.earningRule.create({ data: { ...dto, validFrom, validTo, createdById: user.id } });
+    return db.earningRule.create({ data: { ...dto, validFrom, validTo, createdById: userId } });
   }
 
   listEarningRules(q: EarningRuleQuery) {
     return this.prisma.earningRule.findMany({ where: { vehicleType: q.vehicleType }, orderBy: [{ vehicleType: 'asc' }, { validFrom: 'desc' }], take: 500 });
   }
 
+  /** The city's name for a change summary; an unknown city is refused when the change is checked. */
+  async cityName(cityId: string): Promise<string> {
+    return (await this.prisma.city.findUnique({ where: { id: cityId }, select: { name: true } }))?.name ?? 'an unknown city';
+  }
+
+  /** How a rule is named in a change summary. */
+  async ruleLabel(kind: 'fareRule' | 'earningRule', id: string): Promise<string> {
+    const from = (d: Date) => d.toISOString().slice(0, 10);
+    if (kind === 'fareRule') {
+      const r = await this.prisma.fareRule.findUnique({ where: { id }, select: { vehicleType: true, serviceType: true, validFrom: true, city: { select: { name: true } } } });
+      if (!r) throw notFound('Fare rule');
+      return `${r.vehicleType} in ${r.city.name}, ${r.serviceType} (from ${from(r.validFrom)})`;
+    }
+    const r = await this.prisma.earningRule.findUnique({ where: { id }, select: { vehicleType: true, validFrom: true } });
+    if (!r) throw notFound('Earning rule');
+    return `${r.vehicleType} (from ${from(r.validFrom)})`;
+  }
+
   /** Rules are never edited, only ended, so every quote and order can be explained by the rule it used. */
-  async endRule(kind: 'fareRule' | 'earningRule', id: string, dto: EndRuleDto) {
-    const delegate = (kind === 'fareRule' ? this.prisma.fareRule : this.prisma.earningRule) as unknown as {
+  async endRule(kind: 'fareRule' | 'earningRule', id: string, dto: EndRuleDto, db: Db = this.prisma) {
+    const delegate = (kind === 'fareRule' ? db.fareRule : db.earningRule) as unknown as {
       findUnique(a: object): Promise<Pick<FareRule, 'validFrom' | 'validTo'> | null>;
       updateMany(a: object): Promise<{ count: number }>;
       findUniqueOrThrow(a: object): Promise<object>;
@@ -480,55 +500,6 @@ export function quoteView(quote: Quote, vehicle: Pick<VehicleType, 'code' | 'nam
 }
 
 // ---------- controllers ----------
-
-const RULE_WRITERS = [Role.ADMIN, Role.FINANCE];
-
-@Controller('fare-rules')
-export class FareRulesController {
-  constructor(private readonly fares: FaresService) {}
-
-  @Post()
-  @Roles(...RULE_WRITERS)
-  create(@Body() dto: CreateFareRuleDto, @CurrentUser() user: AuthUser) {
-    return this.fares.createFareRule(dto, user);
-  }
-
-  @Get()
-  list(@Query() q: FareRuleQuery) {
-    return this.fares.listFareRules(q);
-  }
-
-  @Post(':id/end')
-  @HttpCode(200)
-  @Roles(...RULE_WRITERS)
-  end(@Param('id', ParseUUIDPipe) id: string, @Body() dto: EndRuleDto) {
-    return this.fares.endRule('fareRule', id, dto);
-  }
-}
-
-@Controller('earning-rules')
-export class EarningRulesController {
-  constructor(private readonly fares: FaresService) {}
-
-  @Post()
-  @Roles(...RULE_WRITERS)
-  create(@Body() dto: CreateEarningRuleDto, @CurrentUser() user: AuthUser) {
-    return this.fares.createEarningRule(dto, user);
-  }
-
-  @Get()
-  @Roles(Role.ADMIN, Role.FINANCE, Role.OPS)
-  list(@Query() q: EarningRuleQuery) {
-    return this.fares.listEarningRules(q);
-  }
-
-  @Post(':id/end')
-  @HttpCode(200)
-  @Roles(...RULE_WRITERS)
-  end(@Param('id', ParseUUIDPipe) id: string, @Body() dto: EndRuleDto) {
-    return this.fares.endRule('earningRule', id, dto);
-  }
-}
 
 @Controller()
 export class FaresController {

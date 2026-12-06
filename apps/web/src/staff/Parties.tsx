@@ -16,6 +16,19 @@ import {
 import { DocumentsPanel } from './Documents';
 import { DriverDeactivations, WorkerIds } from './DriverRights';
 import { BookingAccountCard } from './OrderExtras';
+import type { ChangeRequest } from '../lib/approvals';
+
+/** A bank change waiting for a second person (task L45), shown under the details still in use. */
+function PendingBank({ partyId }: { partyId: string }) {
+  const q = useQuery({ queryKey: ['approvals', 'bank', partyId], queryFn: () => api.get<ChangeRequest[]>(`/approvals?kind=PARTY_BANK&status=PENDING&targetId=${partyId}`) });
+  const c = q.data?.[0];
+  if (!c) return null;
+  return (
+    <div className="muted small" data-testid="pending-bank">
+      Waiting for approval: {c.summary.replace(/^Bank details of [^:]*: /, '')} (asked by {c.requestedBy.name}). <Link to="/admin/approvals">Approvals</Link>
+    </div>
+  );
+}
 
 const ROLE_TABS: { role: PartyRole | ''; text: string }[] = [
   { role: '', text: 'All' },
@@ -518,6 +531,7 @@ export function PartyDetail() {
                           ) : (
                             '—'
                           )}
+                          <PendingBank partyId={p.id} />
                         </Info>
                         <Info label="UPI">{p.upiId ?? '—'}</Info>
                         <Info label="Udyam">{p.udyamNumber ?? '—'}</Info>

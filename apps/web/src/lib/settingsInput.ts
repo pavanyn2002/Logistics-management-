@@ -8,7 +8,7 @@ import type { SettingValue } from './types';
 export type FieldKind = 'bool' | 'text' | 'percent' | 'rupees' | 'number' | 'list' | 'words';
 
 /** List settings that hold words, not numbers (the API's `STRING_LIST_SETTINGS`). */
-export const WORD_LIST_SETTINGS = new Set(['bookingRules.restrictedWords']);
+export const WORD_LIST_SETTINGS = new Set(['bookingRules.restrictedWords', 'approvals.approverRoles', 'approvals.settingKeys']);
 /** Text settings the API lets run past the usual 300 characters. */
 const TEXT_MAX: Record<string, number> = { 'gig.disputeCommittee': 500, 'gig.boardContact': 500 };
 export const textMax = (group: string, key: string): number => TEXT_MAX[`${group}.${key}`] ?? 300;

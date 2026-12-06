@@ -38,6 +38,9 @@ model User {
   refreshTokens     RefreshToken[]
   pushSubscriptions PushSubscription[]
   deviceTokens      DeviceToken[]
+  /// Changes this user asked for, and decided, under maker-checker (task L45).
+  changeRequests    ChangeRequest[]    @relation("ChangeRequester")
+  changeDecisions   ChangeRequest[]    @relation("ChangeDecider")
 
   @@index([partyId])
 }
@@ -2292,4 +2295,51 @@ model RouteCost {
   createdAt   DateTime      @default(now())
 
   @@index([routeId])
+}
+
+/// What a change request changes (task L45).
+enum ChangeKind {
+  PARTY_BANK
+  LANE_RATE_ADD
+  LANE_RATE_REMOVE
+  FARE_RULE_ADD
+  FARE_RULE_END
+  EARNING_RULE_ADD
+  EARNING_RULE_END
+  SETTING
+  COMPLIANCE_RULE
+  USER_ACCESS
+}
+
+enum ChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+/// A change that moves money, waiting for a second person (task L45): made by one user, applied when another approves.
+model ChangeRequest {
+  id            String       @id @default(uuid())
+  kind          ChangeKind
+  status        ChangeStatus @default(PENDING)
+  /// The party, lane rate, rule or settings group it changes; none for a new rate or rule.
+  targetId      String?
+  summary       String
+  /// What to apply, without secrets.
+  payload       Json
+  /// A new bank account number, encrypted like Party.bankAccountEnc; cleared once decided.
+  secretEnc     String?
+  requestedById String
+  requestedBy   User         @relation("ChangeRequester", fields: [requestedById], references: [id])
+  createdAt     DateTime     @default(now())
+  decidedById   String?
+  decidedBy     User?        @relation("ChangeDecider", fields: [decidedById], references: [id])
+  decidedAt     DateTime?
+  note          String?
+  /// What approving made (a lane rate's or rule's id).
+  resultId      String?
+
+  @@index([status, createdAt])
+  @@index([kind, targetId])
 }

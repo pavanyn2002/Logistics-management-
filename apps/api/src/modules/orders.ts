@@ -6,6 +6,7 @@ import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { ApprovalsService, answer } from './approvals';
 import { orderIntakeRefusal, taxModeFor } from '../domain/channels';
 import type { FareLine } from '../domain/fares';
 import { PINCODE } from '../domain/service-area';
@@ -428,15 +429,19 @@ export class OrdersController {
     private readonly orders: OrdersService,
     private readonly prisma: PrismaService,
     private readonly rules: BookingRulesService,
+    private readonly approvals: ApprovalsService,
   ) {}
 
+  /** A customer's contract rate; added and removed through ApprovalsService when the approvals settings say so (task L45). */
   @Post('lane-rates')
   @Roles(Role.ADMIN, Role.OPS, Role.FINANCE)
-  async createRate(@Body() dto: LaneRateDto) {
+  async createRate(@Body() dto: LaneRateDto, @CurrentUser() user: AuthUser) {
     if (dto.validTo && new Date(dto.validTo) < new Date(dto.validFrom)) throw new DomainError('BAD_DATES', 'validTo is before validFrom', 400);
-    return this.prisma.laneRate.create({
-      data: { ...dto, originCity: dto.originCity.trim(), destCity: dto.destCity.trim(), validFrom: new Date(dto.validFrom), validTo: dto.validTo ? new Date(dto.validTo) : null },
-    });
+    const customer = await this.prisma.party.findUnique({ where: { id: dto.customerId }, select: { name: true } });
+    if (!customer) throw notFound('Customer');
+    const payload = { ...dto, originCity: dto.originCity.trim(), destCity: dto.destCity.trim() };
+    const summary = `New lane rate for ${customer.name}: ${payload.originCity} to ${payload.destCity}, ${dto.vehicleType}, Rs ${(dto.ratePaise / 100).toFixed(2)} ${dto.basis}, from ${dto.validFrom.slice(0, 10)}`;
+    return answer(await this.approvals.submit({ kind: 'LANE_RATE_ADD', targetId: null, summary, payload }, user));
   }
 
   @Get('lane-rates')
@@ -451,9 +456,12 @@ export class OrdersController {
 
   @Delete('lane-rates/:id')
   @Roles(Role.ADMIN, Role.FINANCE)
-  async deleteRate(@Param('id', ParseUUIDPipe) id: string) {
-    await this.prisma.laneRate.delete({ where: { id } });
-    return { ok: true };
+  async deleteRate(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    const rate = await this.prisma.laneRate.findUnique({ where: { id }, include: { customer: { select: { name: true } } } });
+    if (!rate) throw notFound('Lane rate');
+    const summary = `Remove lane rate for ${rate.customer.name}: ${rate.originCity} to ${rate.destCity}, ${rate.vehicleType}, Rs ${(rate.ratePaise / 100).toFixed(2)} ${rate.basis}`;
+    const out = await this.approvals.submit({ kind: 'LANE_RATE_REMOVE', targetId: id, summary, payload: { customerId: rate.customerId } }, user);
+    return 'pending' in out ? answer(out) : { ok: true };
   }
 
   @Get('lane-rates/quote')
