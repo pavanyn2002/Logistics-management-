@@ -1,12 +1,13 @@
 /** Status webhooks to platforms (PRD CHN-4, STF-2; task L33): what the console shows and checks before sending. */
 
-export const WEBHOOK_EVENTS = ['order.created', 'order.cancelled', 'order.slot_changed', 'trip.assigned', 'trip.status_changed', 'order.delivered', 'order.returned'] as const;
+export const WEBHOOK_EVENTS = ['order.created', 'order.cancelled', 'order.slot_changed', 'order.eta_changed', 'trip.assigned', 'trip.status_changed', 'order.delivered', 'order.returned'] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 export const WEBHOOK_EVENT_TEXT: Record<WebhookEvent, string> = {
   'order.created': 'Order created',
   'order.cancelled': 'Order cancelled',
   'order.slot_changed': 'Delivery slot changed',
+  'order.eta_changed': 'Expected arrival moved (route re-planned on the road)',
   'trip.assigned': 'Vehicle assigned (with the route and stop)',
   'trip.status_changed': 'Trip moved on (pickup, drop, failed attempt…)',
   'order.delivered': 'Delivered (proof checked)',

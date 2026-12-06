@@ -518,7 +518,9 @@ export class TripsService {
       },
     });
     if (!t.order.apiClientId) return;
-    const stop = t.routeId ? await tx.routeStop.findFirst({ where: { routeId: t.routeId, orderId: t.orderId, kind: 'DROP' }, select: { seq: true, plannedAt: true } }) : null;
+    const stop = t.routeId ? await tx.routeStop.findFirst({ where: { routeId: t.routeId, orderId: t.orderId, kind: 'DROP' }, select: { id: true, seq: true, plannedAt: true } }) : null;
+    // The arrival sent here is what the platform now knows: later re-plans are measured from it (task L40).
+    if (stop?.plannedAt) await tx.routeStop.update({ where: { id: stop.id }, data: { toldPlannedAt: stop.plannedAt } });
     // As `toPlatformOrder` shows it: no link once tracking has ended (review of L33).
     const live = t.status !== 'CANCELLED' && (!t.trackingExpiresAt || t.trackingExpiresAt > new Date()) && this.config.publicBaseUrl;
     await recordOrderEvent(tx, t.orderId, type, {

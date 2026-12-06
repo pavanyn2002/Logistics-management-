@@ -16,6 +16,7 @@ import {
 } from '../domain/route-plan';
 import { MAX_ROUTE_ORDERS, StopTrip, bodyVolumeL, loadsAtHub, minutesLate, routeStatus, stopDoneAt, stopStatus } from '../domain/routes';
 import { localDate, localInstant } from '../domain/slots';
+import { etaChanged } from '../domain/webhooks';
 import { PlaceRef } from '../domain/zones';
 import { FleetService } from './fleet';
 import { EntryRulesService } from './entry-rules';
@@ -24,6 +25,7 @@ import { RoutePlannerService } from './route-planner';
 import { RoutesService, shiftWindow } from './routes';
 import { SettingsService } from './settings';
 import { CURRENT_SLOT, bookedSlotView } from './slots';
+import { recordOrderEvent } from './webhooks';
 
 type Tx = Prisma.TransactionClient;
 
@@ -490,12 +492,15 @@ export class RoutePlanningService {
   /**
    * Creates or renumbers a route's stops in the given order, with planned times driven by `vehicle`. Its first `skip`
    * stops (reached by the driver) keep their planned times (bug 252); the rest are timed from where the vehicle is.
+   * Returns each stop's new place and time (none for one reached).
    */
   private async writeStops(tx: Tx, routeId: string, seq: readonly SeqStop[], problem: Omit<PlanProblem, 'vehicles'>, vehicle: PlanVehicle, startsAt: Date, existing: Map<string, string> | null) {
     const reached = vehicle.skip ?? 0;
     const tl = timeline(seq, vehicle, problem);
+    const written = new Map<string, { seq: number; plannedAt: Date | undefined }>();
     for (const [i, s] of seq.entries()) {
       const plannedAt = i < reached ? undefined : new Date(startsAt.getTime() + tl.arrivals[i] * 1000);
+      written.set(`${s.orderId}:${s.kind}`, { seq: i + 1, plannedAt });
       const id = existing?.get(`${s.orderId}:${s.kind}`);
       if (!id) {
         await tx.routeStop.create({ data: { routeId, orderId: s.orderId, kind: s.kind, seq: i + 1, plannedAt } });
@@ -503,6 +508,43 @@ export class RoutePlanningService {
       }
       const moved = await tx.routeStop.updateMany({ where: { id, routeId }, data: { seq: i + 1, ...(plannedAt ? { plannedAt } : {}) } });
       if (moved.count !== 1) throw new DomainError('STALE_ROUTE', 'The route changed meanwhile. Refresh and try again.', 409);
+    }
+    return written;
+  }
+
+  /**
+   * Tells each platform whose order's arrival a re-plan of an assigned route moved by ETA_CHANGE_MIN or more (task L40),
+   * at the order's drop stop: the stop its trip events report (`route.plannedArrivalAt`), so both speak of the same
+   * time; for a reverse pickup that is the arrival back at the hub. Written in the re-plan's transaction.
+   */
+  private async tellEtaChanges(
+    tx: Tx, route: { routeNo: string; date: string }, stops: readonly { id: string; orderId: string; kind: StopKind; plannedAt: Date | null; toldPlannedAt: Date | null }[],
+    written: Map<string, { seq: number; plannedAt: Date | undefined }>,
+  ) {
+    const settled: { id: string; at: string }[] = [];
+    for (const s of stops) {
+      if (s.kind !== 'DROP') continue;
+      const now = written.get(`${s.orderId}:${s.kind}`);
+      if (!now?.plannedAt) continue;
+      // Compared with what the platform last heard (the assignment's or a trip event's time, or the last change told),
+      // so re-plans that each move it a little still tell once they add up; an order added on the road, which heard no
+      // time yet, is told its first one (review of L40).
+      const known = s.toldPlannedAt ?? s.plannedAt;
+      if (known && !etaChanged(known, now.plannedAt)) {
+        if (!s.toldPlannedAt) settled.push({ id: s.id, at: known.toISOString() });
+        continue;
+      }
+      await tx.routeStop.update({ where: { id: s.id }, data: { toldPlannedAt: now.plannedAt } });
+      await recordOrderEvent(tx, s.orderId, 'order.eta_changed', {
+        route: { routeNo: route.routeNo, date: route.date, stopSeq: now.seq, plannedArrivalAt: now.plannedAt.toISOString(), previousPlannedArrivalAt: known?.toISOString() ?? null },
+      });
+    }
+    // The time known before this re-plan is kept as the baseline, in one statement (review of L40): not the stop's
+    // `plannedAt`, which `writeStops` has already moved. Stored as UTC, as Prisma stores dates.
+    if (settled.length) {
+      await tx.$executeRaw`UPDATE "RouteStop" AS r SET "toldPlannedAt" = (v.at::timestamptz AT TIME ZONE 'UTC')
+        FROM unnest(${settled.map((x) => x.id)}::text[], ${settled.map((x) => x.at)}::text[]) AS v(id, at)
+        WHERE r.id = v.id AND r."toldPlannedAt" IS NULL`;
     }
   }
 
@@ -563,9 +605,11 @@ export class RoutePlanningService {
       };
       const problem: PlanProblem = { ...prepared.problem, vehicles: [vehicle] };
       const seq = replanRoute(marked, vehicle, problem);
-      await this.writeStops(tx, id, seq, prepared.problem, vehicle, route.startsAt, new Map(stops.map((s) => [`${s.orderId}:${s.kind}`, s.id])));
+      const written = await this.writeStops(tx, id, seq, prepared.problem, vehicle, route.startsAt, new Map(stops.map((s) => [`${s.orderId}:${s.kind}`, s.id])));
       if (route.vehicleId) await this.routes.checkLoad(tx, id, spec);
-    });
+      // Only a route given to a driver has arrivals a receiver waits on; a planned route changes freely.
+      if (route.status === 'ASSIGNED') await this.tellEtaChanges(tx, route, stops, written);
+    }, { timeout: APPLY_TIMEOUT_MS });
     return this.routes.get(id, user);
   }
 

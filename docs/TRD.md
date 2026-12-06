@@ -654,6 +654,13 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   an end), up to 2,000 (`truncated` beyond), and keeps those `strandedReason` names (`HUB_CLOSED`, `HOLIDAY`, or `SLOT_ENDED` when
   `slotOn` no longer gives the slot); staff read them at `GET hubs/:id/stranded-bookings` and the console lists them on
   the hub's slot page.
+- **Arrival changes pushed (task L40).** `RoutePlanningService.replan` keeps what `writeStops` wrote (each stop's new
+  place and time); on an `ASSIGNED` route `tellEtaChanges` compares each drop stop (the stop trip events report; for a
+  `toHub` order the hub) with `RouteStop.toldPlannedAt` (else its time before the re-plan) and, when `etaChanged` (15
+  minutes or more, `ETA_CHANGE_MIN`) or no time was known (an order added on the road), records `order.eta_changed` in
+  the same transaction and moves `toldPlannedAt`; otherwise it fixes `toldPlannedAt` at the time already known, in one
+  statement, so small moves that add up are told. `TripsService.recordTripEvent` also sets `toldPlannedAt` to the
+  arrival it sends.
 - **Cash on delivery (task L35).** `Order.codPaise` (the goods' value, capped by `cash.codMaxPaise`) and
   `Order.fareAtDrop` (forces `paymentMode` CASH). `CodCollection` (one per order and trip: amount, `mode` CASH or UPI,
   `reference`, `outstandingPaise` still on the driver, `remittanceId`) and `CashCollection.mode`/`reference` for fares.

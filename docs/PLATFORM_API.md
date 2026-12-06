@@ -220,6 +220,7 @@ carries the address's **signing secret** (`whsec_…`), shown once. Each event i
 | `order.created` | An order was created on your account through the API | |
 | `order.cancelled` | Cancelled, by you or the operator | |
 | `order.slot_changed` | Moved to another delivery slot | `slot` |
+| `order.eta_changed` | The operator re-planned the order's route on the road and the expected arrival moved by 15 minutes or more from what you last heard (task L40) | `route` (`routeNo`, `date`, `stopSeq`, `plannedArrivalAt`, `previousPlannedArrivalAt`); at the drop, the stop `trip.*` events report (for a reverse pickup, the arrival back at the hub); `previousPlannedArrivalAt` is null when no time had been sent (an order added on the road) |
 | `trip.assigned` | A vehicle was given the order | `trip` (`tripNo`, `status`, `milestone`, `trackingUrl`), `route` when it is a stop of a route (`routeNo`, `date`, `startsAt`, `endsAt`, `stopSeq`, `plannedArrivalAt`) |
 | `trip.status_changed` | The trip moved on (at the pickup, loaded, at the drop, held after a failed attempt, returning, …) | `trip` with `previousStatus`, `milestone` (as in the events list below), `failReason`, `returnToSender`; `route` |
 | `order.delivered` / `order.returned` | The operator checked the proof of delivery (or of the return) | `trip.tripNo`, `pod` (`receiverName`, `otpVerified`, `verifiedAt`) |

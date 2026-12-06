@@ -11,6 +11,7 @@ export const WEBHOOK_EVENTS = [
   'order.created',
   'order.cancelled',
   'order.slot_changed',
+  'order.eta_changed',
   'trip.assigned',
   'trip.status_changed',
   'order.delivered',
@@ -19,6 +20,15 @@ export const WEBHOOK_EVENTS = [
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number] | 'webhook.test';
 
 export const isWebhookEvent = (s: string): s is (typeof WEBHOOK_EVENTS)[number] => (WEBHOOK_EVENTS as readonly string[]).includes(s);
+
+/** How far a re-planned arrival must move before the platform is told (task L40): smaller shifts are noise. */
+export const ETA_CHANGE_MIN = 15;
+
+/** Whether a stop's planned arrival moved enough to tell the platform: both known, and at least ETA_CHANGE_MIN apart. */
+export function etaChanged(previous: Date | null | undefined, next: Date | null | undefined, minMinutes = ETA_CHANGE_MIN): boolean {
+  if (!previous || !next) return false;
+  return Math.abs(next.getTime() - previous.getTime()) >= minMinutes * 60_000;
+}
 
 /** Whether an endpoint subscribed to these types takes this event (a test goes to the endpoint it was sent to only). */
 export const subscribes = (events: readonly string[], type: string): boolean => events.length === 0 || events.includes(type);

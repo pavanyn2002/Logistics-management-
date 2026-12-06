@@ -1,5 +1,5 @@
 import {
-  MAX_ATTEMPTS, ROTATION_OVERLAP_MAX_HOURS, delivered, endpointUrlProblem, isPrivateAddress, newWebhookSecret, nextAttemptAt, overlapUntil, signWebhook, signWebhookAll,
+  ETA_CHANGE_MIN, MAX_ATTEMPTS, ROTATION_OVERLAP_MAX_HOURS, delivered, etaChanged, endpointUrlProblem, isPrivateAddress, newWebhookSecret, nextAttemptAt, overlapUntil, signWebhook, signWebhookAll,
   subscribes, verifyWebhook,
 } from './webhooks';
 
@@ -93,5 +93,18 @@ describe('where webhooks may go', () => {
     for (const ip of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '13.234.1.1', '2404:6800:4009::200e', '::ffff:8.8.4.4', '::ffff:808:404']) {
       expect([ip, isPrivateAddress(ip)]).toEqual([ip, false]);
     }
+  });
+});
+
+describe('arrival changes worth telling (L40)', () => {
+  const at = new Date('2026-12-08T05:00:00Z');
+  const plus = (min: number) => new Date(at.getTime() + min * 60_000);
+  it('tells a move of ETA_CHANGE_MIN minutes or more, earlier or later, and nothing without both times', () => {
+    expect(etaChanged(at, plus(ETA_CHANGE_MIN))).toBe(true);
+    expect(etaChanged(at, plus(-ETA_CHANGE_MIN))).toBe(true);
+    expect(etaChanged(at, plus(ETA_CHANGE_MIN - 1))).toBe(false);
+    expect(etaChanged(at, at)).toBe(false);
+    expect(etaChanged(null, at)).toBe(false);
+    expect(etaChanged(at, undefined)).toBe(false);
   });
 });

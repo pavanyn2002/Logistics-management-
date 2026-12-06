@@ -2184,6 +2184,8 @@ model RouteStop {
   seq       Int
   /// When the driver is expected there; set by route planning (task L30).
   plannedAt DateTime?
+  /// The arrival the order's platform last knew of (task L40), so small re-plans that add up are still told.
+  toldPlannedAt DateTime?
   /// Locked by a planner: re-planning the route keeps it in its place among the other fixed stops (PRD RTS-5).
   locked    Boolean   @default(false)
   createdAt DateTime  @default(now())

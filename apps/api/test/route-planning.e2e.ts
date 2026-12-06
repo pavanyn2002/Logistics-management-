@@ -389,6 +389,78 @@ describe('route planning', () => {
       await ctx.prisma.trip.updateMany({ where: { routeId: r.id }, data: { lastLocationAt: new Date(now.getTime() - 3_600_000) } });
       expect((await service().board({ date: day(2), hubId: hub.id }, now)).items.find((i) => i.id === r.id)!.etaFrom).toBe('LAST_STOP');
     });
+    it("tells the platform when re-planning on the road moves an order's arrival by 15 minutes or more (L40)", async () => {
+      const [near, far] = [await hubOrder(NEAR), await hubOrder(FAR)];
+      const P = (o: { id: string }) => ({ orderId: o.id, kind: 'PICKUP' });
+      const D = (o: { id: string }) => ({ orderId: o.id, kind: 'DROP' });
+      // The orders came from the merchant's storefront, which takes this event.
+      const client = (await A().post('/api-clients', { name: `Store ${uniq()}`, customerId: merchant.id }).expect(201)).body as { id: string };
+      await A().post(`/api-clients/${client.id}/webhooks`, { url: 'http://127.0.0.1:9/hooks', events: ['order.eta_changed'] }).expect(201);
+      await ctx.prisma.order.updateMany({ where: { id: { in: [near.id, far.id] } }, data: { apiClientId: client.id } });
+      const events = () => ctx.prisma.webhookEvent.findMany({ where: { type: 'order.eta_changed', orderId: { in: [near.id, far.id] } }, orderBy: { sequence: 'asc' } });
+
+      const [r] = (await apply([{ stops: [P(near), P(far), D(near), D(far)] }]).expect(201)).body.items as RouteView[];
+      // A planned route changes freely: nobody is told.
+      await service().replan(r.id, adminUser(), new Date(shiftStart() + 3 * 3_600_000));
+      expect(await events()).toHaveLength(0);
+      const owner = await world.ownerDriver();
+      const vehicle = await world.vehicle(owner.id);
+      await A().post(`/routes/${r.id}/assign`, { vehicleId: vehicle.id, driverId: owner.id, hirePricePaise: 400_00 }).expect(200);
+      await ctx.prisma.trip.updateMany({ where: { routeId: r.id }, data: { status: 'IN_TRANSIT' } });
+      const before = await ctx.prisma.routeStop.findMany({ where: { routeId: r.id, kind: 'DROP' } });
+      // The time sent with `trip.assigned` is what the platform now knows (review of L40).
+      expect(before.map((b) => b.toldPlannedAt?.toISOString())).toEqual(before.map((b) => b.plannedAt!.toISOString()));
+
+      // Re-planned an hour later on the road: both drops move by about an hour.
+      const now = new Date(shiftStart() + 4 * 3_600_000);
+      await service().replan(r.id, adminUser(), now);
+      const after = await ctx.prisma.routeStop.findMany({ where: { routeId: r.id, kind: 'DROP' } });
+      const told = await events();
+      expect(told.map((e) => e.orderId).sort()).toEqual([near.id, far.id].sort());
+      for (const e of told) {
+        const data = (e.payload as { data: { route: { routeNo: string; stopSeq: number; plannedArrivalAt: string; previousPlannedArrivalAt: string }; order: { orderNo: string } } }).data;
+        const was = before.find((b) => b.orderId === e.orderId)!;
+        const is = after.find((a) => a.orderId === e.orderId)!;
+        expect(data.route).toEqual({ routeNo: r.routeNo, date: day(2), stopSeq: is.seq, plannedArrivalAt: is.plannedAt!.toISOString(), previousPlannedArrivalAt: was.plannedAt!.toISOString() });
+        expect(Math.abs(is.plannedAt!.getTime() - was.plannedAt!.getTime())).toBeGreaterThanOrEqual(15 * 60_000);
+        expect(JSON.stringify(e.payload)).not.toContain(owner.name);
+      }
+
+      // Re-planned every 10 minutes: no single move reaches 15 minutes, but once they add up the platform is told,
+      // against the time it last knew.
+      const farTold = after.find((a) => a.orderId === far.id)!.plannedAt!;
+      await service().replan(r.id, adminUser(), new Date(now.getTime() + 10 * 60_000));
+      expect(await events()).toHaveLength(2);
+      await service().replan(r.id, adminUser(), new Date(now.getTime() + 20 * 60_000));
+      const third = (await events()).filter((e) => e.orderId === far.id);
+      expect(third).toHaveLength(2);
+      expect((third[1].payload as { data: { route: { previousPlannedArrivalAt: string } } }).data.route.previousPlannedArrivalAt).toBe(farTold.toISOString());
+
+      // An order added on the road heard no time with its assignment: the next re-plan tells it its first one; an order
+      // not from a platform is told nothing (review of L40).
+      const late = await hubOrder(MID);
+      const office = await hubOrder(MID);
+      await ctx.prisma.order.update({ where: { id: late.id }, data: { apiClientId: client.id } });
+      await A().post(`/routes/${r.id}/orders`, { orderIds: [late.id, office.id], hirePricePaise: 100_00 }).expect(200);
+      expect((await ctx.prisma.routeStop.findFirstOrThrow({ where: { routeId: r.id, orderId: late.id, kind: 'DROP' } })).plannedAt).toBeNull();
+      await service().replan(r.id, adminUser(), new Date(now.getTime() + 25 * 60_000));
+      const first = await ctx.prisma.webhookEvent.findMany({ where: { type: 'order.eta_changed', orderId: { in: [late.id, office.id] } } });
+      expect(first.map((e) => e.orderId)).toEqual([late.id]);
+      const lateStop = await ctx.prisma.routeStop.findFirstOrThrow({ where: { routeId: r.id, orderId: late.id, kind: 'DROP' } });
+      expect((first[0].payload as { data: { route: object } }).data.route).toMatchObject({ plannedArrivalAt: lateStop.plannedAt!.toISOString(), previousPlannedArrivalAt: null });
+
+      // A stop with no baseline yet (planned before L40) keeps the time it had before a small re-plan, not the new one,
+      // so later small moves still add up (review of L40).
+      await ctx.prisma.routeStop.updateMany({ where: { routeId: r.id, orderId: far.id, kind: 'DROP' }, data: { toldPlannedAt: null } });
+      const farWas = (await ctx.prisma.routeStop.findFirstOrThrow({ where: { routeId: r.id, orderId: far.id, kind: 'DROP' } })).plannedAt!;
+      const farEvents = async () => (await events()).filter((e) => e.orderId === far.id).length;
+      const told2 = await farEvents();
+      await service().replan(r.id, adminUser(), new Date(now.getTime() + 35 * 60_000));
+      const farStop = await ctx.prisma.routeStop.findFirstOrThrow({ where: { routeId: r.id, orderId: far.id, kind: 'DROP' } });
+      expect(farStop.plannedAt!.getTime()).not.toBe(farWas.getTime());
+      expect(await farEvents()).toBe(told2);
+      expect(farStop.toldPlannedAt!.toISOString()).toBe(farWas.toISOString());
+    });
   });
 
   describe('the route board', () => {

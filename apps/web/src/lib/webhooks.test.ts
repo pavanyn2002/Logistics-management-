@@ -15,7 +15,7 @@ describe('webhook endpoints', () => {
   it('sends every event when all or none are ticked, and the ticked ones in a fixed order otherwise', () => {
     expect(endpointBody(' https://a.in/h ', [])).toEqual({ url: 'https://a.in/h', events: [] });
     expect(endpointBody('https://a.in/h', ['order.delivered', 'order.created'])).toEqual({ url: 'https://a.in/h', events: ['order.created', 'order.delivered'] });
-    expect(endpointBody('https://a.in/h', ['order.created', 'order.cancelled', 'order.slot_changed', 'trip.assigned', 'trip.status_changed', 'order.delivered', 'order.returned']).events).toEqual([]);
+    expect(endpointBody('https://a.in/h', ['order.created', 'order.cancelled', 'order.slot_changed', 'order.eta_changed', 'trip.assigned', 'trip.status_changed', 'order.delivered', 'order.returned']).events).toEqual([]);
     expect(eventsText([])).toBe('Every event');
     expect(eventsText(['order.created'])).toBe('Order created');
   });
