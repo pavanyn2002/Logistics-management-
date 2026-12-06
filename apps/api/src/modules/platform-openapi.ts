@@ -1,6 +1,6 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { Public } from '../common/auth';
-import { WEBHOOK_EVENTS } from '../domain/webhooks';
+import { ROTATION_OVERLAP_DEFAULT_HOURS, ROTATION_OVERLAP_MAX_HOURS, WEBHOOK_EVENTS } from '../domain/webhooks';
 
 /**
  * The storefront and platform API as an OpenAPI 3.1 document, with examples (PRD STF-1; task L33), served at
@@ -145,6 +145,20 @@ const ORDER_CREATE_SCHEMA = obj({
 
 const op = (summary: string, extra: Obj) => ({ summary, security: [{ apiKey: [] }], ...extra });
 
+const ENDPOINT_ID = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b';
+const ENDPOINT = { id: ENDPOINT_ID, clientId: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', url: 'https://shop.example.in/hooks/logistics', events: [], active: true, offByOperator: false, previousSecretUntil: null, createdAt: '2026-12-08T04:00:00.000Z', updatedAt: '2026-12-08T04:00:00.000Z' };
+const ENDPOINT_FIELDS = {
+  id: str(), clientId: str(), url: str(), events: arr(str(undefined, { enum: [...WEBHOOK_EVENTS] })), active: bool(),
+  offByOperator: bool('Switched off by the operator: only the operator can switch it on again.'),
+  previousSecretUntil: nullable(str('After a rotation, until when the old secret still signs beside the new one.')), createdAt: str(), updatedAt: str(),
+};
+const WID_PARAM = { name: 'wid', in: 'path', required: true, description: 'The endpoint id.', schema: str(undefined, { format: 'uuid' }) };
+const NO_ENDPOINT = refused(404, 'No such endpoint of yours.', 'NOT_FOUND', 'Webhook endpoint not found');
+const ENDPOINT_BODY = {
+  url: str('https; at most 500 characters, no user name, password or #fragment. Addresses on private networks are not sent to.'),
+  events: arr(str(undefined, { enum: [...WEBHOOK_EVENTS] })),
+};
+
 function webhooks(): Obj {
   return Object.fromEntries(
     WEBHOOK_EVENTS.map((type) => [
@@ -157,7 +171,7 @@ function webhooks(): Obj {
             { name: 'webhook-timestamp', in: 'header', required: true, schema: str('Unix seconds of this try; refuse one more than 5 minutes from your clock.') },
             { name: 'webhook-signature', in: 'header', required: true, schema: str('v1,<base64 HMAC-SHA256 of "<webhook-id>.<webhook-timestamp>.<body>">, keyed by the base64 part of your whsec_ secret; several may be listed, space-separated.') },
           ],
-          requestBody: { required: true, content: json(ref('WebhookEnvelope'), { type, timestamp: '2026-12-08T05:41:07.120Z', data: { eventId: EVENT_ID, ...WEBHOOK_EXAMPLES[type] } }) },
+          requestBody: { required: true, content: json(ref('WebhookEnvelope'), { type, timestamp: '2026-12-08T05:41:07.120Z', sequence: 48213, data: { eventId: EVENT_ID, ...WEBHOOK_EXAMPLES[type] } }) },
           responses: { '2XX': { description: 'Received. Anything else, or no answer within 10 seconds, is tried again after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h.' } },
         },
       },
@@ -197,13 +211,15 @@ export function platformOpenApi(): Obj {
         Pod: obj({ tripNo: str(), status: str(undefined, { enum: ['SUBMITTED', 'VERIFIED', 'REJECTED'] }), receiverName: nullable(str()), otpVerified: bool(), shortageNote: nullable(str()), submittedAt: str(), verifiedAt: nullable(str()), files: arr(obj({ id: str(), mime: str(), size: int(), path: str() })) }),
         WebhookEnvelope: obj({
           type: str(undefined, { enum: [...WEBHOOK_EVENTS, 'webhook.test'] }), timestamp: str(undefined, { format: 'date-time' }),
+          sequence: int('Rises with every event. Of two trip events about one order, the higher is the later change: skip a trip event whose sequence is lower than one you already applied (a retry that arrived late). Compare trip events with trip events only.'),
           data: obj({
             eventId: str(), order: obj({ orderNo: str(), externalRef: nullable(str()), hubCode: nullable(str()), status: str('On order.* events.') }),
             trip: obj({ tripNo: str(), status: str(), previousStatus: str(), milestone: str(), returnToSender: bool(), failReason: nullable(str()), trackingUrl: nullable(str()) }),
             route: nullable(obj({ routeNo: str(), date: str(), startsAt: str(), endsAt: str(), stopSeq: nullable(int()), plannedArrivalAt: nullable(str()) })),
             slot: ref('BookedSlot'), pod: obj({ receiverName: nullable(str()), otpVerified: bool(), verifiedAt: str() }),
           }, ['eventId', 'order']),
-        }, ['type', 'timestamp', 'data']),
+        }, ['type', 'timestamp', 'sequence', 'data']),
+        WebhookEndpoint: obj(ENDPOINT_FIELDS),
       },
     },
     paths: {
@@ -241,6 +257,66 @@ export function platformOpenApi(): Obj {
           responses: {
             200: { description: 'OK', content: json(ref('DeliveryReport'), DELIVERY_REPORT) },
             ...errors(400, 401, 429),
+          },
+        }),
+      },
+      '/platform/webhooks': {
+        get: op('Your webhook endpoints. Secrets are never listed.', { responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('WebhookEndpoint')) }), { items: [ENDPOINT] }) }, ...errors(401, 429) } }),
+        post: op('Add an endpoint (at most 5). Its signing secret is in this answer only: keep it.', {
+          requestBody: { required: true, content: json(obj(ENDPOINT_BODY, ['url']), { url: ENDPOINT.url, events: ['order.delivered', 'order.returned'] }) },
+          responses: {
+            201: { description: 'Added', content: json(obj({ ...ENDPOINT_FIELDS, secret: str('whsec_...: shown once.') }), { ...ENDPOINT, events: ['order.delivered', 'order.returned'], secret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw' }) },
+            ...errors(400, 401, 429), ...refused(409, 'Five endpoints already.', 'TOO_MANY_ENDPOINTS', 'A client has at most 5 webhook endpoints'),
+          },
+        }),
+      },
+      '/platform/webhooks/{wid}': {
+        patch: op('Change where an endpoint points, what it takes, or switch it off (deliveries waiting for it then fail).', {
+          parameters: [WID_PARAM],
+          requestBody: { required: true, content: json(obj({ ...ENDPOINT_BODY, active: bool() }), { active: false }) },
+          responses: {
+            200: { description: 'OK', content: json(ref('WebhookEndpoint'), { ...ENDPOINT, active: false }) }, ...errors(400, 401, 429), ...NO_ENDPOINT,
+            ...refused(409, 'The operator switched it off.', 'ENDPOINT_OFF_BY_OPERATOR', 'The operator switched this endpoint off: ask them to switch it on'),
+          },
+        }),
+      },
+      '/platform/webhooks/{wid}/rotate-secret': {
+        post: op(`A new signing secret, in this answer only. The old one keeps signing beside it (two signatures in webhook-signature) for keepOldSecretHours, ${ROTATION_OVERLAP_DEFAULT_HOURS} by default, so you can switch without refusing messages; send 0 if the old one leaked.`, {
+          parameters: [WID_PARAM],
+          requestBody: { required: false, content: json(obj({ keepOldSecretHours: int(undefined, { minimum: 0, maximum: ROTATION_OVERLAP_MAX_HOURS }) }), { keepOldSecretHours: ROTATION_OVERLAP_DEFAULT_HOURS }) },
+          responses: {
+            200: { description: 'Rotated', content: json(obj({ ...ENDPOINT_FIELDS, secret: str() }), { ...ENDPOINT, previousSecretUntil: '2026-12-09T04:00:00.000Z', secret: 'whsec_9p3vXq0bG2kq8mUu4o1nZ6l5a7Rr2yTt3wEe8sDd1fA=' }) },
+            ...errors(400, 401, 429), ...NO_ENDPOINT,
+          },
+        }),
+      },
+      '/platform/webhooks/{wid}/test': {
+        post: op('Send a webhook.test event to this endpoint only, to check your receiver.', {
+          parameters: [WID_PARAM],
+          responses: { 200: { description: 'Queued', content: json(obj({ eventId: str() }), { eventId: EVENT_ID }) }, ...errors(401, 429), ...NO_ENDPOINT, ...refused(409, 'The endpoint is switched off.', 'ENDPOINT_OFF', 'Switch the endpoint on to send it a test') },
+        }),
+      },
+      '/platform/webhooks/{wid}/deliveries': {
+        get: op('What was sent to this endpoint, newest first, with each delivery\'s tries and the last answer (kept 30 days).', {
+          parameters: [WID_PARAM, query('status', str(undefined, { enum: ['PENDING', 'SENDING', 'SUCCEEDED', 'FAILED'] }), ''), query('page', int(undefined, { minimum: 1 }), ''), query('pageSize', int(undefined, { minimum: 1, maximum: 200 }), '')],
+          responses: {
+            200: {
+              description: 'OK',
+              content: json(obj({ total: int(), items: arr(obj({ id: str(), status: str(), attempts: int(), nextAttemptAt: str(), lastAttemptAt: nullable(str()), lastStatus: nullable(int()), lastError: nullable(str()), deliveredAt: nullable(str()), createdAt: str(), event: obj({ id: str(), type: str(), orderId: nullable(str()), payload: ref('WebhookEnvelope'), createdAt: str() }) })) }), {
+                total: 1,
+                items: [{ id: '7f8e9d0c-1b2a-4c3d-8e4f-5a6b7c8d9e0f', status: 'FAILED', attempts: 8, nextAttemptAt: '2026-12-09T08:00:00.000Z', lastAttemptAt: '2026-12-09T08:00:00.000Z', lastStatus: 500, lastError: 'Answered 500: broken', deliveredAt: null, createdAt: '2026-12-08T05:41:07.120Z', event: { id: EVENT_ID, type: 'order.created', orderId: ORDER.id, payload: { type: 'order.created', timestamp: '2026-12-08T05:41:07.120Z', sequence: 48213, data: { eventId: EVENT_ID, ...WEBHOOK_EXAMPLES['order.created'] } }, createdAt: '2026-12-08T05:41:07.120Z' } }],
+              }),
+            },
+            ...errors(400, 401, 429), ...NO_ENDPOINT,
+          },
+        }),
+      },
+      '/platform/webhooks/deliveries/{id}/redeliver': {
+        post: op('Send a finished delivery again from its first try; its webhook-id stays the same, so you can drop a repeat.', {
+          parameters: [{ name: 'id', in: 'path', required: true, description: 'The delivery id.', schema: str(undefined, { format: 'uuid' }) }],
+          responses: {
+            200: { description: 'Queued', content: json(obj({ id: str(), status: str(), attempts: int(), nextAttemptAt: str() }), { id: '7f8e9d0c-1b2a-4c3d-8e4f-5a6b7c8d9e0f', status: 'PENDING', attempts: 0, nextAttemptAt: '2026-12-09T09:00:00.000Z' }) },
+            ...errors(401, 429), ...refused(404, 'No such delivery to your endpoints.', 'NOT_FOUND', 'Delivery not found'),
           },
         }),
       },

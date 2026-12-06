@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { fmtAgo, fmtDateTime } from '../lib/format';
 import {
-  DELIVERY_BADGE, DELIVERY_TEXT, type DeliveryStatus, type IssuedEndpoint, WEBHOOK_EVENTS, WEBHOOK_EVENT_TEXT, type WebhookDelivery, type WebhookEndpoint,
-  canRedeliver, endpointBody, endpointUrlError, eventsText, lastAnswer,
+  DELIVERY_BADGE, DELIVERY_TEXT, type DeliveryStatus, type IssuedEndpoint, ROTATION_OVERLAP_HOURS, WEBHOOK_EVENTS, WEBHOOK_EVENT_TEXT, type WebhookDelivery,
+  type WebhookEndpoint, canRedeliver, endpointBody, endpointUrlError, eventsText, lastAnswer, oldSecretSigns,
 } from '../lib/webhooks';
 import {
   ActionButton, Badge, Button, CheckField, ConfirmButton, CopyField, ErrorBanner, Modal, Notice, Pagination, QueryView, SelectField, Table, TextField, errs, useAction, useForm,
@@ -113,13 +113,18 @@ function EndpointRow({ clientId, endpoint, onIssued }: { clientId: string; endpo
         <div>
           <div className="mono">{endpoint.url}</div>
           <div className="muted small">{eventsText(endpoint.events)} · <Badge code={endpoint.active ? 'ACTIVE' : 'SUSPENDED'} text={endpoint.active ? 'On' : 'Off'} /></div>
+          {oldSecretSigns(endpoint, new Date()) && endpoint.previousSecretUntil && (
+            <div className="muted small" data-testid="webhook-old-secret">The old secret also signs until {fmtDateTime(endpoint.previousSecretUntil)}.</div>
+          )}
         </div>
         <div className="row-actions">
           <button type="button" className="btn btn-small" onClick={() => setLog(!log)} data-testid="webhook-log-toggle">{log ? 'Hide log' : 'Delivery log'}</button>
           <button type="button" className="btn btn-small" onClick={() => setEditing(!editing)}>Events</button>
           {endpoint.active && <ActionButton action={() => api.post(`/api-clients/${clientId}/webhooks/${endpoint.id}/test`, {})} success="Test event queued: see the log">Send test</ActionButton>}
-          <ConfirmButton label="Rotate secret" title="Rotate the signing secret?" message="Events are signed with the new secret at once: the platform must switch to it, or it will refuse them." confirmLabel="Rotate" danger
+          <ConfirmButton label="Rotate secret" title="Rotate the signing secret?" message={`Events are signed with the new secret and, for ${ROTATION_OVERLAP_HOURS} hours, the old one too: the platform switches to the new one within that time.`} confirmLabel="Rotate"
             action={() => api.post<IssuedEndpoint>(`/api-clients/${clientId}/webhooks/${endpoint.id}/rotate-secret`, {}).then(onIssued)} />
+          <ConfirmButton label="Rotate now" title="Stop the old secret at once?" message="For a secret that leaked: events are signed with the new secret only, from now. The platform refuses them until it has switched." confirmLabel="Rotate now" danger
+            action={() => api.post<IssuedEndpoint>(`/api-clients/${clientId}/webhooks/${endpoint.id}/rotate-secret`, { keepOldSecretHours: 0 }).then(onIssued)} />
           {endpoint.active ? (
             <ConfirmButton label="Switch off" title="Switch this webhook off?" message="It gets no new events, and events waiting for it are marked failed. Polling still works." confirmLabel="Switch off" danger action={() => api.patch(`/api-clients/${clientId}/webhooks/${endpoint.id}`, { active: false })} success="Webhook switched off" />
           ) : (

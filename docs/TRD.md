@@ -627,12 +627,25 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   `SAME_HUB`, `TRANSFER_NO_SLOT`, `TRANSFER_OR_RETURN` and, in `doorTerms`, `TRANSFER_NO_DOOR_PAYMENT`. It loads at the
   sending hub like any hub order (`loadsAtHub`); the receiver's notices, slot changes and rebooking leave transfers out.
   `GET route-planning/board` adds `transfers` (the day's by `reportingAt`, with `direction` IN or OUT for the hub
-  asked). `DeliveryReportsService.report` reads up to 3,000 routes of a range of at most 31 days (`reportRangeProblem`),
+  asked). `DeliveryReportsService.report` reads up to 1,000 routes of a range of at most 31 days (`reportRangeProblem`),
   turns each into drops (`reportRoute`: outcome by `stopStatus`, done time by `stopDoneAt`, promise = the slot's end or
   `expectedDeliveryAt`, cost = the non-cancelled trips' hire plus `RouteCost`) and adds them up with the pure
   `deliveryReport` (rows per hub and day, `bySlot`, totals; averages in whole paise by `perUnitPaise`). Staff call
   `GET reports/deliveries` (ADMIN, OPS, FINANCE; `hubId` or `ownerId`), storefronts `GET platform/reports/deliveries`
   (their customer's hubs; `hubCode`).
+- **Webhook sequence, secret overlap and platform endpoints (task L38).** `WebhookEvent.sequence` (BIGSERIAL, unique)
+  is taken with `nextval` in `recordEvent`, after the change it reports was written in the same transaction, and put in
+  the body as `sequence`; a later change to the same order that waits on the first one's row locks gets a higher
+  number. `rotateSecret` locks the endpoint row, moves the current `secretEnc` to `previousSecretEnc` with
+  `previousSecretUntil = now + keepOldSecretHours` (`overlapUntil`: 0 to 72 whole hours, 24 by default; 0 clears it),
+  and the sender signs with `signWebhookAll([current, previous while it lasts])`, which writes two space-separated
+  `v1,` signatures. `PlatformWebhooksController` (`/platform/webhooks`) gives an API client the same endpoint, test,
+  delivery-log and redeliver actions as admins, scoped by `client.clientId` (`redeliver(id, clientId)` matches only
+  deliveries to the client's own endpoints); `WebhookEndpoint.createdById` is null for an endpoint a platform added,
+  and `offByOperator` (set when staff switch it off) keeps the platform from switching it on. The worker sends a batch
+  in `sequence` order. Outside production `postJson` allows only loopback among private addresses (`allowLoopback`).
+  The connectors keep the highest trip-event sequence written back per store order (`Shop.sequences`, bounded like `booked`) and
+  skip a `trip.*` event below it.
 - **Cash on delivery (task L35).** `Order.codPaise` (the goods' value, capped by `cash.codMaxPaise`) and
   `Order.fareAtDrop` (forces `paymentMode` CASH). `CodCollection` (one per order and trip: amount, `mode` CASH or UPI,
   `reference`, `outstandingPaise` still on the driver, `remittanceId`) and `CashCollection.mode`/`reference` for fares.

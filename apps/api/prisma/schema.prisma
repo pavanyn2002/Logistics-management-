@@ -973,8 +973,15 @@ model WebhookEndpoint {
   events      String[]
   /// The signing secret (whsec_...), encrypted with the data key. Shown once, when made or rotated.
   secretEnc   String
+  /// The secret before the last rotation, which still signs beside the new one until previousSecretUntil, so the
+  /// receiver can switch without dropping messages.
+  previousSecretEnc   String?
+  previousSecretUntil DateTime?
   active      Boolean           @default(true)
-  createdById String
+  /// Switched off by the operator's staff: the platform cannot switch it back on through the API.
+  offByOperator Boolean         @default(false)
+  /// The staff user who added it; null when the platform added it itself through the API.
+  createdById String?
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
   deliveries  WebhookDelivery[]
@@ -990,7 +997,9 @@ model WebhookEvent {
   client     ApiClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
   type       String
   orderId    String?
-  /// The body sent: { type, timestamp, data }.
+  /// Rises with every event: of two trip events about one order, the higher is the later change (the body carries it).
+  sequence   BigInt            @unique @default(autoincrement())
+  /// The body sent: { type, timestamp, sequence, data }.
   payload    Json
   createdAt  DateTime          @default(now())
   deliveries WebhookDelivery[]

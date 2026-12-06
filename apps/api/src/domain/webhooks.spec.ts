@@ -1,4 +1,7 @@
-import { MAX_ATTEMPTS, delivered, endpointUrlProblem, isPrivateAddress, newWebhookSecret, nextAttemptAt, signWebhook, subscribes, verifyWebhook } from './webhooks';
+import {
+  MAX_ATTEMPTS, ROTATION_OVERLAP_MAX_HOURS, delivered, endpointUrlProblem, isPrivateAddress, newWebhookSecret, nextAttemptAt, overlapUntil, signWebhook, signWebhookAll,
+  subscribes, verifyWebhook,
+} from './webhooks';
 
 describe('signing webhooks (Standard Webhooks)', () => {
   // The specification's own test vector.
@@ -20,6 +23,27 @@ describe('signing webhooks (Standard Webhooks)', () => {
     expect(verifyWebhook(secret, { id, timestamp: String(ts), signature }, body, new Date(ts * 1000 + 6 * 60_000))).toBe(false);
     expect(verifyWebhook(secret, { id, timestamp: 'soon', signature }, body, now)).toBe(false);
     expect(verifyWebhook(secret, { id, timestamp: String(ts) }, body, now)).toBe(false);
+  });
+
+  it('signs with the new and the old secret while a rotation overlaps, so a receiver holding either accepts it', () => {
+    const now = new Date(ts * 1000);
+    const fresh = newWebhookSecret();
+    const both = signWebhookAll([fresh, secret], id, ts, body);
+    expect(both.split(' ')).toEqual([signWebhook(fresh, id, ts, body), signWebhook(secret, id, ts, body)]);
+    expect(verifyWebhook(fresh, { id, timestamp: String(ts), signature: both }, body, now)).toBe(true);
+    expect(verifyWebhook(secret, { id, timestamp: String(ts), signature: both }, body, now)).toBe(true);
+    expect(verifyWebhook(newWebhookSecret(), { id, timestamp: String(ts), signature: both }, body, now)).toBe(false);
+    expect(signWebhookAll([secret], id, ts, body)).toBe(signWebhook(secret, id, ts, body));
+  });
+
+  it('keeps the old secret for the overlap asked, none at 0, and refuses an overlap out of range', () => {
+    const now = new Date('2026-12-06T00:00:00Z');
+    expect(overlapUntil(24, now)?.toISOString()).toBe('2026-12-07T00:00:00.000Z');
+    expect(overlapUntil(ROTATION_OVERLAP_MAX_HOURS, now)?.getTime()).toBe(now.getTime() + ROTATION_OVERLAP_MAX_HOURS * 3600_000);
+    expect(overlapUntil(0, now)).toBeNull();
+    expect(() => overlapUntil(ROTATION_OVERLAP_MAX_HOURS + 1, now)).toThrow(RangeError);
+    expect(() => overlapUntil(-1, now)).toThrow(RangeError);
+    expect(() => overlapUntil(1.5, now)).toThrow(RangeError);
   });
 
   it('makes a new secret in the whsec_ form, different each time', () => {

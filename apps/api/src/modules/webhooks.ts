@@ -1,13 +1,13 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Logger, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { Prisma, Role, WebhookDeliveryStatus } from '@prisma/client';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import * as http from 'node:http';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import * as https from 'node:https';
-import { AuthUser, CurrentUser, Roles } from '../common/auth';
+import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles } from '../common/auth';
 import { decryptField, encryptField } from '../common/crypto';
 import { PageQuery, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
@@ -15,7 +15,8 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import {
-  WEBHOOK_EVENTS, type WebhookEventType, delivered, endpointUrlProblem, isPrivateAddress, newWebhookSecret, nextAttemptAt, signWebhook, subscribes,
+  ROTATION_OVERLAP_DEFAULT_HOURS, ROTATION_OVERLAP_MAX_HOURS, WEBHOOK_EVENTS, type WebhookEventType, delivered, endpointUrlProblem, isPrivateAddress,
+  newWebhookSecret, nextAttemptAt, overlapUntil, signWebhookAll, subscribes,
 } from '../domain/webhooks';
 
 type Tx = Prisma.TransactionClient;
@@ -48,6 +49,12 @@ class UpdateEndpointDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
+class RotateDto {
+  /** How long the old secret keeps signing beside the new one, so the receiver can switch without losing messages; 0 stops it at once. */
+  // Left out for the default; null is refused rather than read as the default, which a caller meaning 0 would not expect.
+  @ValidateIf((_, v) => v !== undefined) @IsInt() @Min(0) @Max(ROTATION_OVERLAP_MAX_HOURS) keepOldSecretHours?: number;
+}
+
 class DeliveryQuery extends PageQuery {
   @IsOptional() @IsEnum(WebhookDeliveryStatus) status?: WebhookDeliveryStatus;
 }
@@ -56,22 +63,37 @@ class DeliveryQuery extends PageQuery {
 
 interface Answer { status: number | null; body: string; error: string | null }
 
+/** This machine: the only private address a webhook may go to, and only outside production (development receivers, tests). */
+const LOOPBACK = (() => {
+  const list = new BlockList();
+  list.addSubnet('127.0.0.0', 8, 'ipv4');
+  list.addAddress('::1', 'ipv6');
+  return list;
+})();
+/** Also matches an IPv4-mapped IPv6 loopback in either spelling, as the URL parser writes it in hex. */
+const isLoopback = (ip: string): boolean => {
+  const kind = isIP(ip);
+  return kind === 4 ? LOOPBACK.check(ip, 'ipv4') : kind === 6 ? LOOPBACK.check(ip, 'ipv6') : false;
+};
+
 /**
  * POSTs a JSON body without following redirects. The host name is looked up once, here, and the connection made to the
- * address checked: a name that resolves to this server's own network is refused (unless private addresses are allowed
- * outside production), so a lookup cannot be switched between the check and the connection.
+ * address checked: a name that resolves to this server's own network is refused (outside production, this machine itself
+ * is allowed when `allowLoopback`; other private ranges never are, as platforms choose their own addresses: review of
+ * L38), so a lookup cannot be switched between the check and the connection.
  */
-export function postJson(url: string, headers: Record<string, string>, body: string, allowPrivate: boolean, deadlineMs = DEADLINE_MS): Promise<Answer> {
+export function postJson(url: string, headers: Record<string, string>, body: string, allowLoopback: boolean, deadlineMs = DEADLINE_MS): Promise<Answer> {
   return new Promise((resolve) => {
     const target = new URL(url);
     // An address written in the URL is never looked up, so it is checked here (review of L33).
     const literal = target.hostname.replace(/^\[|\]$/g, '');
-    if (!allowPrivate && isIP(literal) && isPrivateAddress(literal)) return resolve({ status: null, body: '', error: 'The address is on a private network' });
+    const refusedAt = (ip: string) => isPrivateAddress(ip) && !(allowLoopback && isLoopback(ip));
+    if (isIP(literal) && refusedAt(literal)) return resolve({ status: null, body: '', error: 'The address is on a private network' });
     const lib = target.protocol === 'https:' ? https : http;
     const lookup = (host: string, opts: object, cb: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void) => {
       dnsLookup(host, { all: true }, (err, addresses) => {
         if (err) return cb(err, []);
-        const refused = !allowPrivate && addresses.some((a) => isPrivateAddress(a.address));
+        const refused = addresses.some((a) => refusedAt(a.address));
         if (refused) return cb(Object.assign(new Error('The address is on a private network'), { code: 'EPRIVATE' }), []);
         if ((opts as { all?: boolean }).all) return cb(null, addresses);
         cb(null, addresses[0].address, addresses[0].family);
@@ -118,16 +140,21 @@ async function recordEvent(tx: Tx, clientId: string, type: WebhookEventType, dat
   if (to.length === 0) return null;
   const now = new Date();
   const id = randomUUID();
-  // The body names its own event id, so a receiver can quote it when asking about a delivery.
-  const payload = { type, timestamp: now.toISOString(), data: { eventId: id, ...data } } as Prisma.InputJsonObject;
-  await tx.webhookEvent.create({ data: { id, clientId, type, orderId, payload } });
+  // Taken here, after the change it reports was written: a later change to the same order waits for this one's row
+  // locks (the trip's guarded move, the order's update), so it takes a higher number.
+  const [{ seq }] = await tx.$queryRaw<{ seq: bigint }[]>`SELECT nextval(pg_get_serial_sequence('"WebhookEvent"', 'sequence')) AS seq`;
+  const sequence = Number(seq);
+  // The body names its own event id, so a receiver can quote it when asking about a delivery; the sequence lets it
+  // skip an event older than one it already applied (a retry arriving late).
+  const payload = { type, timestamp: now.toISOString(), sequence, data: { eventId: id, ...data } } as Prisma.InputJsonObject;
+  await tx.webhookEvent.create({ data: { id, clientId, type, orderId, sequence, payload } });
   await tx.webhookDelivery.createMany({ data: to.map((e) => ({ eventId: id, endpointId: e.id, nextAttemptAt: now })) });
   return id;
 }
 
 // ---------- the service ----------
 
-const ENDPOINT_SELECT = { id: true, clientId: true, url: true, events: true, active: true, createdAt: true, updatedAt: true } satisfies Prisma.WebhookEndpointSelect;
+const ENDPOINT_SELECT = { id: true, clientId: true, url: true, events: true, active: true, offByOperator: true, previousSecretUntil: true, createdAt: true, updatedAt: true } satisfies Prisma.WebhookEndpointSelect;
 
 /**
  * Status webhooks to platforms and storefronts (PRD CHN-4, STF-2; task L33). An event is written in the same transaction
@@ -178,10 +205,10 @@ export class WebhooksService {
         )
         RETURNING id, "eventId", "endpointId", "createdAt"
       )
-      SELECT c.id, c."endpointId", e."orderId" FROM c JOIN "WebhookEvent" e ON e.id = c."eventId" ORDER BY c."createdAt" ASC, e."createdAt" ASC`;
-    // One order's events to one endpoint go one after another, oldest first, so a receiver that answers at once sees
-    // them in order; different orders and endpoints go side by side. A retried event can still arrive after a later
-    // one: receivers order by `timestamp` and `previousStatus`.
+      SELECT c.id, c."endpointId", e."orderId" FROM c JOIN "WebhookEvent" e ON e.id = c."eventId" ORDER BY e.sequence ASC`;
+    // One order's events to one endpoint go one after another, in sequence (events written in one transaction share
+    // their time: review of L38), so a receiver that answers at once sees them in order; different orders and endpoints
+    // go side by side. A retried event can still arrive after a later one: receivers compare trip events' `sequence`.
     const groups = new Map<string, string[]>();
     for (const d of claimed) {
       const key = `${d.endpointId}:${d.orderId ?? d.id}`;
@@ -231,14 +258,9 @@ export class WebhooksService {
       const body = JSON.stringify(d.event.payload);
       const msgId = `msg_${d.event.id}`;
       const ts = Math.floor(Date.now() / 1000);
-      let secret: string;
-      try {
-        secret = decryptField(d.endpoint.secretEnc, this.config.dataKey);
-      } catch {
-        secret = '';
-      }
-      answer = secret
-        ? await postJson(d.endpoint.url, { 'webhook-id': msgId, 'webhook-timestamp': String(ts), 'webhook-signature': signWebhook(secret, msgId, ts, body) }, body, !this.production)
+      const secrets = this.signingSecrets(d.endpoint, new Date());
+      answer = secrets
+        ? await postJson(d.endpoint.url, { 'webhook-id': msgId, 'webhook-timestamp': String(ts), 'webhook-signature': signWebhookAll(secrets, msgId, ts, body) }, body, !this.production)
         : { status: null, body: '', error: 'The signing secret could not be read: rotate it' };
     }
     const ok = answer.status != null && delivered(answer.status);
@@ -255,7 +277,22 @@ export class WebhooksService {
     return ok;
   }
 
-  // ---- staff: endpoints and the delivery log ----
+  /** The secrets that sign now: the current one, and the one before it while a rotation overlaps; null when unreadable. */
+  private signingSecrets(e: { secretEnc: string; previousSecretEnc: string | null; previousSecretUntil: Date | null }, now: Date): string[] | null {
+    const read = (enc: string) => {
+      try {
+        return decryptField(enc, this.config.dataKey);
+      } catch {
+        return null;
+      }
+    };
+    const current = read(e.secretEnc);
+    if (!current) return null;
+    const old = e.previousSecretEnc && e.previousSecretUntil && e.previousSecretUntil > now ? read(e.previousSecretEnc) : null;
+    return old ? [current, old] : [current];
+  }
+
+  // ---- endpoints and the delivery log: staff for any client, a platform for its own ----
 
   private async client(clientId: string) {
     const c = await this.prisma.apiClient.findUnique({ where: { id: clientId }, select: { id: true } });
@@ -274,7 +311,7 @@ export class WebhooksService {
   }
 
   /** The secret is returned once, here. */
-  async addEndpoint(clientId: string, dto: EndpointDto, user: AuthUser) {
+  async addEndpoint(clientId: string, dto: EndpointDto, user: AuthUser | null) {
     const url = this.checkUrl(dto.url);
     return this.prisma.$transaction(async (tx) => {
       // Serialised per client so the cap holds when two are added at once.
@@ -285,27 +322,47 @@ export class WebhooksService {
       }
       const secret = newWebhookSecret();
       const row = await tx.webhookEndpoint.create({
-        data: { clientId, url, events: [...new Set(dto.events ?? [])], secretEnc: encryptField(secret, this.config.dataKey), createdById: user.id },
+        data: { clientId, url, events: [...new Set(dto.events ?? [])], secretEnc: encryptField(secret, this.config.dataKey), createdById: user?.id ?? null },
         select: ENDPOINT_SELECT,
       });
       return { ...row, secret };
     });
   }
 
-  async updateEndpoint(clientId: string, id: string, dto: UpdateEndpointDto) {
-    await this.endpointOf(clientId, id);
+  /**
+   * Staff (`by: 'staff'`) or the platform itself. An endpoint staff switched off stays off for the platform: it cannot
+   * switch it back on through the API (review of L38); staff can.
+   */
+  async updateEndpoint(clientId: string, id: string, dto: UpdateEndpointDto, by: 'staff' | 'platform' = 'staff') {
+    const endpoint = await this.endpointOf(clientId, id);
+    if (by === 'platform' && dto.active === true && endpoint.offByOperator) {
+      throw new DomainError('ENDPOINT_OFF_BY_OPERATOR', 'The operator switched this endpoint off: ask them to switch it on', 409);
+    }
+    const offByOperator = dto.active === undefined ? undefined : by === 'staff' && dto.active === false;
     return this.prisma.webhookEndpoint.update({
       where: { id },
-      data: { url: dto.url != null ? this.checkUrl(dto.url) : undefined, events: dto.events ? [...new Set(dto.events)] : undefined, active: dto.active },
+      data: { url: dto.url != null ? this.checkUrl(dto.url) : undefined, events: dto.events ? [...new Set(dto.events)] : undefined, active: dto.active, offByOperator },
       select: ENDPOINT_SELECT,
     });
   }
 
-  /** A new secret, returned once; the old one stops signing at once. */
-  async rotateSecret(clientId: string, id: string) {
+  /**
+   * A new secret, returned once. The old one keeps signing beside it for `keepOldSecretHours` (24 by default; 0 stops it
+   * at once, for a leaked secret), so the receiver can switch over without refusing messages meanwhile.
+   */
+  async rotateSecret(clientId: string, id: string, dto: RotateDto = {}) {
     await this.endpointOf(clientId, id);
     const secret = newWebhookSecret();
-    const row = await this.prisma.webhookEndpoint.update({ where: { id }, data: { secretEnc: encryptField(secret, this.config.dataKey) }, select: ENDPOINT_SELECT });
+    const until = overlapUntil(dto.keepOldSecretHours ?? ROTATION_OVERLAP_DEFAULT_HOURS, new Date());
+    const row = await this.prisma.$transaction(async (tx) => {
+      // Locked, so two rotations at once keep a secret that really signed as the old one.
+      const [current] = await tx.$queryRaw<{ secretEnc: string }[]>`SELECT "secretEnc" FROM "WebhookEndpoint" WHERE id = ${id} FOR UPDATE`;
+      return tx.webhookEndpoint.update({
+        where: { id },
+        data: { secretEnc: encryptField(secret, this.config.dataKey), previousSecretEnc: until ? current.secretEnc : null, previousSecretUntil: until },
+        select: ENDPOINT_SELECT,
+      });
+    });
     return { ...row, secret };
   }
 
@@ -333,14 +390,18 @@ export class WebhooksService {
     return { items, total };
   }
 
-  /** Sends a delivery again from the first attempt (its message id stays the same, so a receiver dedupes it). */
-  async redeliver(id: string) {
+  /**
+   * Sends a delivery again from the first attempt (its message id stays the same, so a receiver dedupes it). With a
+   * client, only a delivery to one of its own endpoints.
+   */
+  async redeliver(id: string, clientId?: string) {
+    const own = clientId ? { endpoint: { clientId } } : {};
     const done = await this.prisma.webhookDelivery.updateMany({
-      where: { id, status: { in: ['SUCCEEDED', 'FAILED'] } },
+      where: { id, status: { in: ['SUCCEEDED', 'FAILED'] }, ...own },
       data: { status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), lastError: null },
     });
     if (done.count !== 1) {
-      const d = await this.prisma.webhookDelivery.findUnique({ where: { id }, select: { status: true } });
+      const d = await this.prisma.webhookDelivery.findFirst({ where: { id, ...own }, select: { status: true } });
       if (!d) throw notFound('Delivery');
       throw new DomainError('ALREADY_QUEUED', 'This delivery is already waiting to be sent', 409);
     }
@@ -380,8 +441,8 @@ export class WebhooksController {
   @Post('api-clients/:id/webhooks/:wid/rotate-secret')
   @HttpCode(200)
   @RateLimit({ name: 'webhook-rotate', limit: 20, windowSec: 3600, by: 'user' })
-  rotate(@Param('id', ParseUUIDPipe) id: string, @Param('wid', ParseUUIDPipe) wid: string) {
-    return this.webhooks.rotateSecret(id, wid);
+  rotate(@Param('id', ParseUUIDPipe) id: string, @Param('wid', ParseUUIDPipe) wid: string, @Body() dto: RotateDto) {
+    return this.webhooks.rotateSecret(id, wid, dto);
   }
 
   @Post('api-clients/:id/webhooks/:wid/test')
@@ -400,5 +461,57 @@ export class WebhooksController {
   @HttpCode(200)
   redeliver(@Param('id', ParseUUIDPipe) id: string) {
     return this.webhooks.redeliver(id);
+  }
+}
+
+/**
+ * A platform's own webhook endpoints and delivery log (PRD CHN-4, STF-2), as storefront platforms let their developers
+ * manage them: add, change, rotate the secret, send a test, read what was sent and send it again. Scoped to the
+ * calling client and counted by the platform's per-key limit, as every platform route is.
+ */
+@Controller('platform/webhooks')
+@PlatformClient()
+export class PlatformWebhooksController {
+  constructor(private readonly webhooks: WebhooksService) {}
+
+  @Get()
+  list(@CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.endpoints(client.clientId);
+  }
+
+  /** Made by the platform itself, so recorded as made by no staff user. */
+  @Post()
+  add(@Body() dto: EndpointDto, @CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.addEndpoint(client.clientId, dto, null);
+  }
+
+  @Patch(':wid')
+  update(@Param('wid', ParseUUIDPipe) wid: string, @Body() dto: UpdateEndpointDto, @CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.updateEndpoint(client.clientId, wid, dto, 'platform');
+  }
+
+  @Post(':wid/rotate-secret')
+  @HttpCode(200)
+  @RateLimit({ name: 'platform-webhook-rotate', limit: 20, windowSec: 3600 })
+  rotate(@Param('wid', ParseUUIDPipe) wid: string, @Body() dto: RotateDto, @CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.rotateSecret(client.clientId, wid, dto);
+  }
+
+  @Post(':wid/test')
+  @HttpCode(200)
+  @RateLimit({ name: 'platform-webhook-test', limit: 30, windowSec: 3600 })
+  test(@Param('wid', ParseUUIDPipe) wid: string, @CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.sendTest(client.clientId, wid);
+  }
+
+  @Get(':wid/deliveries')
+  deliveries(@Param('wid', ParseUUIDPipe) wid: string, @Query() q: DeliveryQuery, @CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.deliveries(client.clientId, wid, q);
+  }
+
+  @Post('deliveries/:id/redeliver')
+  @HttpCode(200)
+  redeliver(@Param('id', ParseUUIDPipe) id: string, @CurrentClient() client: ApiClientPrincipal) {
+    return this.webhooks.redeliver(id, client.clientId);
   }
 }

@@ -28,7 +28,7 @@ import { RoutePlanningController, RoutePlanningService } from './modules/route-p
 import { EntryRulesController, EntryRulesService } from './modules/entry-rules';
 import { ParcelsController, ParcelsService } from './modules/parcels';
 import { FleetController, FleetService } from './modules/fleet';
-import { WebhooksController, WebhooksService } from './modules/webhooks';
+import { PlatformWebhooksController, WebhooksController, WebhooksService } from './modules/webhooks';
 import { EmbedController, EmbedService, EmbedSettingsController } from './modules/embed';
 import { OrderUploadController, OrderUploadService } from './modules/order-upload';
 import { PlatformOpenApiController } from './modules/platform-openapi';
@@ -94,6 +94,7 @@ import { PaymentsController, PaymentsService } from './modules/payments';
     ParcelsController,
     FleetController,
     WebhooksController,
+    PlatformWebhooksController,
     EmbedController,
     EmbedSettingsController,
     OrderUploadController,

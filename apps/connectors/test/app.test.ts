@@ -68,8 +68,8 @@ describe('store connectors against fake Shopify, WooCommerce and platform server
     const raw = JSON.stringify(body);
     return post('/woocommerce/acme/webhooks', raw, { 'x-wc-webhook-delivery-id': deliveryId, 'x-wc-webhook-signature': createHmac('sha256', secret).update(raw).digest('base64') });
   };
-  const event = (shopId: string, type: string, data: object, id: string, secret = EVENT_SECRET) => {
-    const raw = JSON.stringify({ type, timestamp: new Date().toISOString(), data });
+  const event = (shopId: string, type: string, data: object, id: string, secret = EVENT_SECRET, sequence?: number) => {
+    const raw = JSON.stringify({ type, timestamp: new Date().toISOString(), ...(sequence != null ? { sequence } : {}), data });
     const ts = String(Math.floor(Date.now() / 1000));
     const sig = createHmac('sha256', Buffer.from(secret.slice(6), 'base64')).update(`${id}.${ts}.${raw}`).digest('base64');
     return post(`/events/${shopId}`, raw, { 'webhook-id': id, 'webhook-timestamp': ts, 'webhook-signature': `v1,${sig}` });
@@ -240,6 +240,27 @@ describe('store connectors against fake Shopify, WooCommerce and platform server
     shopify.answers.push({ status: 200, body: { data: { fulfillmentEventCreate: { userErrors: [{ message: 'Fulfillment is closed' }] } } } });
     expect((await event(shopId, 'trip.status_changed', { order: { externalRef: 'shopify-5001' }, trip: { milestone: 'in_transit' } }, 'msg_5')).status).toBe(200);
     expect(logs.some((l) => l.level === 'error' && l.message === 'The store refused the update')).toBe(true);
+
+    // A status retried late, after a newer one was written, is skipped (L38); a newer one still goes through.
+    shopify.take();
+    shopify.answers.push({ status: 200, body: { data: { fulfillmentEventCreate: { userErrors: [] } } } });
+    await event(shopId, 'trip.status_changed', { order: { externalRef: 'shopify-5001' }, trip: { milestone: 'at_drop' } }, 'msg_7', EVENT_SECRET, 120);
+    expect(shopify.take()).toHaveLength(1);
+    expect(store.shop(shopId)?.sequences?.['5001']).toBe(120);
+    expect(await (await event(shopId, 'trip.status_changed', { order: { externalRef: 'shopify-5001' }, trip: { milestone: 'in_transit' } }, 'msg_6', EVENT_SECRET, 110)).json()).toMatchObject({ ignored: 'Older than a status already written' });
+    expect(shopify.take()).toHaveLength(0);
+    expect(store.shop(shopId)?.sequences?.['5001']).toBe(120);
+    shopify.answers.push({ status: 200, body: { data: { fulfillmentEventCreate: { userErrors: [] } } } });
+    await event(shopId, 'trip.status_changed', { order: { externalRef: 'shopify-5001' }, trip: { milestone: 'at_drop' } }, 'msg_8', EVENT_SECRET, 130);
+    expect(shopify.take()).toHaveLength(1);
+    expect(store.shop(shopId)?.sequences?.['5001']).toBe(130);
+    // An order event numbered higher does not hide a trip status that was numbered lower (review of L38).
+    await event(shopId, 'order.slot_changed', { order: { externalRef: 'shopify-5001' }, slot: { date: '2026-12-09' } }, 'msg_9', EVENT_SECRET, 150);
+    expect(store.shop(shopId)?.sequences?.['5001']).toBe(130);
+    shopify.answers.push({ status: 200, body: { data: { fulfillmentEventCreate: { userErrors: [] } } } });
+    await event(shopId, 'trip.status_changed', { order: { externalRef: 'shopify-5001' }, trip: { milestone: 'in_transit' } }, 'msg_10', EVENT_SECRET, 140);
+    expect(shopify.take()).toHaveLength(1);
+    expect(store.shop(shopId)?.sequences?.['5001']).toBe(140);
   });
 
   it('finds the order\'s fulfilment on Shopify when it was made already, instead of losing the status events', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { errorReport, sheetFileError, sheetTextError, uploadSummary } from './upload';
-import { canRedeliver, endpointBody, endpointUrlError, eventsText, lastAnswer } from './webhooks';
+import { canRedeliver, endpointBody, endpointUrlError, eventsText, lastAnswer, oldSecretSigns } from './webhooks';
 
 describe('webhook endpoints', () => {
   it('takes https, and http to this machine only', () => {
@@ -50,5 +50,14 @@ describe('sheet upload', () => {
     expect(sheetTextError('a,b\r\n'.repeat(1000))).toBeUndefined();
     expect(sheetTextError('"\r\n'.repeat(70_000))).toMatch(/too big/);
     expect(errorReport(rows)).toBe('Line 3 (SO-2): weightKg: a whole number; dropName: needed on every row\nLine 4: reference: 1 to 100 letters');
+  });
+});
+
+describe('the old secret after a rotation', () => {
+  const now = new Date('2026-12-06T10:00:00Z');
+  it('signs until its time, then not; none after a rotation that stopped it', () => {
+    expect(oldSecretSigns({ previousSecretUntil: '2026-12-07T10:00:00.000Z' }, now)).toBe(true);
+    expect(oldSecretSigns({ previousSecretUntil: '2026-12-06T10:00:00.000Z' }, now)).toBe(false);
+    expect(oldSecretSigns({ previousSecretUntil: null }, now)).toBe(false);
   });
 });

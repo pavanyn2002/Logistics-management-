@@ -13,7 +13,14 @@ export const WEBHOOK_EVENT_TEXT: Record<WebhookEvent, string> = {
   'order.returned': 'Returned to the sender',
 };
 
-export interface WebhookEndpoint { id: string; url: string; events: string[]; active: boolean; createdAt: string; updatedAt: string }
+export interface WebhookEndpoint { id: string; url: string; events: string[]; active: boolean; previousSecretUntil: string | null; createdAt: string; updatedAt: string }
+
+/** How long the old secret keeps signing after an ordinary rotation (the server's default). */
+export const ROTATION_OVERLAP_HOURS = 24;
+
+/** Whether the secret before the last rotation still signs beside the new one at `now`. */
+export const oldSecretSigns = (e: Pick<WebhookEndpoint, 'previousSecretUntil'>, now: Date): boolean =>
+  e.previousSecretUntil != null && new Date(e.previousSecretUntil).getTime() > now.getTime();
 export interface IssuedEndpoint extends WebhookEndpoint { secret: string }
 
 export type DeliveryStatus = 'PENDING' | 'SENDING' | 'SUCCEEDED' | 'FAILED';

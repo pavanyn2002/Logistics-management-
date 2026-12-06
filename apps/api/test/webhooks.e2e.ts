@@ -38,6 +38,7 @@ describe('status webhooks', () => {
     const key = (await ctx.api(setup.token).post(`/api-clients/${client.id}/keys`, { label: 'live' }).expect(201)).body.key as string;
     const call = {
       post: (p: string, b: object = {}) => ctx.api().post(p, b).set('X-Api-Key', key),
+      patch: (p: string, b: object = {}) => ctx.api().patch(p, b).set('X-Api-Key', key),
       get: (p: string) => ctx.api().get(p).set('X-Api-Key', key),
     };
     return { customer, client, call };
@@ -167,6 +168,14 @@ describe('status webhooks', () => {
     const rest = take();
     expect(rest.map((m) => m.json.data.trip?.status ?? m.json.type)).toEqual(['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'POD_SUBMITTED', 'POD_VERIFIED', 'order.delivered']);
     expect(rest[6].json.data).toMatchObject({ order: { status: 'DELIVERED' }, trip: { tripNo: trip.tripNo }, pod: { receiverName: 'Site engineer', otpVerified: true } });
+    // Each event carries a sequence that rises with every change, as stored, so a receiver can skip one that is older.
+    const seqs = [...msgs, ...rest].map((m) => m.json as unknown as { sequence: number }).map((j) => j.sequence);
+    expect(seqs.every((n) => Number.isSafeInteger(n) && n > 0)).toBe(true);
+    expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+    const stored = await ctx.prisma.webhookEvent.findMany({ where: { orderId: order.id }, orderBy: { sequence: 'asc' }, select: { sequence: true, payload: true } });
+    expect(stored.map((e) => Number(e.sequence))).toEqual(seqs);
+    expect(stored.map((e) => (e.payload as { sequence: number }).sequence)).toEqual(seqs);
     expect(await ctx.prisma.webhookDelivery.count({ where: { endpointId: e.id, status: 'SUCCEEDED' } })).toBe(9);
   });
 
@@ -241,7 +250,14 @@ describe('status webhooks', () => {
     const port2 = new URL(base).port;
     const mapped = await postJson(`http://[::ffff:127.0.0.1]:${port2}/hooks`, {}, '{}', false);
     expect(mapped.error).toMatch(/private network/);
+    // Outside production only this machine is allowed: another private network is refused, as platforms choose their
+    // own addresses (review of L38).
+    for (const host of ['10.0.0.5', '192.168.1.20', '169.254.169.254', '[fd00::1]']) {
+      expect((await postJson(`http://${host}:${port2}/hooks`, {}, '{}', true)).error).toMatch(/private network/);
+    }
     expect(take()).toHaveLength(0);
+    expect((await postJson(`http://[::ffff:127.0.0.1]:${port2}/hooks`, {}, '{}', true)).status).toBe(200);
+    expect(take()).toHaveLength(1);
   });
 
   it('gives up on a receiver that trickles its answer, at the overall deadline (review of L33)', async () => {
@@ -277,8 +293,10 @@ describe('status webhooks', () => {
     const e = await endpoint(client.id, { events: ['order.cancelled'] });
     const other = await endpoint(client.id);
     const { eventId } = (await A().post(`/api-clients/${client.id}/webhooks/${e.id}/test`).expect(200)).body;
-    const rotated = (await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`).expect(200)).body;
+    // Rotated with no overlap, as for a leaked secret.
+    const rotated = (await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`, { keepOldSecretHours: 0 }).expect(200)).body;
     expect(rotated.secret).not.toBe(e.secret);
+    expect(rotated.previousSecretUntil).toBeNull();
     await W().runDue();
     const [msg, ...none] = take();
     expect(none).toHaveLength(0);
@@ -291,5 +309,102 @@ describe('status webhooks', () => {
     await A().patch(`/api-clients/${client.id}/webhooks/${e.id}`, { active: false }).expect(200);
     expect((await A().post(`/api-clients/${client.id}/webhooks/${e.id}/test`).expect(409)).body.code).toBe('ENDPOINT_OFF');
     await A().patch(`/api-clients/${client.id}/webhooks/${e.id}`, { url: 'http://shop.example.in/x' }).expect(400);
+  });
+
+  it('keeps the old secret signing beside the new one for the overlap after a rotation, then stops it', async () => {
+    const { client, call } = await platform();
+    const e = await endpoint(client.id, { events: ['order.created'] });
+    await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`, { keepOldSecretHours: 73 }).expect(400);
+    await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`, { keepOldSecretHours: -1 }).expect(400);
+    for (const bad of [1.5, '24', null]) await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`, { keepOldSecretHours: bad }).expect(400);
+    expect((await ctx.prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: e.id } })).previousSecretEnc).toBeNull();
+    const rotated = (await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`).expect(200)).body;
+    const until = new Date(rotated.previousSecretUntil).getTime();
+    expect(Math.abs(until - (Date.now() + 24 * 3600_000))).toBeLessThan(60_000);
+    const row = await ctx.prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: e.id } });
+    expect(decryptField(row.previousSecretEnc!, ctx.config.dataKey)).toBe(e.secret);
+
+    const headersOf = (m: Received) => ({ id: m.headers['webhook-id'] as string, timestamp: m.headers['webhook-timestamp'] as string, signature: m.headers['webhook-signature'] as string });
+    await call.post('/platform/orders', orderBody('SHOP-6001')).expect(201);
+    await W().runDue();
+    const [during] = take();
+    expect((during.headers['webhook-signature'] as string).split(' ')).toHaveLength(2);
+    expect(verifyWebhook(rotated.secret, headersOf(during), during.body)).toBe(true);
+    expect(verifyWebhook(e.secret, headersOf(during), during.body)).toBe(true);
+
+    // Once the overlap has passed, only the new secret signs.
+    await ctx.prisma.webhookEndpoint.update({ where: { id: e.id }, data: { previousSecretUntil: new Date(Date.now() - 1000) } });
+    await call.post('/platform/orders', orderBody('SHOP-6002')).expect(201);
+    await W().runDue();
+    const [after] = take();
+    expect((after.headers['webhook-signature'] as string).split(' ')).toHaveLength(1);
+    expect(verifyWebhook(rotated.secret, headersOf(after), after.body)).toBe(true);
+    expect(verifyWebhook(e.secret, headersOf(after), after.body)).toBe(false);
+
+    // A second rotation keeps the secret that signed last as the old one, not the one before it.
+    const again = (await A().post(`/api-clients/${client.id}/webhooks/${e.id}/rotate-secret`, { keepOldSecretHours: 1 }).expect(200)).body;
+    const row2 = await ctx.prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: e.id } });
+    expect(decryptField(row2.previousSecretEnc!, ctx.config.dataKey)).toBe(rotated.secret);
+    expect(decryptField(row2.secretEnc, ctx.config.dataKey)).toBe(again.secret);
+  });
+
+  it('lets a platform manage its own endpoints and read and resend its own deliveries, and nobody else\'s', async () => {
+    const { client, call } = await platform();
+    const other = await platform();
+    await ctx.api().get('/platform/webhooks').expect(401);
+    expect((await call.post('/platform/webhooks', { url: 'http://shop.example.in/hooks' }).expect(400)).body.code).toBe('BAD_URL');
+    await call.post('/platform/webhooks', { url: `${base}/hooks`, events: ['order.shipped'] }).expect(400);
+
+    const mine = (await call.post('/platform/webhooks', { url: `${base}/hooks`, events: ['order.created'] }).expect(201)).body;
+    expect(mine).toMatchObject({ clientId: client.id, events: ['order.created'], active: true });
+    expect(mine.secret).toMatch(/^whsec_/);
+    expect((await ctx.prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: mine.id } })).createdById).toBeNull();
+    const theirs = (await other.call.post('/platform/webhooks', { url: `${base}/other`, events: ['order.created'] }).expect(201)).body;
+    // Staff see the endpoint a platform added; a platform sees only its own.
+    expect((await A().get(`/api-clients/${client.id}/webhooks`).expect(200)).body.items.map((x: { id: string }) => x.id)).toEqual([mine.id]);
+    const list = (await call.get('/platform/webhooks').expect(200)).body.items;
+    expect(list.map((x: { id: string }) => x.id)).toEqual([mine.id]);
+    expect(JSON.stringify(list)).not.toContain('whsec_');
+
+    // Another platform's endpoint is not found through this key, for any action.
+    await call.patch(`/platform/webhooks/${theirs.id}`, { active: false }).expect(404);
+    await call.post(`/platform/webhooks/${theirs.id}/rotate-secret`).expect(404);
+    await call.post(`/platform/webhooks/${theirs.id}/test`).expect(404);
+    await call.get(`/platform/webhooks/${theirs.id}/deliveries`).expect(404);
+    expect((await ctx.prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: theirs.id } })).active).toBe(true);
+
+    expect((await call.patch(`/platform/webhooks/${mine.id}`, { url: 'http://shop.example.in/hooks' }).expect(400)).body.code).toBe('BAD_URL');
+    expect((await call.patch(`/platform/webhooks/${mine.id}`, { events: ['order.created', 'order.cancelled'] }).expect(200)).body.events).toEqual(['order.created', 'order.cancelled']);
+
+    // The platform switches its own endpoint off and on; one the operator switched off stays off for it (review of L38).
+    expect((await call.patch(`/platform/webhooks/${mine.id}`, { active: false }).expect(200)).body).toMatchObject({ active: false, offByOperator: false });
+    await call.patch(`/platform/webhooks/${mine.id}`, { active: true }).expect(200);
+    expect((await A().patch(`/api-clients/${client.id}/webhooks/${mine.id}`, { active: false }).expect(200)).body).toMatchObject({ active: false, offByOperator: true });
+    expect((await call.patch(`/platform/webhooks/${mine.id}`, { active: true }).expect(409)).body.code).toBe('ENDPOINT_OFF_BY_OPERATOR');
+    await call.patch(`/platform/webhooks/${mine.id}`, { events: [] }).expect(200);
+    expect((await A().patch(`/api-clients/${client.id}/webhooks/${mine.id}`, { active: true }).expect(200)).body).toMatchObject({ active: true, offByOperator: false });
+    await call.patch(`/platform/webhooks/${mine.id}`, { events: ['order.created', 'order.cancelled'] }).expect(200);
+    const { eventId } = (await call.post(`/platform/webhooks/${mine.id}/test`).expect(200)).body;
+    answers.push(500);
+    await W().runDue();
+    expect(take().map((m) => m.json.data.eventId)).toEqual([eventId]);
+    const log = (await call.get(`/platform/webhooks/${mine.id}/deliveries`).expect(200)).body;
+    expect(log).toMatchObject({ total: 1, items: [expect.objectContaining({ status: 'PENDING', attempts: 1, lastStatus: 500, event: expect.objectContaining({ id: eventId, type: 'webhook.test' }) })] });
+    const deliveryId = log.items[0].id as string;
+    await ctx.prisma.webhookDelivery.update({ where: { id: deliveryId }, data: { status: 'FAILED' } });
+
+    // Resent by its own platform only.
+    await other.call.post(`/platform/webhooks/deliveries/${deliveryId}/redeliver`).expect(404);
+    expect((await call.post(`/platform/webhooks/deliveries/${deliveryId}/redeliver`).expect(200)).body).toMatchObject({ status: 'PENDING', attempts: 0 });
+    expect((await call.post(`/platform/webhooks/deliveries/${deliveryId}/redeliver`).expect(409)).body.code).toBe('ALREADY_QUEUED');
+    await W().runDue();
+    expect(take().map((m) => m.json.data.eventId)).toEqual([eventId]);
+
+    const rotated = (await call.post(`/platform/webhooks/${mine.id}/rotate-secret`, { keepOldSecretHours: 0 }).expect(200)).body;
+    expect(rotated.secret).not.toBe(mine.secret);
+    await call.patch(`/platform/webhooks/${mine.id}`, { active: false }).expect(200);
+    expect((await call.post(`/platform/webhooks/${mine.id}/test`).expect(409)).body.code).toBe('ENDPOINT_OFF');
+    for (let i = 0; i < 4; i++) await call.post('/platform/webhooks', { url: `${base}/hooks` }).expect(201);
+    expect((await call.post('/platform/webhooks', { url: `${base}/hooks` }).expect(409)).body.code).toBe('TOO_MANY_ENDPOINTS');
   });
 });

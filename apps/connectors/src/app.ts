@@ -224,6 +224,8 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
 
   interface PlatformEvent {
     type: string;
+    /** Rises with every event; of two about one order, the higher is the later change. */
+    sequence?: number;
     data: { order?: { externalRef?: string | null; orderNo?: string }; trip?: { tripNo?: string; milestone?: string; trackingUrl?: string | null } };
   }
 
@@ -237,6 +239,22 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
     const ref = event.data.order?.externalRef ?? '';
     const storeId = shop.kind === 'shopify' ? /^shopify-(\d+)$/.exec(ref)?.[1] : new RegExp(`^woo-${shopId.slice(4).replace(/[^A-Za-z0-9-]/g, '')}-(\\d+)$`).exec(ref)?.[1];
     if (!storeId) return { ok: true, ignored: 'Not an order of this store' };
+    const sequence = typeof event.sequence === 'number' && Number.isSafeInteger(event.sequence) ? event.sequence : null;
+    // A trip status retried late, after a newer one was written, would set the shopper's view back: skip it.
+    if (sequence != null && event.type.startsWith('trip.') && (shop.sequences?.[storeId] ?? 0) > sequence) {
+      return { ok: true, ignored: 'Older than a status already written' };
+    }
+    const result = await writeStatus(shop, storeId, event);
+    // Only trip statuses are compared, so only they are kept: an order event (a slot change) numbered above a trip move
+    // that committed later must not hide that move (review of L38).
+    if (sequence != null && event.type.startsWith('trip.')) {
+      // Saved onto the shop as it is now, keeping the higher of the two: another event may have been written meanwhile.
+      store.update(shop.id, (s) => ({ ...s, sequences: remember(s.sequences, storeId, Math.max(s.sequences?.[storeId] ?? 0, sequence)) }));
+    }
+    return result;
+  }
+
+  async function writeStatus(shop: Shop, storeId: string, event: PlatformEvent) {
     const trip = event.data.trip ?? {};
     const milestone = event.type === 'order.delivered' ? 'delivered' : event.type === 'order.returned' ? 'returned' : event.type === 'order.cancelled' ? 'cancelled' : trip.milestone;
     const words = milestone ? MILESTONE_TEXT[milestone] : undefined;

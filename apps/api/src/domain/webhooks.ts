@@ -56,6 +56,23 @@ export function signWebhook(secret: string, msgId: string, timestamp: number, bo
   return `v1,${mac}`;
 }
 
+/**
+ * The header for a message signed with each secret in turn, space-separated (Standard Webhooks): while a rotated secret
+ * overlaps the old one, a receiver holding either accepts the message.
+ */
+export const signWebhookAll = (secrets: readonly string[], msgId: string, timestamp: number, body: string): string =>
+  secrets.map((s) => signWebhook(s, msgId, timestamp, body)).join(' ');
+
+/** How long an old secret keeps signing after a rotation unless told otherwise, and the most it may (hours). */
+export const ROTATION_OVERLAP_DEFAULT_HOURS = 24;
+export const ROTATION_OVERLAP_MAX_HOURS = 72;
+
+/** Until when the old secret still signs after a rotation at `now` with this overlap, or null when it stops at once. */
+export function overlapUntil(hours: number, now: Date): Date | null {
+  if (!Number.isInteger(hours) || hours < 0 || hours > ROTATION_OVERLAP_MAX_HOURS) throw new RangeError(`overlap is 0 to ${ROTATION_OVERLAP_MAX_HOURS} whole hours`);
+  return hours === 0 ? null : new Date(now.getTime() + hours * 3600_000);
+}
+
 /** Most a receiver should allow between the timestamp and its clock, to refuse a replayed message. */
 export const TIMESTAMP_TOLERANCE_SEC = 5 * 60;
 

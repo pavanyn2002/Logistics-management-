@@ -209,9 +209,10 @@ each file has `{id, mime, size, path}`. Fetch a file with the same key at its `p
 
 ## Status webhooks (task L33, 6 Dec 2026)
 
-The operator's admin adds your webhook address on your API client (`POST /api-clients/:id/webhooks {url, events?}`,
-up to five addresses) and gives you its **signing secret** (`whsec_…`), shown once. Each event is a `POST` of JSON
-`{type, timestamp, data}` to your address. `data.order` carries `orderNo`, your `externalRef` and `hubCode` (and
+You add your webhook addresses yourself with your API key (`POST /platform/webhooks {url, events?}`, up to five;
+task L38), or the operator's admin adds them on your API client (`POST /api-clients/:id/webhooks`). The answer
+carries the address's **signing secret** (`whsec_…`), shown once. Each event is a `POST` of JSON
+`{type, timestamp, sequence, data}` to your address. `data.order` carries `orderNo`, your `externalRef` and `hubCode` (and
 `status` on `order.*` events); `data.eventId` names the event.
 
 | Event | When | Also in `data` |
@@ -249,11 +250,26 @@ function verify(secret, headers, rawBody) {
 **Answer with any 2xx within 10 seconds.** Anything else (redirects included) or no answer is tried again after 5 s,
 5 min, 30 min, 2 h, 5 h, 10 h and 10 h; then the delivery is marked failed and the operator can send it again from
 the delivery log. One order's events to one address are sent one after another, oldest first, but a retried event can
-arrive after a later one: order them by `timestamp` and `trip.previousStatus`, and use `GET /platform/orders/:ref`
-for the order as it is now. Events are written in the same database transaction as the change they report, so none is
-sent for a change that did not happen and none is lost when your address is down. The operator can send a
-`webhook.test` event to check your receiver, rotate the secret (events are signed with the new one at once) and switch
-an address off. Events and their log are kept 30 days.
+arrive after a later one. **`sequence`** (task L38) rises with every event: of two trip events about one order, the
+higher is the later change, so keep the highest trip-event sequence you applied per order and skip a trip event below
+it (the Shopify and WooCommerce connectors do this). Compare trip events with trip events only: an order event (a slot
+change, say) made at the same moment as a trip move touches different rows and may be numbered either way. Numbers
+are shared by all platforms, so they are not consecutive. Use `GET /platform/orders/:ref` for
+the order as it is now. Events are written in the same database transaction as the change they report, so none is
+sent for a change that did not happen and none is lost when your address is down. Events and their log are kept 30
+days.
+
+**Managing your addresses** (task L38): `GET /platform/webhooks` lists them (never the secrets);
+`PATCH /platform/webhooks/:wid {url?, events?, active?}` changes one or switches it off (deliveries waiting for it are
+then marked failed; one the operator switched off, `offByOperator`, only the operator can switch on again:
+`ENDPOINT_OFF_BY_OPERATOR`); `POST /platform/webhooks/:wid/test` sends a `webhook.test` event to that address only;
+`GET /platform/webhooks/:wid/deliveries?status=&page=&pageSize=` is the delivery log, with each delivery's tries and
+the last answer; `POST /platform/webhooks/deliveries/:id/redeliver` sends a finished delivery again from its first try
+(same `webhook-id`). `POST /platform/webhooks/:wid/rotate-secret {keepOldSecretHours?}` returns a new secret once;
+the old one keeps signing beside it (two signatures in `webhook-signature`, so a receiver with either accepts the
+message) for `keepOldSecretHours`, 24 by default and at most 72, shown as `previousSecretUntil`. Send `0` when the old
+secret leaked: from then only the new one signs (`null`, decimals and strings are refused). Rotations are limited to 20
+and tests to 30 an hour. Addresses on private networks are never sent to. The operator can do the same from the console.
 
 ## Checkout slot picker (task L34, 6 Dec 2026)
 

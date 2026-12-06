@@ -40,6 +40,8 @@ export interface Shop {
   fulfilments: Record<string, string>;
   /** Store order reference to the platform order booked for it, so an order the store sends again is not booked again. */
   booked?: Record<string, string>;
+  /** Store order id to the sequence of the newest trip status written back for it, so a late older one is skipped. */
+  sequences?: Record<string, number>;
   installedAt: string;
 }
 
@@ -47,7 +49,7 @@ export interface Shop {
 export const MAX_BOOKED = 5_000;
 
 /** Adds one entry to a bounded map, dropping the oldest first. */
-export function remember(map: Record<string, string> | undefined, key: string, value: string, max = MAX_BOOKED): Record<string, string> {
+export function remember<T>(map: Record<string, T> | undefined, key: string, value: T, max = MAX_BOOKED): Record<string, T> {
   const next = { ...(map ?? {}) };
   delete next[key];
   next[key] = value;
