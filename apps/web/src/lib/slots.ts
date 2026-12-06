@@ -3,6 +3,7 @@
  * and how slots read on screen.
  */
 import { WEEKDAYS, WEEKDAY_NAMES, type Weekday } from './hubs';
+import { formatPaise, parseRupees } from './money';
 
 export interface SlotTemplate {
   id: string;
@@ -12,6 +13,8 @@ export interface SlotTemplate {
   to: string;
   capacity: number;
   cutoffMinutes: number;
+  /** The delivery fee a place adds to the order's fare (PRD SLT-5); 0 is free. */
+  feePaise: number;
   validFrom: string;
   validTo: string | null;
   /** Not yet ended. */
@@ -33,20 +36,23 @@ export interface HubSlot {
   capacity: number;
   taken: number;
   state: SlotState;
+  feePaise: number;
 }
 
 /** The slot an order is booked in. */
 export interface BookedSlot { slotId: string; date: string; from: string; to: string; startsAt: string; endsAt: string }
 
-export interface TemplateForm { weekday: Weekday; from: string; to: string; capacity: string; cutoffMinutes: string }
+export interface TemplateForm { weekday: Weekday; from: string; to: string; capacity: string; cutoffMinutes: string; fee: string }
 export type TemplateErrors = Partial<Record<keyof TemplateForm, string>>;
 
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$|^24:00$/;
 export const MAX_SLOT_CAPACITY = 10_000;
 export const MAX_CUTOFF_MINUTES = 7 * 1440;
+/** As the API caps it: Rs 2,000. */
+export const MAX_SLOT_FEE_PAISE = 2_000_00;
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
-export const blankTemplate = (): TemplateForm => ({ weekday: 'mon', from: '10:00', to: '12:00', capacity: '20', cutoffMinutes: '60' });
+export const blankTemplate = (): TemplateForm => ({ weekday: 'mon', from: '10:00', to: '12:00', capacity: '20', cutoffMinutes: '60', fee: '' });
 
 export function validateTemplate(v: TemplateForm): TemplateErrors {
   const out: TemplateErrors = {};
@@ -60,12 +66,20 @@ export function validateTemplate(v: TemplateForm): TemplateErrors {
   if (!/^\d+$/.test(capacity) || Number(capacity) < 1 || Number(capacity) > MAX_SLOT_CAPACITY) out.capacity = `Orders the slot takes: 1 to ${MAX_SLOT_CAPACITY.toLocaleString('en-IN')}`;
   const cutoff = v.cutoffMinutes.trim();
   if (!/^\d+$/.test(cutoff) || Number(cutoff) > MAX_CUTOFF_MINUTES) out.cutoffMinutes = `Minutes before the start: 0 to ${MAX_CUTOFF_MINUTES.toLocaleString('en-IN')} (a week)`;
+  const fee = feeOf(v.fee);
+  if (fee == null || fee > MAX_SLOT_FEE_PAISE) out.fee = `A fee in rupees up to ${formatPaise(MAX_SLOT_FEE_PAISE)}; empty is free`;
   return out;
 }
 
+/** The fee typed in rupees, in paise: empty is free (0); null when it is not an amount. */
+const feeOf = (input: string): number | null => (input.trim() === '' ? 0 : parseRupees(input));
+
 export function templateBody(v: TemplateForm): Record<string, unknown> {
-  return { weekday: v.weekday, from: v.from.trim(), to: v.to.trim(), capacity: Number(v.capacity.trim()), cutoffMinutes: Number(v.cutoffMinutes.trim()) };
+  return { weekday: v.weekday, from: v.from.trim(), to: v.to.trim(), capacity: Number(v.capacity.trim()), cutoffMinutes: Number(v.cutoffMinutes.trim()), feePaise: feeOf(v.fee) ?? 0 };
 }
+
+/** "Free" or "₹49.00". */
+export const feeText = (feePaise: number): string => (feePaise > 0 ? formatPaise(feePaise) : 'Free');
 
 const DAY_LABEL = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 

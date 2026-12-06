@@ -197,6 +197,32 @@ export interface Board {
   graceMinutes: number;
   items: BoardRoute[];
   totals: { routes: number; drops: number; delivered: number; failed: number; late: number };
+  /** Hub-to-hub transfers of the day (PRD HUB-5): out of the hub chosen and in to it; all of them with no hub. */
+  transfers: BoardTransfer[];
+}
+
+export interface BoardTransfer {
+  orderId: string;
+  orderNo: string;
+  status: string;
+  reportingAt: string;
+  expectedDeliveryAt: string | null;
+  weightKg: number;
+  packages: number | null;
+  /** Relative to the hub chosen; null when the board shows every hub. */
+  direction: 'IN' | 'OUT' | null;
+  from: { id: string; code: string; name: string };
+  to: { id: string; code: string; name: string };
+  trip: { id: string; tripNo: string; status: string; routeNo: string | null; stop: StopStatus; deliveredAt: string | null } | null;
+}
+
+/** Where a transfer is: not yet sent, on its way (on a route or a trip), delivered, or failed. */
+export function transferState(t: Pick<BoardTransfer, 'trip'>): { tone: 'ok' | 'warn' | 'bad' | 'muted'; text: string } {
+  if (!t.trip) return { tone: 'muted', text: 'Not yet on a route or trip' };
+  if (t.trip.stop === 'DONE') return { tone: 'ok', text: 'Delivered' };
+  if (t.trip.stop === 'FAILED') return { tone: 'bad', text: 'Not delivered' };
+  if (t.trip.stop === 'ARRIVED') return { tone: 'warn', text: 'At the receiving hub' };
+  return { tone: 'warn', text: t.trip.routeNo ? `On route ${t.trip.routeNo}` : `On trip ${t.trip.tripNo}` };
 }
 
 /** Drops finished (delivered or failed) of all. */

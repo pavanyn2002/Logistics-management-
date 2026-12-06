@@ -79,7 +79,7 @@ accounts. Each task is one run of the ship-task skill, in this order:
 | L34 | Embeddable checkout slot picker, Shopify app and WooCommerce plugin, each over the storefront API and tested against fakes. Built 6 Dec 2026: the picker (publishable key, allowed sites, served script), `apps/connectors` (Shopify app and WooCommerce webhooks over the platform API, the WordPress plugin); publishing and deployment wait | STF-3 to STF-5 | Shopify Partner account and a development store (to publish) |
 | L35 | Cash on delivery per stop, reconciled per route at the hub and remitted to the merchant; the receiver pays the fare at the drop. Built 6 Dec 2026: COD and receiver-pays on orders (console, API, sheet, connectors), door payments in cash or UPI before the proof of delivery (driver web and app), the route's cash-up, remittance statements | FLT-4, BKG-13, BKG-14 | — |
 | L36 | The receiver's day: window message, "you are next" and arrival estimate from the route, instructions, slot change by link; failed drops offered the next slot or returned; reverse pickups. Built 6 Dec 2026: the day's messages, the tracking page's window, instructions and slot choice, rebooking by link or staff up to `receiver.maxAttempts`, reverse pickups (`toHub`) | RTS-8, RTS-9, SLT-4 | — |
-| L37 | Merchant reports and slot fees; hub-to-hub transfers | FLT-5, SLT-5, HUB-5 | — |
+| L37 | Merchant reports and slot fees; hub-to-hub transfers. Built 6 Dec 2026: the delivery report (staff page and storefront API), a fee per slot as a fare line, transfers between a merchant's hubs on both hubs' boards | FLT-5, SLT-5, HUB-5 | — |
 
 Release 1's own remaining items (live provider checks, L2 for platforms, L14, publishing L12, L25 after the pilot)
 are unchanged.

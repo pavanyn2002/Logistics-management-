@@ -54,6 +54,8 @@ describe('the receiver\'s day', () => {
     expect(rebookProblem({ status: 'AT_DROP' }, order, 3)?.code).toBe('NOT_HELD');
     expect(rebookProblem({ status: 'HELD' }, { ...order, hubId: null }, 3)?.code).toBe('REBOOK_NEEDS_HUB');
     expect(rebookProblem({ status: 'HELD' }, { ...order, toHub: true }, 3)?.code).toBe('REBOOK_NEEDS_HUB');
+    // A transfer between hubs is delivered to a hub, which chooses no slot (PRD HUB-5).
+    expect(rebookProblem({ status: 'HELD' }, { ...order, transferToHubId: 'h2' }, 3)?.code).toBe('REBOOK_NEEDS_HUB');
     expect(rebookProblem({ status: 'HELD' }, { ...order, attempts: 3 }, 3)).toEqual({ code: 'ATTEMPTS_USED', message: expect.stringMatching(/3 delivery attempts/) });
   });
 });

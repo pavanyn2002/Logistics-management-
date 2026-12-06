@@ -16,6 +16,8 @@ const DAY_MS = 86_400_000;
 export const MAX_SLOT_CAPACITY = 10_000;
 /** A cut-off of up to a week before the slot starts. */
 export const MAX_CUTOFF_MINUTES = 7 * 1440;
+/** A slot's delivery fee: up to Rs 2,000 (PRD SLT-5). */
+export const MAX_SLOT_FEE_PAISE = 2_000_00;
 
 type Checked<T> = ({ ok: true } & T) | { ok: false; message: string };
 
@@ -25,6 +27,8 @@ export interface SlotTemplateInput {
   to: string;
   capacity: number;
   cutoffMinutes: number;
+  /** The delivery fee for the slot; 0 or left out is free. */
+  feePaise?: number;
 }
 
 /** A template as stored: times in minutes after local midnight. */
@@ -35,6 +39,7 @@ export interface SlotTemplateRule {
   endMin: number;
   capacity: number;
   cutoffMin: number;
+  feePaise: number;
   validFrom: Date;
   validTo: Date | null;
 }
@@ -51,6 +56,8 @@ export interface Slot {
   endsAt: Date;
   cutoffAt: Date;
   capacity: number;
+  /** The delivery fee a place in it adds to the order's fare (PRD SLT-5). */
+  feePaise: number;
 }
 
 const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
@@ -58,7 +65,7 @@ const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 
 /** "HH:MM" for minutes after midnight; 1440 is "24:00". */
 export const timeOf = (min: number): string => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
-export function validateSlotTemplate(input: SlotTemplateInput): Checked<{ weekday: Weekday; startMin: number; endMin: number; capacity: number; cutoffMin: number }> {
+export function validateSlotTemplate(input: SlotTemplateInput): Checked<{ weekday: Weekday; startMin: number; endMin: number; capacity: number; cutoffMin: number; feePaise: number }> {
   if (!(WEEKDAYS as readonly string[]).includes(input.weekday)) return { ok: false, message: `weekday is one of ${WEEKDAYS.join(', ')}` };
   if (!TIME.test(input.from) || !TIME.test(input.to)) return { ok: false, message: 'from and to are times as HH:MM (24-hour, 24:00 for midnight)' };
   const startMin = toMinutes(input.from);
@@ -70,7 +77,33 @@ export function validateSlotTemplate(input: SlotTemplateInput): Checked<{ weekda
   if (!Number.isInteger(input.cutoffMinutes) || input.cutoffMinutes < 0 || input.cutoffMinutes > MAX_CUTOFF_MINUTES) {
     return { ok: false, message: `cutoffMinutes is a whole number of minutes from 0 to ${MAX_CUTOFF_MINUTES} (a week)` };
   }
-  return { ok: true, weekday: input.weekday as Weekday, startMin, endMin, capacity: input.capacity, cutoffMin: input.cutoffMinutes };
+  const fee = slotFeeProblem(input.feePaise ?? 0);
+  if (fee) return { ok: false, message: fee };
+  return { ok: true, weekday: input.weekday as Weekday, startMin, endMin, capacity: input.capacity, cutoffMin: input.cutoffMinutes, feePaise: input.feePaise ?? 0 };
+}
+
+/** Why a slot fee is not allowed, or null: whole paise from 0 to MAX_SLOT_FEE_PAISE. */
+export function slotFeeProblem(feePaise: number): string | null {
+  return Number.isInteger(feePaise) && feePaise >= 0 && feePaise <= MAX_SLOT_FEE_PAISE ? null : `feePaise is whole paise from 0 to ${MAX_SLOT_FEE_PAISE} (Rs ${MAX_SLOT_FEE_PAISE / 100})`;
+}
+
+/**
+ * The order's fare with its slot's delivery fee added as a line of its own (PRD SLT-5). A price entered by hand has no
+ * lines: it becomes the freight line, so the lines still add up to the price. A free slot changes nothing.
+ */
+export function withSlotFee<L extends { code: string; label: string; amountPaise: number }>(
+  price: { pricePaise: number; fareLines: L[] | null },
+  feePaise: number,
+): { pricePaise: number; fareLines: (L | { code: 'FREIGHT' | 'SLOT_FEE'; label: string; amountPaise: number })[] | null } {
+  if (feePaise <= 0) return price;
+  const lines = price.fareLines ?? [{ code: 'FREIGHT' as const, label: 'Freight', amountPaise: price.pricePaise }];
+  return { pricePaise: price.pricePaise + feePaise, fareLines: [...lines, { code: 'SLOT_FEE' as const, label: 'Delivery slot fee', amountPaise: feePaise }] };
+}
+
+/** The slot fee an order was priced with: its SLOT_FEE lines, 0 when none. */
+export function paidSlotFee(fareLines: unknown): number {
+  const lines = Array.isArray(fareLines) ? (fareLines as { code?: string; amountPaise?: number }[]) : [];
+  return lines.filter((l) => l.code === 'SLOT_FEE').reduce((sum, l) => sum + (l.amountPaise ?? 0), 0);
 }
 
 /** A real calendar date as YYYY-MM-DD, or null. */
@@ -121,7 +154,7 @@ export function slotOn(template: SlotTemplateRule, date: string, holidays: reado
   return {
     slotId: slotIdOf(template.id, date), templateId: template.id, date, weekday: template.weekday as Weekday,
     from: timeOf(template.startMin), to: timeOf(template.endMin), startsAt, endsAt: localInstant(date, template.endMin),
-    cutoffAt: new Date(startsAt.getTime() - template.cutoffMin * 60_000), capacity: template.capacity,
+    cutoffAt: new Date(startsAt.getTime() - template.cutoffMin * 60_000), capacity: template.capacity, feePaise: template.feePaise,
   };
 }
 

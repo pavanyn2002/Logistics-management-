@@ -92,7 +92,7 @@ describe('embedded checkout slot picker', () => {
     expect(listed.body.hub).toEqual({ code: hub.code, name: 'Jayanagar store' });
     const slot = listed.body.slots.find((s: { date: string }) => s.date === day(2));
     expect(slot).toMatchObject({ from: '10:00', to: '12:00' });
-    expect(Object.keys(slot).sort()).toEqual(['cutoffAt', 'date', 'endsAt', 'from', 'slotId', 'startsAt', 'to']);
+    expect(Object.keys(slot).sort()).toEqual(['cutoffAt', 'date', 'endsAt', 'feePaise', 'from', 'slotId', 'startsAt', 'to']);
 
     const first = (await shop.post('/embed/holds', { key, slotId: slot.slotId }).expect(201)).body;
     expect(first).toMatchObject({ slotId: slot.slotId, holdId: expect.any(String) });

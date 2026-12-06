@@ -1,5 +1,5 @@
 import {
-  SlotTemplateRule, localDate, localInstant, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf, validateSlotTemplate, weekdayOf,
+  SlotTemplateRule, localDate, slotFeeProblem, withSlotFee, localInstant, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf, validateSlotTemplate, weekdayOf,
 } from './slots';
 
 const T1 = '11111111-1111-4111-8111-111111111111';
@@ -7,13 +7,40 @@ const T2 = '22222222-2222-4222-8222-222222222222';
 
 /** Tuesday 10:00–12:00, 20 orders, booked up to 90 minutes before. */
 const template = (over: Partial<SlotTemplateRule> = {}): SlotTemplateRule => ({
-  id: T1, weekday: 'tue', startMin: 600, endMin: 720, capacity: 20, cutoffMin: 90, validFrom: new Date('2026-01-01T00:00:00Z'), validTo: null, ...over,
+  id: T1, weekday: 'tue', startMin: 600, endMin: 720, capacity: 20, cutoffMin: 90, feePaise: 0, validFrom: new Date('2026-01-01T00:00:00Z'), validTo: null, ...over,
+});
+
+describe('slot fees (PRD SLT-5)', () => {
+  it('takes a fee of whole paise up to the cap, free by default', () => {
+    const base = { weekday: 'fri', from: '18:00', to: '20:00', capacity: 10, cutoffMinutes: 60 };
+    expect(validateSlotTemplate({ ...base, feePaise: 49_00 })).toMatchObject({ ok: true, feePaise: 49_00 });
+    expect(validateSlotTemplate({ ...base, feePaise: 2_000_00 })).toMatchObject({ ok: true, feePaise: 2_000_00 });
+    expect(validateSlotTemplate({ ...base, feePaise: 2_000_01 }).ok).toBe(false);
+    expect(validateSlotTemplate({ ...base, feePaise: -1 }).ok).toBe(false);
+    expect(validateSlotTemplate({ ...base, feePaise: 10.5 }).ok).toBe(false);
+    expect(slotFeeProblem(0)).toBeNull();
+    expect(slotOn(template({ feePaise: 30_00 }), '2026-12-08', [])?.feePaise).toBe(30_00);
+  });
+
+  it('adds the fee as a line of its own, keeping the lines equal to the price', () => {
+    const priced = { pricePaise: 150_00, fareLines: [{ code: 'BASE', label: 'Base fare', amountPaise: 150_00 }] };
+    expect(withSlotFee(priced, 0)).toBe(priced);
+    expect(withSlotFee(priced, 25_00)).toEqual({
+      pricePaise: 175_00,
+      fareLines: [{ code: 'BASE', label: 'Base fare', amountPaise: 150_00 }, { code: 'SLOT_FEE', label: 'Delivery slot fee', amountPaise: 25_00 }],
+    });
+    // A price entered by hand has no lines: it becomes the freight line.
+    expect(withSlotFee({ pricePaise: 300_00, fareLines: null }, 40_00)).toEqual({
+      pricePaise: 340_00,
+      fareLines: [{ code: 'FREIGHT', label: 'Freight', amountPaise: 300_00 }, { code: 'SLOT_FEE', label: 'Delivery slot fee', amountPaise: 40_00 }],
+    });
+  });
 });
 
 describe('slot templates', () => {
   it('reads a weekday, a window, a capacity and a cut-off', () => {
     expect(validateSlotTemplate({ weekday: 'tue', from: '10:00', to: '12:00', capacity: 20, cutoffMinutes: 90 }))
-      .toEqual({ ok: true, weekday: 'tue', startMin: 600, endMin: 720, capacity: 20, cutoffMin: 90 });
+      .toEqual({ ok: true, weekday: 'tue', startMin: 600, endMin: 720, capacity: 20, cutoffMin: 90, feePaise: 0 });
     expect(validateSlotTemplate({ weekday: 'sun', from: '22:00', to: '24:00', capacity: 1, cutoffMinutes: 0 })).toMatchObject({ ok: true, endMin: 1440 });
   });
 
@@ -60,7 +87,7 @@ describe('which slots a template offers', () => {
   it('offers the slot on its weekday, with its start, end and cut-off', () => {
     expect(slotOn(template(), '2026-12-08', [])).toEqual({
       slotId: `${T1}@2026-12-08`, templateId: T1, date: '2026-12-08', weekday: 'tue', from: '10:00', to: '12:00',
-      startsAt: new Date('2026-12-08T04:30:00Z'), endsAt: new Date('2026-12-08T06:30:00Z'), cutoffAt: new Date('2026-12-08T03:00:00Z'), capacity: 20,
+      startsAt: new Date('2026-12-08T04:30:00Z'), endsAt: new Date('2026-12-08T06:30:00Z'), cutoffAt: new Date('2026-12-08T03:00:00Z'), capacity: 20, feePaise: 0,
     });
   });
 

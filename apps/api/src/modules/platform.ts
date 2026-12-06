@@ -94,6 +94,7 @@ const PLATFORM_ORDER_SELECT = {
   externalRequestHash: true, createdAt: true, updatedAt: true, codPaise: true, fareAtDrop: true, toHub: true, attempts: true,
   codCollection: { select: { amountPaise: true, mode: true, collectedAt: true, remittance: { select: { remittanceNo: true, status: true } } } },
   hub: { select: { code: true } },
+  transferToHub: { select: { code: true } },
   slotBookings: CURRENT_SLOT,
   trips: {
     select: { tripNo: true, status: true, trackingToken: true, trackingExpiresAt: true, lrNumber: true, pickupCode: { select: { code: true } } },
@@ -145,6 +146,8 @@ export interface PlatformOrderView {
   codPaise: number;
   fareAtDrop: boolean;
   toHub: boolean;
+  /** A hub-to-hub transfer (PRD HUB-5): the code of the hub it is delivered to. */
+  transferToHubCode: string | null;
   attempts: number;
   cod: { amountPaise: number; mode: string; collectedAt: Date; remittanceNo: string | null } | null;
   createdAt: Date;
@@ -173,7 +176,7 @@ export function toPlatformOrder(o: PlatformOrderRow, publicBaseUrl: string, now 
           pickupCode: t.pickupCode && (t.status === 'ASSIGNED' || t.status === 'AT_PICKUP') ? t.pickupCode.code : null,
         }
       : null,
-    codPaise: o.codPaise, fareAtDrop: o.fareAtDrop, toHub: o.toHub, attempts: o.attempts,
+    codPaise: o.codPaise, fareAtDrop: o.fareAtDrop, toHub: o.toHub, transferToHubCode: o.transferToHub?.code ?? null, attempts: o.attempts,
     cod: o.codCollection
       ? {
           amountPaise: o.codCollection.amountPaise, mode: o.codCollection.mode, collectedAt: o.codCollection.collectedAt,

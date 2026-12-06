@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { fmtDateTime, fmtTime, toDateInput } from '../lib/format';
 import type { Hub } from '../lib/hubs';
 import { can } from '../lib/perm';
-import { ETA_FROM_TEXT, progressOf, punctuality, type Board } from '../lib/route-plan';
+import { ETA_FROM_TEXT, progressOf, punctuality, transferState, type Board, type BoardTransfer } from '../lib/route-plan';
 import { ROUTE_STATUS_TEXT, STOP_KIND_TEXT } from '../lib/routes';
 import type { Page } from '../lib/types';
 import { Badge, Info, PageHeader, QueryView, SelectField, Table, TextField } from '../ui';
@@ -44,7 +44,8 @@ export function RouteBoard() {
           <SelectField label="Hub" placeholder="All hubs" options={(hubs.data?.items ?? []).map((h) => ({ value: h.id, label: `${h.code} · ${h.name}` }))} value={hubId} onChange={(e) => set('hubId', e.target.value)} />
           <TextField label="Day" type="date" value={date} onChange={(e) => set('date', e.target.value)} />
         </div>
-        <QueryView query={board} empty="No routes for this day.">
+        {/* No "empty" here: a day with no routes may still have transfers between hubs to show. */}
+        <QueryView query={board}>
           {(b) => (
             <>
               <div className="info-grid" data-testid="board-totals">
@@ -121,10 +122,56 @@ export function RouteBoard() {
                   </tbody>
                 </Table>
               )}
+              <Transfers items={b.transfers ?? []} hubChosen={!!hubId} />
             </>
           )}
         </QueryView>
       </div>
+    </>
+  );
+}
+
+/** The day's hub-to-hub transfers (PRD HUB-5): both hubs see them, the sender as going out and the receiver as coming in. */
+function Transfers({ items, hubChosen }: { items: BoardTransfer[]; hubChosen: boolean }) {
+  if (items.length === 0) return null;
+  return (
+    <>
+      <h3>Transfers between hubs</h3>
+      <Table>
+        <thead>
+          <tr>
+            <th>Order</th>
+            {hubChosen && <th>Way</th>}
+            <th>From</th>
+            <th>To</th>
+            <th>Goods</th>
+            <th>Where it is</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((t) => {
+            const where = transferState(t);
+            return (
+              <tr key={t.orderId} data-testid="board-transfer">
+                <td className="mono">
+                  <Link to={`/orders/${t.orderId}`}>{t.orderNo}</Link>
+                  <div className="muted small">{fmtTime(t.reportingAt)}</div>
+                </td>
+                {hubChosen && <td>{t.direction === 'IN' ? 'Coming in' : 'Going out'}</td>}
+                <td>{t.from.code}</td>
+                <td>{t.to.code}</td>
+                <td className="small">
+                  {t.weightKg.toLocaleString('en-IN')} kg{t.packages ? `, ${t.packages} parcel${t.packages === 1 ? '' : 's'}` : ''}
+                </td>
+                <td>
+                  <span className={`badge badge-${TONE_BADGE[where.tone]}`}>{where.text}</span>
+                  {t.trip?.deliveredAt && <div className="muted small">{fmtDateTime(t.trip.deliveredAt)}</div>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </Table>
     </>
   );
 }

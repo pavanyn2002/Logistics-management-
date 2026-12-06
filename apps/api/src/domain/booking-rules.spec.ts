@@ -80,6 +80,8 @@ describe('booking rules', () => {
     it('takes the booking\'s own lines off the price', () => {
       expect(fareOnlyPaise(900_00, lines)).toBe(350_00);
       expect(fareOnlyPaise(0, [{ code: 'BASE', amountPaise: 300_00 }, { code: 'CANCELLATION_CREDIT', amountPaise: -300_00 }])).toBe(300_00);
+      // The slot's delivery fee is the merchant's charge for the window: the driver's earning leaves it out (PRD SLT-5).
+      expect(fareOnlyPaise(375_00, [{ code: 'BASE', amountPaise: 350_00 }, { code: 'SLOT_FEE', amountPaise: 25_00 }])).toBe(350_00);
       expect(fareOnlyPaise(300_00, null)).toBe(300_00);
       expect(fareOnlyPaise(300_00, 'not lines')).toBe(300_00);
     });

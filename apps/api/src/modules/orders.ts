@@ -12,6 +12,7 @@ import { PINCODE } from '../domain/service-area';
 import { estimateRoadKm, financialYear, seriesNumber } from '../domain/eway';
 import { lanePricePaise } from '../domain/money';
 import { codAmountProblem } from '../domain/cod';
+import { withSlotFee } from '../domain/slots';
 import { CitiesService } from './cities';
 import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
 import { CURRENT_SLOT, SLOT_ID, SLOT_ID_MESSAGE, SlotsService, bookedSlotView } from './slots';
@@ -41,6 +42,9 @@ class LaneRateQuery {
 /** The pickup comes from the hub when the order names one; otherwise the address is required. A null hub code is no hub. */
 export const NO_HUB = (o: { hubCode?: string | null }) => o.hubCode == null;
 
+/** The drop comes from the receiving hub on a hub-to-hub transfer (PRD HUB-5); otherwise the address is required. */
+export const NO_DROP_HUB = (o: { transferToHubCode?: string | null }) => o.transferToHubCode == null;
+
 /** Refuses a pickup sent with a hub code: the pickup of an order or quote from a hub is the hub, so the two cannot disagree. */
 export function hubOrPickup(pickupFields: readonly unknown[]): void {
   if (pickupFields.some((v) => v !== undefined)) {
@@ -63,10 +67,10 @@ export class OrderFieldsDto {
   @IsOptional() @Matches(PINCODE, { message: 'pickupPincode must be a six-digit PIN code' }) pickupPincode?: string;
   @IsOptional() @IsLatitude() pickupLat?: number;
   @IsOptional() @IsLongitude() pickupLng?: number;
-  @IsString() @MinLength(2) @MaxLength(160) dropName: string;
-  @IsString() @MinLength(2) @MaxLength(300) dropAddress: string;
-  @IsString() @MinLength(2) @MaxLength(80) dropCity: string;
-  @Matches(STATE) dropState: string;
+  @ValidateIf(NO_DROP_HUB) @IsString() @MinLength(2) @MaxLength(160) dropName: string;
+  @ValidateIf(NO_DROP_HUB) @IsString() @MinLength(2) @MaxLength(300) dropAddress: string;
+  @ValidateIf(NO_DROP_HUB) @IsString() @MinLength(2) @MaxLength(80) dropCity: string;
+  @ValidateIf(NO_DROP_HUB) @Matches(STATE) dropState: string;
   @IsOptional() @Matches(PINCODE, { message: 'dropPincode must be a six-digit PIN code' }) dropPincode?: string;
   @IsOptional() @IsLatitude() dropLat?: number;
   @IsOptional() @IsLongitude() dropLng?: number;
@@ -99,6 +103,12 @@ export class OrderFieldsDto {
    * exchange) and brought to the hub; the slot is when they are collected. Nothing is taken at the door.
    */
   @IsOptional() @IsBoolean() toHub?: boolean;
+  /**
+   * A hub-to-hub transfer (PRD HUB-5): with hubCode, the goods go from that hub to this other hub of the same customer
+   * (stock replenishment). The drop is taken from the receiving hub, and its proof-of-delivery code goes to the hub's
+   * contact phone. No slot, and nothing is taken at the door.
+   */
+  @IsOptional() @Matches(HUB_CODE, { message: HUB_CODE_MESSAGE }) transferToHubCode?: string | null;
 }
 
 class CreateOrderDto extends OrderFieldsDto {
@@ -155,7 +165,7 @@ export class OrdersService {
   }
 
   async create(input: NewOrderInput, source: OrderSource) {
-    const { dto, hubId } = await this.withHub(input);
+    const { dto, hubId, transferToHubId = null } = await this.withHub(input);
     const serviceType = dto.serviceType ?? ServiceType.INTERCITY_FTL;
     const settings = await this.settings.get();
     const refusal = orderIntakeRefusal(settings, source.channel, serviceType);
@@ -191,7 +201,8 @@ export class OrdersService {
     const place = await this.sameCity(dto, serviceType);
     // The customer's address: where a hub's order is delivered, or where a reverse pickup is collected.
     const away = dto.toHub ? { pincode: dto.pickupPincode, lat: dto.pickupLat, lng: dto.pickupLng } : { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng };
-    if (hubId && place.cityId && !(await this.hubs.serves(hubId, away))) {
+    // A transfer goes to another of the customer's hubs, not to an address in the sending hub's area.
+    if (hubId && !transferToHubId && place.cityId && !(await this.hubs.serves(hubId, away))) {
       throw new DomainError('HUB_DOES_NOT_SERVE', `The hub "${dto.hubCode}" does not serve this address: choose a hub that serves it (GET hubs/lookup)`);
     }
     const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
@@ -220,6 +231,8 @@ export class OrdersService {
       const p = outcome.priced;
       price = { pricePaise: p.totalPaise, pricing: p.pricing, fareLines: p.lines, fareRuleId: p.fareRuleId };
     }
+    // The slot's delivery fee, as a fare line of its own (PRD SLT-5); fixed now, kept if the order later moves.
+    if (slot) price = { ...price, ...withSlotFee(price, slot.feePaise) } as typeof price;
     if (price.pricePaise > MAX_PAISE) throw new DomainError('PRICE_TOO_LARGE', 'Computed price is out of range');
     const pricePaise = price.pricePaise;
     const { paymentMode, codPaise } = this.doorTerms(dto, settings.cash.codMaxPaise);
@@ -238,7 +251,7 @@ export class OrdersService {
           isHazmat: dto.isHazmat ?? false, isOdc: dto.isOdc ?? false, vehicleType: dto.vehicleType,
           reportingAt, expectedDeliveryAt, distanceKm, pricePaise, notes: dto.notes,
           pricing: price.pricing, fareLines: (price.fareLines ?? undefined) as Prisma.InputJsonValue | undefined, fareRuleId: price.fareRuleId,
-          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode, codPaise, fareAtDrop: dto.fareAtDrop === true, toHub: dto.toHub === true,
+          quoteId: dto.quoteId, helpers, taxMode: taxModeFor(settings, serviceType, !!customer.gstin), ownGoods: customer.ownStore, paymentMode, codPaise, fareAtDrop: dto.fareAtDrop === true, toHub: dto.toHub === true, transferToHubId,
           channel: source.channel, serviceType, cityId: place.cityId, hubId, apiClientId: source.apiClientId, externalRef: source.externalRef,
           externalRequestHash: source.externalRequestHash, createdById: source.createdById,
         },
@@ -259,6 +272,9 @@ export class OrdersService {
     const codPaise = dto.codPaise ?? 0;
     if (dto.toHub && (codPaise > 0 || dto.fareAtDrop)) {
       throw new DomainError('REVERSE_PICKUP_NO_DOOR_PAYMENT', 'Nothing is taken at the door of a reverse pickup: leave out codPaise and fareAtDrop', 400);
+    }
+    if (dto.transferToHubCode != null && (codPaise > 0 || dto.fareAtDrop)) {
+      throw new DomainError('TRANSFER_NO_DOOR_PAYMENT', 'Nothing is taken at the receiving hub of a transfer: leave out codPaise and fareAtDrop', 400);
     }
     const problem = codAmountProblem(codPaise, codMaxPaise);
     if (problem) throw new DomainError('COD_TOO_LARGE', problem);
@@ -284,14 +300,16 @@ export class OrdersService {
    * An order that names a hub ships from it: its pickup is the hub's, never also an address sent with it, so the two
    * cannot disagree. Returns a new input; the one given is not changed.
    */
-  private async withHub(dto: NewOrderInput): Promise<{ dto: NewOrderInput; hubId: string | null }> {
+  private async withHub(dto: NewOrderInput): Promise<{ dto: NewOrderInput; hubId: string | null; transferToHubId?: string }> {
     if (dto.hubCode == null) {
       if (dto.toHub) throw new DomainError('REVERSE_PICKUP_NEEDS_HUB', 'A reverse pickup is brought to a hub: send hubCode', 400);
+      if (dto.transferToHubCode != null) throw new DomainError('TRANSFER_NEEDS_HUB', 'A transfer goes from one of your hubs: send hubCode with transferToHubCode', 400);
       return { dto, hubId: null };
     }
     hubOrPickup([dto.pickupName, dto.pickupAddress, dto.pickupCity, dto.pickupState, dto.pickupPincode, dto.pickupLat, dto.pickupLng]);
     const hub = await this.hubs.forOrder(dto.customerId, dto.hubCode, dto.vehicleType);
     const atHub = { name: hub.name, address: hub.addressLine, city: hub.city.name, state: hub.city.stateCode, pincode: hub.pincode, lat: hub.lat, lng: hub.lng };
+    if (dto.transferToHubCode != null) return this.asTransfer(dto, hub.id, atHub);
     if (dto.toHub) {
       // A reverse pickup (L36): collected at the address sent, delivered to the hub.
       return {
@@ -308,6 +326,28 @@ export class OrdersService {
       dto: {
         ...dto, pickupName: atHub.name, pickupAddress: atHub.address, pickupCity: atHub.city, pickupState: atHub.state,
         pickupPincode: atHub.pincode, pickupLat: atHub.lat, pickupLng: atHub.lng,
+      },
+    };
+  }
+
+  /** A hub-to-hub transfer (PRD HUB-5): from the hub to another active hub of the same customer, dropped at that hub. */
+  private async asTransfer(dto: NewOrderInput, hubId: string, atHub: { name: string; address: string; city: string; state: string; pincode: string; lat: number; lng: number }) {
+    if (dto.toHub) throw new DomainError('TRANSFER_OR_RETURN', 'An order is a transfer to another hub or a reverse pickup, not both', 400);
+    if (dto.slotId != null) throw new DomainError('TRANSFER_NO_SLOT', 'A transfer between hubs has no delivery slot: leave out slotId', 400);
+    if ([dto.dropName, dto.dropAddress, dto.dropCity, dto.dropState, dto.dropPincode, dto.dropLat, dto.dropLng].some((v) => v !== undefined)) {
+      throw new DomainError('TRANSFER_OR_DROP', 'Send transferToHubCode or a drop address, not both: a transfer is dropped at the receiving hub', 400);
+    }
+    // The receiving hub unloads it: the vehicle must be one it takes.
+    const to = await this.hubs.forOrder(dto.customerId, dto.transferToHubCode!, dto.vehicleType);
+    if (to.id === hubId) throw new DomainError('SAME_HUB', 'A transfer goes to another hub: the two hub codes are the same', 400);
+    return {
+      hubId, transferToHubId: to.id,
+      dto: {
+        ...dto, pickupName: atHub.name, pickupAddress: atHub.address, pickupCity: atHub.city, pickupState: atHub.state,
+        pickupPincode: atHub.pincode, pickupLat: atHub.lat, pickupLng: atHub.lng,
+        dropName: to.name, dropAddress: to.addressLine, dropCity: to.city.name, dropState: to.city.stateCode, dropPincode: to.pincode, dropLat: to.lat, dropLng: to.lng,
+        // The receiving hub signs for the goods: its proof-of-delivery code goes to its contact phone.
+        consigneePhone: dto.consigneePhone ?? to.contactPhone ?? undefined,
       },
     };
   }

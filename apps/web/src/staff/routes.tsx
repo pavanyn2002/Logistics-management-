@@ -24,6 +24,7 @@ import { DeliveryCost, Shifts } from './Fleet';
 import { Hubs } from './Hubs';
 import { RouteDetail, RoutesList } from './DeliveryRoutes';
 import { RouteBoard } from './RouteBoard';
+import { DeliveryReport } from './DeliveryReport';
 import { RoutePlanner } from './RoutePlanner';
 import { Invoices, Ledger, Settlements, TrialBalance } from './Finance';
 import { GigReport } from './GigReport';
@@ -83,6 +84,7 @@ export default function StaffApp() {
         <Route path="routes/:id" element={<RouteDetail />} />
         <Route path="shifts" element={<Shifts />} />
         <Route path="reports/delivery-cost" element={<Guard needs="cost.manage"><DeliveryCost /></Guard>} />
+        <Route path="reports/deliveries" element={<Guard needs="report.deliveries"><DeliveryReport /></Guard>} />
         <Route path="trips" element={<TripsList />} />
         <Route path="trips/:id" element={<TripDetail />} />
         <Route path="parties" element={<PartiesList />} />

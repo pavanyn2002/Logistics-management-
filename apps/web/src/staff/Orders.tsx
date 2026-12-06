@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { RE, STATE_OPTIONS, compact, fmtDateTime, intError, label, localInputToIso, phoneError, textError, toLocalInput } from '../lib/format';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
 import type { Hub } from '../lib/hubs';
-import { type HubSlot, slotLabel } from '../lib/slots';
+import { type HubSlot, feeText, slotLabel } from '../lib/slots';
 import { can } from '../lib/perm';
 import type { Order, OrderListItem, Page, Quote, VehicleType } from '../lib/types';
 import {
@@ -112,6 +112,8 @@ interface OrderForm {
   hubCode: string;
   /** A delivery slot of that hub (PRD SLT-3); empty: none. */
   slotId: string;
+  /** Another of the customer's hubs the goods go to (a transfer, PRD HUB-5); its drop is then the hub's. Empty: an address. */
+  transferTo: string;
   pickupName: string;
   pickupAddress: string;
   pickupCity: string;
@@ -146,7 +148,7 @@ function initialOrder(): OrderForm {
   const tomorrow = new Date(Date.now() + 24 * 3_600_000);
   tomorrow.setMinutes(0, 0, 0);
   return {
-    customer: null, hubCode: '', slotId: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
+    customer: null, hubCode: '', slotId: '', transferTo: '', pickupName: '', pickupAddress: '', pickupCity: '', pickupState: '', dropName: '', dropAddress: '', dropCity: '', dropState: '',
     pickupLat: '', pickupLng: '', dropLat: '', dropLng: '',
     consigneePhone: '', material: '', weightKg: '', packages: '', volumeL: '', declaredValue: '', isHazmat: false, isOdc: false, vehicleType: '',
     reportingAt: toLocalInput(tomorrow), expectedDeliveryAt: '', distanceKm: '', price: '', cod: '', receiverPays: false, notes: '',
@@ -192,20 +194,21 @@ export function OrderNew() {
     const reporting = localInputToIso(v.reportingAt);
     const expected = localInputToIso(v.expectedDeliveryAt);
     const fromAddress = !v.hubCode;
+    const toAddress = !(v.hubCode && v.transferTo);
     return errs<OrderForm>({
       customer: !v.customer && 'Choose a customer',
       pickupName: fromAddress && textError(v.pickupName, 2, 160),
       pickupAddress: fromAddress && textError(v.pickupAddress, 2, 300),
       pickupCity: fromAddress && textError(v.pickupCity, 2, 80),
       pickupState: fromAddress && !RE.state.test(v.pickupState) && 'Choose the pickup state',
-      dropName: textError(v.dropName, 2, 160),
-      dropAddress: textError(v.dropAddress, 2, 300),
-      dropCity: textError(v.dropCity, 2, 80),
-      dropState: !RE.state.test(v.dropState) && 'Choose the drop state',
+      dropName: toAddress && textError(v.dropName, 2, 160),
+      dropAddress: toAddress && textError(v.dropAddress, 2, 300),
+      dropCity: toAddress && textError(v.dropCity, 2, 80),
+      dropState: toAddress && !RE.state.test(v.dropState) && 'Choose the drop state',
       pickupLat: fromAddress && coordError(v.pickupLat, v.pickupLng, 90),
       pickupLng: fromAddress && coordError(v.pickupLng, v.pickupLat, 180),
-      dropLat: coordError(v.dropLat, v.dropLng, 90),
-      dropLng: coordError(v.dropLng, v.dropLat, 180),
+      dropLat: toAddress && coordError(v.dropLat, v.dropLng, 90),
+      dropLng: toAddress && coordError(v.dropLng, v.dropLat, 180),
       consigneePhone: phoneError(v.consigneePhone, false),
       material: textError(v.material, 2, 160),
       weightKg: intError(v.weightKg, 1, 80000) ?? (type && weight > type.payloadKg ? `A ${type.name} carries at most ${type.payloadKg.toLocaleString('en-IN')} kg` : undefined),
@@ -217,13 +220,14 @@ export function OrderNew() {
       expectedDeliveryAt: v.expectedDeliveryAt && (!expected ? 'Enter a valid date and time' : reporting && expected <= reporting ? 'Must be after the reporting time' : undefined),
       distanceKm: intError(v.distanceKm, 1, 6000, false),
       price: rupeesError(v.price, { required: false }) ?? undefined,
-      cod: rupeesError(v.cod, { required: false }) ?? undefined,
+      cod: (!toAddress && v.cod.trim() ? 'Nothing is taken at the receiving hub of a transfer' : undefined) ?? rupeesError(v.cod, { required: false }) ?? undefined,
       notes: textError(v.notes, 0, 500, false),
     });
   });
   const v = form.values;
   const hubs = useCustomerHubs(v.customer?.id);
   const hub = (hubs.data?.items ?? []).find((h) => h.code === v.hubCode) ?? null;
+  const toHub = hub ? ((hubs.data?.items ?? []).find((h) => h.code === v.transferTo && h.code !== hub.code) ?? null) : null;
   const slots = useOpenSlots(hub?.id);
   // Only slots that end after the pickup: the API refuses the others.
   const reportingIso = localInputToIso(v.reportingAt);
@@ -231,7 +235,7 @@ export function OrderNew() {
 
   // Live price from the customer's rate card once the lane is known.
   const lane = useDebounced(
-    { customerId: v.customer?.id ?? '', originCity: hub ? hub.city.name : v.pickupCity.trim(), destCity: v.dropCity.trim(), vehicleType: v.vehicleType, weightKg: /^\d+$/.test(v.weightKg) ? Number(v.weightKg) : 0, distanceKm: /^\d+$/.test(v.distanceKm) ? Number(v.distanceKm) : 0 },
+    { customerId: v.customer?.id ?? '', originCity: hub ? hub.city.name : v.pickupCity.trim(), destCity: toHub ? toHub.city.name : v.dropCity.trim(), vehicleType: v.vehicleType, weightKg: /^\d+$/.test(v.weightKg) ? Number(v.weightKg) : 0, distanceKm: /^\d+$/.test(v.distanceKm) ? Number(v.distanceKm) : 0 },
     400,
   );
   const laneReady = !!lane.customerId && lane.originCity.length >= 2 && lane.destCity.length >= 2 && !!lane.vehicleType && lane.weightKg >= 1;
@@ -250,15 +254,22 @@ export function OrderNew() {
           customerId: f.customer?.id,
           // From a hub the API takes the pickup from the hub and refuses an address sent with it.
           ...(f.hubCode
-            ? { hubCode: f.hubCode, slotId: slotChoices.some((s) => s.slotId === f.slotId) ? f.slotId : undefined }
+            ? toHub
+              ? { hubCode: f.hubCode, transferToHubCode: toHub.code }
+              : { hubCode: f.hubCode, slotId: slotChoices.some((s) => s.slotId === f.slotId) ? f.slotId : undefined }
             : {
                 pickupName: f.pickupName.trim(), pickupAddress: f.pickupAddress.trim(), pickupCity: f.pickupCity.trim(), pickupState: f.pickupState,
                 pickupLat: f.pickupLat.trim() ? Number(f.pickupLat) : undefined,
                 pickupLng: f.pickupLng.trim() ? Number(f.pickupLng) : undefined,
               }),
-          dropName: f.dropName.trim(), dropAddress: f.dropAddress.trim(), dropCity: f.dropCity.trim(), dropState: f.dropState,
-          dropLat: f.dropLat.trim() ? Number(f.dropLat) : undefined,
-          dropLng: f.dropLng.trim() ? Number(f.dropLng) : undefined,
+          // A transfer's drop is the receiving hub: the API takes it from the hub and refuses an address sent with it.
+          ...(toHub
+            ? {}
+            : {
+                dropName: f.dropName.trim(), dropAddress: f.dropAddress.trim(), dropCity: f.dropCity.trim(), dropState: f.dropState,
+                dropLat: f.dropLat.trim() ? Number(f.dropLat) : undefined,
+                dropLng: f.dropLng.trim() ? Number(f.dropLng) : undefined,
+              }),
           consigneePhone: f.consigneePhone.trim(),
           material: f.material.trim(),
           weightKg: Number(f.weightKg),
@@ -272,7 +283,7 @@ export function OrderNew() {
           distanceKm: f.distanceKm ? Number(f.distanceKm) : undefined,
           pricePaise: f.price.trim() ? (parseRupees(f.price) ?? undefined) : undefined,
           codPaise: f.cod.trim() ? (parseRupees(f.cod) ?? undefined) : undefined,
-          fareAtDrop: f.receiverPays || undefined,
+          fareAtDrop: (!toHub && f.receiverPays) || undefined,
           notes: f.notes.trim(),
         }),
       ),
@@ -304,8 +315,23 @@ export function OrderNew() {
               onChange={(e) => {
                 form.set('hubCode', e.target.value);
                 form.set('slotId', '');
+                form.set('transferTo', '');
               }}
               hint="Choose one of the customer's stores or warehouses: the pickup is taken from it."
+            />
+          )}
+          {hub && (hubs.data?.items.length ?? 0) > 1 && (
+            <SelectField
+              label="Deliver to"
+              options={(hubs.data?.items ?? []).filter((h) => h.code !== hub.code).map((h) => ({ value: h.code, label: `${h.name} (${h.code}), ${h.city.name}` }))}
+              placeholder="An address, entered below"
+              value={toHub ? v.transferTo : ''}
+              onChange={(e) => {
+                form.set('transferTo', e.target.value);
+                form.set('slotId', '');
+              }}
+              hint="A transfer between the customer's hubs (stock replenishment): the drop is the other hub, and its contact phone gets the delivery code."
+              data-testid="order-transfer-to"
             />
           )}
           <ErrorBanner error={hubs.error} />
@@ -320,14 +346,14 @@ export function OrderNew() {
                   </Notice>
                 </div>
                 <TextField label="Reporting time" required type="datetime-local" value={v.reportingAt} onChange={(e) => form.set('reportingAt', e.target.value)} error={form.errors.reportingAt} />
-                {slotChoices.length > 0 && (
+                {!toHub && slotChoices.length > 0 && (
                   <SelectField
                     label="Delivery slot"
-                    options={slotChoices.map((s) => ({ value: s.slotId, label: `${slotLabel(s)} (${s.capacity - s.taken} free)` }))}
+                    options={slotChoices.map((s) => ({ value: s.slotId, label: `${slotLabel(s)} (${s.capacity - s.taken} free${s.feePaise > 0 ? `, fee ${feeText(s.feePaise)}` : ''})` }))}
                     placeholder="No slot"
                     value={slotChoices.some((s) => s.slotId === v.slotId) ? v.slotId : ''}
                     onChange={(e) => form.set('slotId', e.target.value)}
-                    hint="The window the customer chose; the order is expected by its end. Full slots and slots past their cut-off are not listed."
+                    hint="The window the customer chose; the order is expected by its end, and a slot's fee is added to the price as its own line. Full slots and slots past their cut-off are not listed."
                   />
                 )}
                 <ErrorBanner error={slots.error} />
@@ -347,6 +373,17 @@ export function OrderNew() {
             )}
           </Card>
           <Card title="Drop">
+            {toHub ? (
+              <div className="form-grid">
+                <div className="span-2">
+                  <Notice tone="info">
+                    Transfer to <strong>{toHub.name}</strong> ({toHub.code}): {toHub.addressLine}, {toHub.city.name} {toHub.pincode}
+                  </Notice>
+                </div>
+                <TextField label="Expected delivery" type="datetime-local" value={v.expectedDeliveryAt} onChange={(e) => form.set('expectedDeliveryAt', e.target.value)} error={form.errors.expectedDeliveryAt} />
+                <TextField label="Distance (km)" inputMode="numeric" value={v.distanceKm} onChange={(e) => form.set('distanceKm', e.target.value)} error={form.errors.distanceKm} hint="Estimated from the two hubs if left blank." />
+              </div>
+            ) : (
             <div className="form-grid">
               <TextField label="Drop name" required value={v.dropName} onChange={(e) => form.set('dropName', e.target.value)} error={form.errors.dropName} maxLength={160} placeholder="Consignee" />
               <TextField label="Drop city" required value={v.dropCity} onChange={(e) => form.set('dropCity', e.target.value)} error={form.errors.dropCity} maxLength={80} />
@@ -360,6 +397,7 @@ export function OrderNew() {
               <TextField label="Drop latitude" inputMode="decimal" value={v.dropLat} onChange={(e) => form.set('dropLat', e.target.value)} error={form.errors.dropLat} />
               <TextField label="Drop longitude" inputMode="decimal" value={v.dropLng} onChange={(e) => form.set('dropLng', e.target.value)} error={form.errors.dropLng} />
             </div>
+            )}
           </Card>
         </div>
         <Card title="Load">

@@ -421,6 +421,8 @@ model Hub {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   orders        Order[]
+  /// Transfers delivered to this hub from another (PRD HUB-5).
+  transfersIn   Order[]        @relation("HubTransfersIn")
   slotTemplates SlotTemplate[]
   routes        Route[]
   drivers       Party[]        @relation("HubDrivers")
@@ -445,6 +447,8 @@ model SlotTemplate {
   capacity    Int
   /// Minutes before the start after which the slot is no longer offered or changed by storefronts.
   cutoffMin   Int
+  /// The delivery fee for a place in this slot (PRD SLT-5), added to the order's fare as a line when it is booked; 0 is free.
+  feePaise    Int           @default(0)
   validFrom   DateTime
   validTo     DateTime?
   createdById String
@@ -731,6 +735,9 @@ model Order {
   /// The hub the order ships from (PRD HUB-4); its pickup was copied from the hub when the order was created.
   hubId               String?
   hub                 Hub?                @relation(fields: [hubId], references: [id])
+  /// A hub-to-hub transfer (PRD HUB-5): the hub of the same owner it is delivered to; its drop was copied from that hub.
+  transferToHubId     String?
+  transferToHub       Hub?                @relation("HubTransfersIn", fields: [transferToHubId], references: [id])
   /// The route it is on (PRD RTS-1): set while it is a stop of a planned or assigned route, so nothing else assigns it.
   routeId             String?
   route               Route?              @relation(fields: [routeId], references: [id])
@@ -768,6 +775,7 @@ model Order {
   @@index([apiClientId, createdAt])
   @@index([cityId, createdAt])
   @@index([hubId, createdAt])
+  @@index([transferToHubId, status])
   @@index([routeId])
 }
 

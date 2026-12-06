@@ -184,7 +184,8 @@ export const SLOT_PICKER_JS = String.raw`/* Delivery slot picker (logistics plat
       b.className = 'slot';
       b.setAttribute('part', 'slot');
       b.setAttribute('data-slot-id', s.slotId);
-      b.textContent = s.from + ' – ' + s.to;
+      // The slot's delivery fee, shown before the shopper chooses (PRD SLT-5).
+      b.textContent = s.from + ' – ' + s.to + (s.feePaise > 0 ? ' · ₹' + (s.feePaise % 100 ? (s.feePaise / 100).toFixed(2) : String(s.feePaise / 100)) : '');
       b.setAttribute('aria-pressed', state.hold && state.hold.slotId === s.slotId ? 'true' : 'false');
       b.disabled = state.busy;
       b.addEventListener('click', function () { choose(s, hub); });

@@ -333,3 +333,24 @@ customer account it bills is suspended or erased.
   event); the order is open again and `attempts` (on the order) counts the attempts made or booked. A new trip follows
   when the order is put on a route in the new slot. After the operator's limit of attempts (three by default) the goods
   go back to you.
+
+## Slot fees, transfers between hubs and the delivery report (task L37, 6 Dec 2026)
+
+- **Slot fees.** Each slot from `GET platform/slots` carries `feePaise`, the delivery fee a place in it adds to the
+  order's fare (0 is free). Show it to the shopper with the slot. An order placed in the slot gets a fare line
+  `{ "code": "SLOT_FEE", "label": "Delivery slot fee" }` on top of its price; a price you send becomes a `FREIGHT` line
+  so the lines still add up. The fee is fixed when the order is placed: a later change of fee or of slot keeps the price.
+  Neither you (`POST platform/orders/{ref}/slot`) nor the receiver (by the tracking link) may move the order into a slot
+  with a higher fee than was paid: 409 `SLOT_COSTS_MORE`.
+- **Transfers between your hubs.** Send `transferToHubCode` with `hubCode` to move stock from one of your hubs to
+  another: leave out the drop address (it is the receiving hub's), `slotId`, `codPaise` and `fareAtDrop`. The receiving
+  hub's contact phone gets the delivery code. Orders show `transferToHubCode`. Refusals (400): `TRANSFER_NEEDS_HUB`,
+  `TRANSFER_OR_DROP`, `SAME_HUB`, `TRANSFER_NO_SLOT`, `TRANSFER_OR_RETURN`, `TRANSFER_NO_DOOR_PAYMENT`; a code that is
+  not one of your hubs, 422 `HUB_NOT_FOUND`.
+- **The delivery report.** `GET platform/reports/deliveries?from=YYYY-MM-DD&to=YYYY-MM-DD[&hubCode=]` (at most 31 days)
+  gives, per hub and day, the routes, drops delivered, failed and open, the on-time rate (`onTimeBps`: delivered by the
+  slot's end, or the expected delivery time without a slot; a failed drop is not on time), drops per route and per hour,
+  why drops failed, and the cost per delivered drop; then the same on-time figures per slot window, and the totals.
+  Only your own orders count when a route carries others' too. The cost figures (your equal share per order of the
+  routes' hire and costs) are given only if you deliver your own goods (`costShown`); otherwise they are null.
+

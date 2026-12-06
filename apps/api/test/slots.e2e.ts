@@ -149,7 +149,7 @@ describe('delivery slots', () => {
       expect(res.hub).toMatchObject({ code: h.code });
       expect(res.slots).toEqual([{
         slotId: `${t.id}@${TOMORROW()}`, date: TOMORROW(), from: '10:00', to: '12:00',
-        startsAt: at(TOMORROW(), '10:00'), endsAt: at(TOMORROW(), '12:00'), cutoffAt: at(TOMORROW(), '09:00'),
+        startsAt: at(TOMORROW(), '10:00'), endsAt: at(TOMORROW(), '12:00'), cutoffAt: at(TOMORROW(), '09:00'), feePaise: 0,
       }]);
       // An address the hub does not deliver to, and a hub of another merchant.
       expect(code(await store.get(`/platform/slots?hubCode=${h.code}&lat=${HEBBAL.lat}&lng=${HEBBAL.lng}`).expect(422))).toBe('HUB_DOES_NOT_SERVE');

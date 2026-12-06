@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { WEEKDAYS, type Hub } from '../lib/hubs';
 import {
-  type HubSlot, type SlotTemplate, type TemplateForm, blankTemplate, cutoffText, slotDay, templateBody, validateTemplate, weekdayName,
+  type HubSlot, type SlotTemplate, type TemplateForm, blankTemplate, cutoffText, feeText, slotDay, templateBody, validateTemplate, weekdayName,
 } from '../lib/slots';
 import { Badge, Button, Card, ConfirmButton, ErrorBanner, QueryView, SelectField, Table, TextField, useAction, useForm } from '../ui';
 
@@ -32,6 +32,7 @@ function TemplateFields({ onSubmit, pending, error }: { onSubmit: (body: Record<
         <TextField label="To" required value={v.to} onChange={(e) => form.set('to', e.target.value)} error={form.errors.to} placeholder="12:00" maxLength={5} hint="24-hour; 24:00 for midnight." />
         <TextField label="Orders it takes" required inputMode="numeric" value={v.capacity} onChange={(e) => form.set('capacity', e.target.value)} error={form.errors.capacity} />
         <TextField label="Cut-off (minutes before)" required inputMode="numeric" value={v.cutoffMinutes} onChange={(e) => form.set('cutoffMinutes', e.target.value)} error={form.errors.cutoffMinutes} hint="Storefronts stop offering and changing the slot this long before it starts." />
+        <TextField label="Delivery fee (₹)" inputMode="decimal" value={v.fee} onChange={(e) => form.set('fee', e.target.value)} error={form.errors.fee} placeholder="Free" hint="Added to the order's fare as its own line; shown to the shopper with the slot." data-testid="slot-fee" />
       </div>
       <ErrorBanner error={error} />
       <div className="form-actions">
@@ -58,7 +59,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
       }
     >
       <div className="stack">
-        <p className="hint">Each slot repeats every week on its weekday. To change a slot's hours, end it and add another; changes to capacity and cut-off apply to every slot still ahead.</p>
+        <p className="hint">Each slot repeats every week on its weekday. To change a slot's hours, end it and add another; changes to capacity and cut-off apply to every slot still ahead. A booked order keeps the fee it was priced with.</p>
         <QueryView query={templates} empty="No slots yet: storefronts cannot offer delivery slots for this hub until you add some.">
           {(data) => (
             <Table>
@@ -68,6 +69,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
                   <th>Window</th>
                   <th className="num">Orders</th>
                   <th>Cut-off</th>
+                  <th className="num">Fee</th>
                   <th>Applies</th>
                   <th />
                 </tr>
@@ -81,6 +83,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
                     </td>
                     <td className="num">{t.capacity.toLocaleString('en-IN')}</td>
                     <td>{cutoffText(t.cutoffMinutes)}</td>
+                    <td className="num">{feeText(t.feePaise)}</td>
                     <td className="small">
                       From {fmtDateTime(t.validFrom)}
                       {t.validTo && <div>until {fmtDateTime(t.validTo)}</div>}
@@ -115,6 +118,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
                   <th>Day</th>
                   <th>Window</th>
                   <th className="num">Booked</th>
+                  <th className="num">Fee</th>
                   <th>Cut-off</th>
                   <th>Status</th>
                 </tr>
@@ -129,6 +133,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
                     <td className="num">
                       {s.taken} of {s.capacity}
                     </td>
+                    <td className="num">{feeText(s.feePaise)}</td>
                     <td className="small">{fmtDateTime(s.cutoffAt)}</td>
                     <td>
                       <Badge code={s.state} text={STATE_TEXT[s.state]} />

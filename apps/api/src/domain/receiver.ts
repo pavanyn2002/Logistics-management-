@@ -84,10 +84,11 @@ export const NOTE_OPEN = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_D
  * attempts left (`maxAttempts` in all). Otherwise staff send the goods back.
  */
 export function rebookProblem(
-  trip: { status: string }, order: { hubId: string | null; toHub: boolean; attempts: number }, maxAttempts: number,
+  trip: { status: string }, order: { hubId: string | null; toHub: boolean; transferToHubId?: string | null; attempts: number }, maxAttempts: number,
 ): { code: 'NOT_HELD' | 'REBOOK_NEEDS_HUB' | 'ATTEMPTS_USED'; message: string } | null {
   if (trip.status !== 'HELD') return { code: 'NOT_HELD', message: 'Only a held delivery is booked again' };
-  if (!order.hubId || order.toHub) return { code: 'REBOOK_NEEDS_HUB', message: 'Only a delivery from a hub is booked in another slot' };
+  // A reverse pickup and a transfer between hubs (HUB-5) are delivered to a hub, which has no slots to choose.
+  if (!order.hubId || order.toHub || order.transferToHubId) return { code: 'REBOOK_NEEDS_HUB', message: 'Only a delivery from a hub to a customer is booked in another slot' };
   if (order.attempts >= maxAttempts) {
     return { code: 'ATTEMPTS_USED', message: `This order has had ${order.attempts} delivery attempts, the most allowed: send the goods back to the sender` };
   }

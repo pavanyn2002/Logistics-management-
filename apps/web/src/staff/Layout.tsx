@@ -25,6 +25,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/routes/plan', text: 'Plan routes', needs: 'route.manage' },
       { to: '/shifts', text: 'Driver shifts' },
       { to: '/reports/delivery-cost', text: 'Delivery cost', needs: 'cost.manage' },
+      { to: '/reports/deliveries', text: 'Delivery report', needs: 'report.deliveries' },
       { to: '/trips', text: 'Trips' },
       { to: '/alerts', text: 'Alerts' },
       { to: '/helpdesk', text: 'Help desk', needs: 'ticket.list' },

@@ -176,3 +176,9 @@ export function shareOutPaise(amount: number, amounts: readonly number[]): numbe
 
 /** The sum of amounts in paise. */
 export const sumPaise = (amounts: readonly number[]): number => amounts.reduce((sum, a) => sum + a, 0);
+
+/** An average in whole paise: a total over a count of units, rounded half up (a report's cost per drop). */
+export function perUnitPaise(total: number, units: number): number {
+  if (!Number.isInteger(total) || !Number.isInteger(units) || units < 1) throw new RangeError(`Cannot share ${total} over ${units}`);
+  return Math.round(total / units);
+}

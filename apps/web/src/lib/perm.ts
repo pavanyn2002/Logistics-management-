@@ -80,6 +80,8 @@ const RULES = {
   // L35: cod.ts
   'cod.cashUp': ['ADMIN', 'OPS', 'FINANCE'],
   'cod.remit': ['ADMIN', 'FINANCE'],
+  // L37: delivery-reports.ts
+  'report.deliveries': ['ADMIN', 'OPS', 'FINANCE'],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof RULES;

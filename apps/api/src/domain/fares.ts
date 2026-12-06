@@ -28,7 +28,7 @@ export interface FareTerms {
   nightSurchargeBps: number;
 }
 
-export type FareLineCode = 'FREIGHT' | 'BASE' | 'DISTANCE' | 'TIME' | 'MINIMUM' | 'NIGHT' | 'HELPERS' | 'WAITING' | 'CARRIER_RISK' | 'CANCELLATION_FEE' | 'CANCELLATION_CREDIT';
+export type FareLineCode = 'FREIGHT' | 'BASE' | 'DISTANCE' | 'TIME' | 'MINIMUM' | 'NIGHT' | 'HELPERS' | 'WAITING' | 'CARRIER_RISK' | 'CANCELLATION_FEE' | 'CANCELLATION_CREDIT' | 'SLOT_FEE';
 
 export interface FareLine {
   code: FareLineCode;

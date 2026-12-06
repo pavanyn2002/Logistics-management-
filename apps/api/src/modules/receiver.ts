@@ -10,7 +10,7 @@ import { AppConfig, CONFIG } from '../config';
 import {
   NOTE_OPEN, cleanNote, deliveryWindow, dropsBefore, minuteOfDay, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowText,
 } from '../domain/receiver';
-import { localDate } from '../domain/slots';
+import { localDate, paidSlotFee } from '../domain/slots';
 import { Notifier } from './notify';
 import { RoutePlanningService } from './route-planning';
 import { SettingsService } from './settings';
@@ -35,7 +35,7 @@ class SlotChoiceDto {
 
 type LinkTrip = Trip & {
   order: {
-    id: string; orderNo: string; hubId: string | null; toHub: boolean; attempts: number; receiverNote: string | null; receiverNoteAt: Date | null;
+    id: string; orderNo: string; hubId: string | null; toHub: boolean; transferToHubId: string | null; attempts: number; receiverNote: string | null; receiverNoteAt: Date | null;
     slotBookings: { templateId: string; date: string; startsAt: Date; endsAt: Date }[];
   };
 };
@@ -90,7 +90,7 @@ export class ReceiverService {
   private noticeWhere(now: Date, statuses: TripStatus[]) {
     return {
       status: { in: statuses }, route: { date: localDate(now), status: 'ASSIGNED' as const },
-      order: { consigneePhone: { not: null }, toHub: false, hubId: { not: null } },
+      order: { consigneePhone: { not: null }, toHub: false, transferToHubId: null, hubId: { not: null } },
     };
   }
 
@@ -154,7 +154,7 @@ export class ReceiverService {
       if (!this.config.publicBaseUrl) return;
       const trip = await this.prisma.trip.findUnique({
         where: { id: tripId },
-        select: { id: true, status: true, trackingToken: true, order: { select: { orderNo: true, consigneePhone: true, hubId: true, toHub: true, attempts: true } } },
+        select: { id: true, status: true, trackingToken: true, order: { select: { orderNo: true, consigneePhone: true, hubId: true, toHub: true, transferToHubId: true, attempts: true } } },
       });
       if (!trip?.order.consigneePhone || rebookProblem(trip, trip.order, receiver.maxAttempts)) return;
       await this.notifier.send('DELIVERY_MISSED', trip.order.consigneePhone, { orderNo: trip.order.orderNo, trackUrl: this.trackUrl(trip.trackingToken) }, { type: 'TRIP', id: trip.id });
@@ -168,7 +168,7 @@ export class ReceiverService {
   private async linkTrip(token: string): Promise<LinkTrip> {
     const trip = await this.prisma.trip.findUnique({
       where: { trackingToken: token },
-      include: { order: { select: { id: true, orderNo: true, hubId: true, toHub: true, attempts: true, receiverNote: true, receiverNoteAt: true, slotBookings: CURRENT_SLOT } } },
+      include: { order: { select: { id: true, orderNo: true, hubId: true, toHub: true, transferToHubId: true, attempts: true, receiverNote: true, receiverNoteAt: true, slotBookings: CURRENT_SLOT } } },
     });
     if (!trip || (trip.trackingExpiresAt && trip.trackingExpiresAt < new Date())) throw notFound('Tracking link');
     return trip;
@@ -180,7 +180,7 @@ export class ReceiverService {
    * staff can unwind.
    */
   private async canChangeSlot(trip: LinkTrip, db: Pick<PrismaService, 'advance' | 'route'> = this.prisma): Promise<boolean> {
-    if (trip.status !== 'ASSIGNED' || !trip.routeId || !trip.order.hubId || trip.order.toHub) return false;
+    if (trip.status !== 'ASSIGNED' || !trip.routeId || !trip.order.hubId || trip.order.toHub || trip.order.transferToHubId) return false;
     if (await db.advance.count({ where: { tripId: trip.id } })) return false;
     const slot = trip.order.slotBookings[0];
     if (slot) return !(await this.slots.pastCutoff(slot));
@@ -194,7 +194,7 @@ export class ReceiverService {
     const { receiver } = await this.settings.get();
     const slot = trip.order.slotBookings[0];
     const stop = trip.routeId ? await this.prisma.routeStop.findFirst({ where: { routeId: trip.routeId, orderId: trip.orderId, kind: 'DROP' }, select: { plannedAt: true } }) : null;
-    const window = trip.order.toHub ? null : deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, receiver.windowMinutes);
+    const window = trip.order.toHub || trip.order.transferToHubId ? null : deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, receiver.windowMinutes);
     let ahead: { dropsBefore: number; etaAt: Date | null } | null = null;
     if (trip.routeId && ON_THE_WAY.includes(trip.status)) {
       const route = await this.planning.progress(trip.routeId, now);
@@ -230,7 +230,9 @@ export class ReceiverService {
     const trip = await this.linkTrip(token);
     if (!(view.canChangeSlot || view.canRebook) || !trip.order.hubId) return { items: [] };
     const current = view.slot?.slotId;
-    return { items: (await this.slots.openAt(trip.order.hubId)).filter((s) => s.slotId !== current) };
+    const order = await this.prisma.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { fareLines: true } });
+    // The order keeps its price when it moves: slots with a higher delivery fee are not offered (PRD SLT-5).
+    return { items: (await this.slots.openAt(trip.order.hubId, paidSlotFee(order.fareLines))).filter((s) => s.slotId !== current) };
   }
 
   /**
@@ -268,7 +270,7 @@ export class ReceiverService {
     const { receiver } = await this.settings.get();
     await this.prisma.$transaction(async (tx) => {
       const trip = await tx.trip.findUniqueOrThrow({ where: { id: tripId } });
-      const order = await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { hubId: true, toHub: true, attempts: true } });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: trip.orderId }, select: { hubId: true, toHub: true, transferToHubId: true, attempts: true } });
       const problem = rebookProblem(trip, order, receiver.maxAttempts);
       if (problem) throw new DomainError(problem.code, problem.message, 409);
       if (await tx.advance.count({ where: { tripId } })) {

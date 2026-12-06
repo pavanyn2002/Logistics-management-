@@ -616,6 +616,23 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   choose a slot after a hold while attempts are left (`receiver.maxAttempts`, default 3). Reverse pickups:
   `Order.toHub` with a hub code swaps the ends (collected at the address sent, dropped at the hub), refuses COD and
   fare at the drop, and `loadsAtHub` keeps it out of the hub's loading at the route's start.
+- **Reports, slot fees and transfers (task L37).** `SlotTemplate.feePaise` (0 to Rs 2,000, `slotFeeProblem`) rides on
+  each `Slot`; `OrdersService.create` adds it with `withSlotFee` as a `SLOT_FEE` fare line (a manual price becomes a
+  `FREIGHT` line), and `SLOT_FEE` is one of `BOOKING_EXTRA_LINES`, so the driver's earning, the liability cap and a
+  re-priced trip leave it as it was. A changed fee applies to orders booked after it. `SlotsService.rebookIn` refuses a
+  receiver's move into a slot whose fee is above the order's `paidSlotFee` (`SLOT_COSTS_MORE`), and `openAt` filters the
+  link's list the same way. `Order.transferToHubId` (relation `HubTransfersIn`) marks a transfer: `transferToHubCode`
+  with `hubCode` goes through `OrdersService.asTransfer`, which copies the receiving hub's address into the drop and its
+  contact phone into `consigneePhone` (so the POD code goes there) and refuses `TRANSFER_NEEDS_HUB`, `TRANSFER_OR_DROP`,
+  `SAME_HUB`, `TRANSFER_NO_SLOT`, `TRANSFER_OR_RETURN` and, in `doorTerms`, `TRANSFER_NO_DOOR_PAYMENT`. It loads at the
+  sending hub like any hub order (`loadsAtHub`); the receiver's notices, slot changes and rebooking leave transfers out.
+  `GET route-planning/board` adds `transfers` (the day's by `reportingAt`, with `direction` IN or OUT for the hub
+  asked). `DeliveryReportsService.report` reads up to 3,000 routes of a range of at most 31 days (`reportRangeProblem`),
+  turns each into drops (`reportRoute`: outcome by `stopStatus`, done time by `stopDoneAt`, promise = the slot's end or
+  `expectedDeliveryAt`, cost = the non-cancelled trips' hire plus `RouteCost`) and adds them up with the pure
+  `deliveryReport` (rows per hub and day, `bySlot`, totals; averages in whole paise by `perUnitPaise`). Staff call
+  `GET reports/deliveries` (ADMIN, OPS, FINANCE; `hubId` or `ownerId`), storefronts `GET platform/reports/deliveries`
+  (their customer's hubs; `hubCode`).
 - **Cash on delivery (task L35).** `Order.codPaise` (the goods' value, capped by `cash.codMaxPaise`) and
   `Order.fareAtDrop` (forces `paymentMode` CASH). `CodCollection` (one per order and trip: amount, `mode` CASH or UPI,
   `reference`, `outstandingPaise` still on the driver, `remittanceId`) and `CashCollection.mode`/`reference` for fares.

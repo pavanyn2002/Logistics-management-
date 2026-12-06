@@ -639,6 +639,12 @@ async function main() {
       await staff.getByTestId('cod-remittances').waitFor();
     });
 
+    await step('staff open the delivery report: on time by slot, drops per route, cost per drop (L37)', async () => {
+      await staff.goto(`${BASE}/reports/deliveries`);
+      await staff.getByRole('heading', { name: 'Delivery report' }).waitFor();
+      await staff.getByTestId('report-totals').waitFor();
+    });
+
     // The trip and its details, as a customer types them; `beforeDetails` runs once the price is shown.
     async function fillTrip(page, beforeDetails) {
       await page.getByTestId('book-pickup-input').fill('13.0285, 77.5197');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyBody, blankFleetRow, fleetBody, fleetValid, planRequestKey, planTotals, progressOf, punctuality, validateFleet, vehicleLabel, type PlanRoute } from './route-plan';
+import { applyBody, blankFleetRow, fleetBody, fleetValid, planRequestKey, planTotals, progressOf, punctuality, transferState, validateFleet, vehicleLabel, type PlanRoute } from './route-plan';
 
 const row = (over: object = {}) => ({ ...blankFleetRow(), ...over });
 
@@ -82,5 +82,17 @@ describe('which request a plan answers', () => {
     for (const other of [{ date: '2026-12-08' }, { hubId: 'g' }, { to: '18:00' }, { orderIds: ['a'] }, { fleet: [{ payloadKg: 750, count: 3 }] }]) {
       expect(planRequestKey({ ...r, ...other })).not.toBe(planRequestKey(r));
     }
+  });
+});
+
+describe('transfers on the board (PRD HUB-5)', () => {
+  const trip = (over: object = {}) => ({ id: 't', tripNo: 'TRP/1', status: 'ASSIGNED', routeNo: 'RT/1', stop: 'PENDING' as const, deliveredAt: null, ...over });
+  it('reads where a transfer is', () => {
+    expect(transferState({ trip: null })).toEqual({ tone: 'muted', text: 'Not yet on a route or trip' });
+    expect(transferState({ trip: trip() })).toEqual({ tone: 'warn', text: 'On route RT/1' });
+    expect(transferState({ trip: trip({ routeNo: null }) })).toEqual({ tone: 'warn', text: 'On trip TRP/1' });
+    expect(transferState({ trip: trip({ stop: 'ARRIVED' }) }).text).toBe('At the receiving hub');
+    expect(transferState({ trip: trip({ stop: 'DONE' }) })).toEqual({ tone: 'ok', text: 'Delivered' });
+    expect(transferState({ trip: trip({ stop: 'FAILED' }) }).tone).toBe('bad');
   });
 });

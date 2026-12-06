@@ -72,8 +72,11 @@ export function liability(freightPaise: number, declaredValuePaise: number | nul
   return { capPaise: declaredValuePaise, riskChargePaise: Math.round((declaredValuePaise * rules.riskRateBps) / 10_000) };
 }
 
-/** Lines a booking adds to the fare rule's price; the driver's earning and the liability cap are worked out without them. */
-export const BOOKING_EXTRA_LINES: readonly FareLineCode[] = ['CARRIER_RISK', 'CANCELLATION_FEE', 'CANCELLATION_CREDIT'];
+/**
+ * Lines a booking adds to the fare rule's price; the driver's earning and the liability cap are worked out without them,
+ * and a re-priced trip keeps them. The slot's delivery fee (PRD SLT-5) is the merchant's charge for the window, not fare.
+ */
+export const BOOKING_EXTRA_LINES: readonly FareLineCode[] = ['CARRIER_RISK', 'CANCELLATION_FEE', 'CANCELLATION_CREDIT', 'SLOT_FEE'];
 
 /** The fare alone: the order's price less the booking's own lines (carrier's risk, earlier cancellations). */
 export function fareOnlyPaise(pricePaise: number, fareLines: unknown): number {

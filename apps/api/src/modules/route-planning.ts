@@ -621,7 +621,47 @@ export class RoutePlanningService {
     return {
       date: q.date, today: localDate(now) === q.date, graceMinutes: routing.lateGraceMinutes, items,
       totals: { routes: items.length, drops: sum((i) => i.drops), delivered: sum((i) => i.delivered), failed: sum((i) => i.failed), late: sum((i) => i.late) },
+      transfers: await this.transfers(q),
     };
+  }
+
+  /**
+   * Hub-to-hub transfers of the day (PRD HUB-5), shown on both hubs' boards: sent from the hub (they run as its routes'
+   * stops or as single trips) and coming in to it. Without a hub, every transfer of the day.
+   */
+  private async transfers(q: BoardQuery) {
+    const rows = await this.prisma.order.findMany({
+      where: {
+        transferToHubId: q.hubId ? undefined : { not: null },
+        ...(q.hubId ? { OR: [{ hubId: q.hubId, transferToHubId: { not: null } }, { transferToHubId: q.hubId }] } : {}),
+        status: { not: 'CANCELLED' },
+        reportingAt: { gte: localInstant(q.date, 0), lt: localInstant(q.date, 24 * 60) },
+      },
+      select: {
+        id: true, orderNo: true, status: true, reportingAt: true, expectedDeliveryAt: true, weightKg: true, packages: true, hubId: true,
+        hub: { select: { id: true, code: true, name: true } }, transferToHub: { select: { id: true, code: true, name: true } },
+        trips: {
+          where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'desc' }, take: 1,
+          select: {
+            id: true, tripNo: true, status: true, returnToSender: true, route: { select: { routeNo: true } },
+            events: { where: { type: 'STATE_CHANGE' }, orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } },
+          },
+        },
+      },
+      orderBy: [{ reportingAt: 'asc' }, { orderNo: 'asc' }],
+      take: 200,
+    });
+    return rows.map((o) => {
+      const trip = o.trips[0] ?? null;
+      return {
+        orderId: o.id, orderNo: o.orderNo, status: o.status, reportingAt: o.reportingAt, expectedDeliveryAt: o.expectedDeliveryAt, weightKg: o.weightKg, packages: o.packages,
+        direction: !q.hubId ? null : o.hubId === q.hubId ? ('OUT' as const) : ('IN' as const),
+        from: o.hub, to: o.transferToHub,
+        trip: trip
+          ? { id: trip.id, tripNo: trip.tripNo, status: trip.status, routeNo: trip.route?.routeNo ?? null, stop: stopStatus('DROP', trip), deliveredAt: stopDoneAt('DROP', trip.events) }
+          : null,
+      };
+    });
   }
 
   /** One route as the board shows it, with each stop ahead's expected arrival (for the receiver's "you are next", L36). */

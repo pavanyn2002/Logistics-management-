@@ -9,7 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { localMinuteOfDay } from '../domain/fares';
 import { WEEKDAYS } from '../domain/hubs';
 import {
-  MAX_CUTOFF_MINUTES, MAX_SLOT_CAPACITY, Slot, SlotTemplateRule, localDate, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf,
+  MAX_CUTOFF_MINUTES, MAX_SLOT_CAPACITY, MAX_SLOT_FEE_PAISE, Slot, paidSlotFee, SlotTemplateRule, localDate, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf,
   validateSlotTemplate,
 } from '../domain/slots';
 import { PlaceRef } from '../domain/zones';
@@ -38,15 +38,21 @@ class CreateSlotTemplateDto {
   @Matches(TIME, { message: 'to is a time as HH:MM (24:00 for midnight)' }) to: string;
   @IsInt() @Min(1) @Max(MAX_SLOT_CAPACITY) capacity: number;
   @IsInt() @Min(0) @Max(MAX_CUTOFF_MINUTES) cutoffMinutes: number;
+  /** The delivery fee a place in the slot adds to the order's fare (PRD SLT-5); 0 or left out is free. */
+  @IsOptional() @IsInt() @Min(0) @Max(MAX_SLOT_FEE_PAISE) feePaise?: number;
   /** From when it applies; now when left out. */
   @IsOptional() @IsDateString() @Matches(DATE_TIME, { message: `validFrom is ${DATE_TIME_MESSAGE}` }) validFrom?: string;
   @IsOptional() @IsDateString() @Matches(DATE_TIME, { message: `validTo is ${DATE_TIME_MESSAGE}` }) validTo?: string;
 }
 
-/** The window and weekday never change: end the template and add another. Capacity and cut-off apply to every slot not yet past. */
+/**
+ * The window and weekday never change: end the template and add another. Capacity and cut-off apply to every slot not
+ * yet past; a new fee applies to orders booked from then on (a booked order keeps the fee it was priced with).
+ */
 class UpdateSlotTemplateDto {
   @OmitOrSet() @IsInt() @Min(1) @Max(MAX_SLOT_CAPACITY) capacity?: number;
   @OmitOrSet() @IsInt() @Min(0) @Max(MAX_CUTOFF_MINUTES) cutoffMinutes?: number;
+  @OmitOrSet() @IsInt() @Min(0) @Max(MAX_SLOT_FEE_PAISE) feePaise?: number;
   /** Ends the template from this instant; null takes the end away. */
   @IsOptional() @IsDateString() @Matches(DATE_TIME, { message: `validTo is ${DATE_TIME_MESSAGE}` }) validTo?: string | null;
 }
@@ -82,8 +88,11 @@ export function bookedSlotView(b: { templateId: string; date: string; startsAt: 
   };
 }
 
-/** What a storefront is shown of an open slot: no counts of places (no "only 2 left"; docs/DARK_PATTERNS.md). */
-const openSlotView = (s: Slot) => ({ slotId: s.slotId, date: s.date, from: s.from, to: s.to, startsAt: s.startsAt, endsAt: s.endsAt, cutoffAt: s.cutoffAt });
+/**
+ * What a storefront is shown of an open slot: no counts of places (no "only 2 left"; docs/DARK_PATTERNS.md), and the
+ * slot's delivery fee, so the shopper sees it before choosing (PRD SLT-5).
+ */
+const openSlotView = (s: Slot) => ({ slotId: s.slotId, date: s.date, from: s.from, to: s.to, startsAt: s.startsAt, endsAt: s.endsAt, cutoffAt: s.cutoffAt, feePaise: s.feePaise });
 
 /** The CONFIRMED booking, as included with an order. */
 export const CURRENT_SLOT = {
@@ -91,6 +100,18 @@ export const CURRENT_SLOT = {
   select: { templateId: true, date: true, startsAt: true, endsAt: true },
   take: 1,
 } satisfies Prisma.Order$slotBookingsArgs;
+
+/**
+ * What any move of an order to another slot must respect: a transfer between hubs has no slot (HUB-5), and the order
+ * keeps the price it was booked at (SLT-5), so a storefront or a receiver may not move it into a slot with a higher fee
+ * than it paid (a free slot's order into a paid one included). Staff may: the operator decides whether to charge.
+ */
+function slotMoveCheck(order: { transferToHubId: string | null; fareLines: Prisma.JsonValue }, slot: Slot, heldToFee: boolean): void {
+  if (order.transferToHubId) throw new DomainError('TRANSFER_NO_SLOT', 'A transfer between hubs has no delivery slot', 400);
+  if (heldToFee && slot.feePaise > paidSlotFee(order.fareLines)) {
+    throw new DomainError('SLOT_COSTS_MORE', 'That slot has a higher delivery fee than the order paid: choose another, or ask the sender', 409);
+  }
+}
 
 /** Who changes a booking: a storefront is held to the cut-offs; staff are not (PRD SLT-4). */
 export type SlotActor = { kind: 'platform'; customerId: string; apiClientId: string } | { kind: 'staff' };
@@ -124,7 +145,7 @@ export class SlotsService {
     const validTo = dto.validTo === undefined ? undefined : dto.validTo === null ? null : new Date(dto.validTo);
     if (validTo && validTo <= template.validFrom) throw new DomainError('BAD_DATES', 'validTo must be after validFrom', 400);
     return this.prisma.slotTemplate
-      .update({ where: { id }, data: { capacity: dto.capacity, cutoffMin: dto.cutoffMinutes, validTo } })
+      .update({ where: { id }, data: { capacity: dto.capacity, cutoffMin: dto.cutoffMinutes, feePaise: dto.feePaise, validTo } })
       .then(templateView);
   }
 
@@ -261,7 +282,7 @@ export class SlotsService {
   async move(orderId: string, dto: MoveSlotDto, actor: SlotActor) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, status: true, hubId: true, customerId: true, apiClientId: true, reportingAt: true, slotBookings: CURRENT_SLOT },
+      select: { id: true, status: true, hubId: true, customerId: true, apiClientId: true, reportingAt: true, transferToHubId: true, fareLines: true, slotBookings: CURRENT_SLOT },
     });
     if (!order) throw notFound('Order');
     if (!order.hubId) throw new DomainError('SLOT_NEEDS_HUB', 'Only an order shipped from a hub has a delivery slot');
@@ -269,6 +290,7 @@ export class SlotsService {
     const { slot } = await this.resolve(dto.slotId, { hubId: order.hubId });
     const current = order.slotBookings[0];
     const storefront = actor.kind === 'platform';
+    slotMoveCheck(order, slot, storefront);
     const now = new Date();
     if (storefront && current && new Date(current.startsAt.getTime() - (await this.cutoffOf(current.templateId)) * 60_000) <= now) {
       throw new DomainError('SLOT_CUTOFF_PASSED', 'The order\'s slot is past its cut-off: ask the operator to change it', 409);
@@ -299,20 +321,22 @@ export class SlotsService {
    */
   async rebookIn(tx: Tx, orderId: string, slotId: string, by: 'receiver' | 'staff') {
     await this.lockOrderSlot(tx, orderId);
-    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { hubId: true, customerId: true, apiClientId: true, slotBookings: CURRENT_SLOT } });
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { hubId: true, customerId: true, apiClientId: true, transferToHubId: true, fareLines: true, slotBookings: CURRENT_SLOT } });
     if (!order.hubId) throw new DomainError('SLOT_NEEDS_HUB', 'Only an order shipped from a hub has a delivery slot');
     const { slot } = await this.resolve(slotId, { hubId: order.hubId });
+    slotMoveCheck(order, slot, by === 'receiver');
     const current = order.slotBookings[0];
     if (current && slotIdOf(current.templateId, current.date) === slot.slotId) throw new DomainError('SAME_SLOT', 'The order is already in that slot: choose another', 409);
     await this.placeIn(tx, slot, { orderId, customerId: order.customerId, apiClientId: order.apiClientId, holdId: null, enforceCutoff: by === 'receiver' });
     return slot;
   }
 
-  /** The open slots of a hub, as a receiver may choose from them (L36). */
-  async openAt(hubId: string) {
+  /** The open slots of a hub, as a receiver may choose from them (L36), up to a delivery fee when one is given (SLT-5). */
+  async openAt(hubId: string, maxFeePaise?: number) {
     const hub = await this.prisma.hub.findUniqueOrThrow({ where: { id: hubId }, select: { holidays: true, active: true } });
     if (!hub.active) return [];
-    return this.openSlots(hubId, hub.holidays, await this.days(), new Date());
+    const slots = await this.openSlots(hubId, hub.holidays, await this.days(), new Date());
+    return maxFeePaise === undefined ? slots : slots.filter((s) => s.feePaise <= maxFeePaise);
   }
 
   /** Whether the order's current slot is past its cut-off (a receiver may then no longer move it). */
@@ -421,9 +445,9 @@ const TAKEN = (now: Date): Prisma.SlotBookingWhereInput => ({
   ],
 });
 
-function templateView(t: { id: string; hubId: string; weekday: string; startMin: number; endMin: number; capacity: number; cutoffMin: number; validFrom: Date; validTo: Date | null; createdAt: Date; updatedAt: Date }) {
+function templateView(t: { id: string; hubId: string; weekday: string; startMin: number; endMin: number; capacity: number; cutoffMin: number; feePaise: number; validFrom: Date; validTo: Date | null; createdAt: Date; updatedAt: Date }) {
   return {
-    id: t.id, hubId: t.hubId, weekday: t.weekday, from: timeOf(t.startMin), to: timeOf(t.endMin), capacity: t.capacity, cutoffMinutes: t.cutoffMin,
+    id: t.id, hubId: t.hubId, weekday: t.weekday, from: timeOf(t.startMin), to: timeOf(t.endMin), capacity: t.capacity, cutoffMinutes: t.cutoffMin, feePaise: t.feePaise,
     validFrom: t.validFrom, validTo: t.validTo, current: !t.validTo || t.validTo > new Date(), createdAt: t.createdAt, updatedAt: t.updatedAt,
   };
 }

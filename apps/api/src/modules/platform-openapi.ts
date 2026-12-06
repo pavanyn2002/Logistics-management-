@@ -38,7 +38,25 @@ const HUB = {
   code: 'WH-01', name: 'Jayanagar store', kind: 'STORE', addressLine: '9th Main, Jayanagar', pincode: '560011', lat: 12.93, lng: 77.58,
   city: { code: 'bengaluru', name: 'Bengaluru' }, openingHours: { mon: [['09:00', '21:00']] }, holidays: ['2026-12-25'], vehicleTypes: ['TWO_WHEELER', 'THREE_WHEELER'], priority: 1, active: true,
 };
-const SLOT = { slotId: '1d1f7a0e-4b6a-4c55-9b1e-2f1a6b0c9d11@2026-12-08', date: '2026-12-08', from: '10:00', to: '12:00', startsAt: '2026-12-08T04:30:00.000Z', endsAt: '2026-12-08T06:30:00.000Z', cutoffAt: '2026-12-08T03:30:00.000Z' };
+const DELIVERY_FIGURES = {
+  routes: int(), drops: int(), delivered: int(), failed: int(), open: int('Drops not yet made or failed.'),
+  promised: int("Finished drops with a promise: the slot's end, or the expected delivery time."), onTime: int('Of those, delivered by the promise.'),
+  onTimeBps: nullable(int('onTime over promised, in basis points (8333 is 83.33%).')),
+  dropsPerRoute: nullable(num('Finished drops per route, to one decimal.')), dropsPerHour: nullable(num("Finished drops per hour from the route's start to its last drop.")),
+  costPaise: nullable(int("Your share of the routes' cost (their trips' hire and own costs: wage, vehicle, fuel, tolls), an equal share per order; null unless you deliver your own goods.")), costPerDropPaise: nullable(int('Cost over drops delivered; null as costPaise is.')),
+  failReasons: obj({}, []),
+};
+const FIGURES = {
+  routes: 2, drops: 18, delivered: 16, failed: 2, open: 0, promised: 18, onTime: 15, onTimeBps: 8333, dropsPerRoute: 9, dropsPerHour: 2.6,
+  costPaise: 2400_00, costPerDropPaise: 150_00, failReasons: { RECEIVER_ABSENT: 2 },
+};
+const DELIVERY_REPORT = {
+  from: '2026-12-08', to: '2026-12-08', costShown: true, truncated: false,
+  rows: [{ date: '2026-12-08', hubId: '6b1d8f3a-2c4e-4f6a-8b0c-1d2e3f4a5b6c', hub: { id: '6b1d8f3a-2c4e-4f6a-8b0c-1d2e3f4a5b6c', code: 'WH-01', name: 'Jayanagar store' }, ...FIGURES }],
+  slots: [{ window: '10:00-12:00', delivered: 8, failed: 1, promised: 9, onTime: 8, onTimeBps: 8889 }, { window: '14:00-16:00', delivered: 8, failed: 1, promised: 9, onTime: 7, onTimeBps: 7778 }],
+  totals: FIGURES,
+};
+const SLOT = { slotId: '1d1f7a0e-4b6a-4c55-9b1e-2f1a6b0c9d11@2026-12-08', date: '2026-12-08', from: '10:00', to: '12:00', startsAt: '2026-12-08T04:30:00.000Z', endsAt: '2026-12-08T06:30:00.000Z', cutoffAt: '2026-12-08T03:30:00.000Z', feePaise: 0 };
 const PLACE = (name: string, address: string, pincode: string, lat: number, lng: number) => ({ name, address, city: 'Bengaluru', state: '29', pincode, lat, lng });
 const ORDER = {
   id: '8a6c1e52-7d0f-4a8e-9a43-2e7f0c6b5d10', orderNo: 'ORD/2026-27/000123', externalRef: 'SHOP-1001', status: 'ASSIGNED', serviceType: 'CITY_SCHEDULED',
@@ -47,7 +65,7 @@ const ORDER = {
   pickup: PLACE('Jayanagar store', '9th Main, Jayanagar', '560011', 12.93, 77.58), drop: PLACE('Asha', '12, 4th Cross, BTM 2nd Stage', '560076', 12.91, 77.61),
   material: 'Groceries', weightKg: 12, packages: 2, volumeL: null, vehicleType: 'THREE_WHEELER', reportingAt: '2026-12-08T04:30:00.000Z', expectedDeliveryAt: '2026-12-08T06:30:00.000Z',
   trip: { tripNo: 'TRP/2026-27/000456', status: 'ASSIGNED', lrNumber: null, trackingUrl: 'https://logistics.example.in/track/Xy7…', pickupCode: null },
-  codPaise: 149950, fareAtDrop: false, toHub: false, attempts: 1, cod: null,
+  codPaise: 149950, fareAtDrop: false, toHub: false, transferToHubCode: null, attempts: 1, cod: null,
   createdAt: '2026-12-06T10:15:00.000Z', updatedAt: '2026-12-08T03:55:00.000Z',
 };
 const REMITTANCE = {
@@ -97,7 +115,8 @@ const PLATFORM_ORDER_SCHEMA = obj({
   material: str(), weightKg: int(), packages: nullable(int()), volumeL: nullable(int()), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: nullable(str(undefined, { format: 'date-time' })),
   trip: nullable(obj({ tripNo: str(), status: str(), lrNumber: nullable(str()), trackingUrl: nullable(str()), pickupCode: nullable(str('The handover code, while the vehicle is on its way to or at the pickup.')) })),
   codPaise: int('Cash on delivery the driver takes for you at the drop, in paise; 0 for none.'), fareAtDrop: bool('The receiver pays the fare at the drop.'),
-  toHub: bool('A reverse pickup: collected at the drop address sent and brought to the hub.'), attempts: int('Delivery attempts made or booked: 2 after a missed delivery is booked in another slot.'),
+  toHub: bool('A reverse pickup: collected at the drop address sent and brought to the hub.'),
+  transferToHubCode: nullable(str('A transfer between your hubs: the code of the hub it is delivered to.')), attempts: int('Delivery attempts made or booked: 2 after a missed delivery is booked in another slot.'),
   cod: nullable(obj({ amountPaise: int(), mode: str('CASH or UPI'), collectedAt: str(undefined, { format: 'date-time' }), remittanceNo: nullable(str('The statement it was paid on to you in, once drafted.')) })),
   createdAt: str(undefined, { format: 'date-time' }), updatedAt: str(undefined, { format: 'date-time' }),
 });
@@ -114,14 +133,15 @@ const ORDER_CREATE_SCHEMA = obj({
   hubCode: str('Your code of the hub it ships from; the pickup is then the hub\'s (send no pickup fields).'),
   slotId: str('A slot of that hub, from GET /platform/slots.'), slotHoldId: str('Your hold on that slot.', { format: 'uuid' }),
   pickupName: str(), pickupAddress: str(), pickupCity: str(), pickupState: str('Two-digit GST state code.'), pickupPincode: str(), pickupLat: num(), pickupLng: num(),
-  dropName: str(), dropAddress: str(), dropCity: str(), dropState: str(), dropPincode: str(), dropLat: num(), dropLng: num(),
+  dropName: str('Required unless transferToHubCode is sent.'), dropAddress: str('Required unless transferToHubCode is sent.'), dropCity: str('Required unless transferToHubCode is sent.'), dropState: str('Required unless transferToHubCode is sent.'), dropPincode: str(), dropLat: num(), dropLng: num(),
   consigneePhone: str('The receiver\'s mobile; gets the delivery code.'), material: str(), weightKg: int(undefined, { minimum: 1 }), packages: int(), volumeL: int(),
   declaredValueRupees: int(), isHazmat: bool(), isOdc: bool(), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: str(undefined, { format: 'date-time' }),
   distanceKm: int(), notes: str(), helpers: int(undefined, { minimum: 0, maximum: 6 }), quoteId: str(undefined, { format: 'uuid' }),
   codPaise: int("Cash on delivery: the goods' value the driver takes from the receiver for you, in paise, up to the operator's limit.", { minimum: 0 }),
   fareAtDrop: bool('The receiver pays the fare at the drop, in cash or by UPI.'),
   toHub: bool('A reverse pickup (a return or exchange): with hubCode, the goods are collected at the drop address sent and brought to the hub; the slot is when they are collected. No codPaise or fareAtDrop.'),
-}, ['externalRef', 'serviceType', 'dropName', 'dropAddress', 'dropCity', 'dropState', 'material', 'weightKg', 'vehicleType', 'reportingAt']);
+  transferToHubCode: str("A transfer between two of your hubs (stock replenishment): with hubCode, the goods go from that hub to this one. Leave out the drop address (it is the receiving hub's), slotId, codPaise and fareAtDrop. The receiving hub's contact phone gets the delivery code."),
+}, ['externalRef', 'serviceType', 'material', 'weightKg', 'vehicleType', 'reportingAt']);
 
 const op = (summary: string, extra: Obj) => ({ summary, security: [{ apiKey: [] }], ...extra });
 
@@ -160,7 +180,14 @@ export function platformOpenApi(): Obj {
         Error: obj({ code: str(), message: str(), details: {} }, ['code', 'message']),
         Place: obj({ name: str(), address: str(), city: str(), state: str(), pincode: nullable(str()), lat: nullable(num()), lng: nullable(num()) }),
         Hub: obj({ code: str(), name: str(), kind: str(), addressLine: str(), pincode: str(), lat: num(), lng: num(), city: obj({ code: str(), name: str() }), openingHours: { type: 'object' }, holidays: arr(str()), vehicleTypes: arr(str()), priority: int(), active: bool() }),
-        Slot: obj({ slotId: str('Opaque.'), date: str(), from: str(), to: str('May be 24:00.'), startsAt: str(), endsAt: str(), cutoffAt: str() }),
+        DeliveryFigures: obj(DELIVERY_FIGURES),
+        DeliveryReport: obj({
+          from: str(), to: str(), costShown: bool('Whether the cost figures are given (to merchants delivering their own goods).'), truncated: bool('True when the range held more routes than one report reads: ask for fewer days.'),
+          rows: arr(obj({ date: str(), hubId: str(), hub: nullable(obj({ id: str(), code: str(), name: str() })), ...DELIVERY_FIGURES })),
+          slots: arr(obj({ window: str('HH:MM-HH:MM'), delivered: int(), failed: int(), promised: int(), onTime: int(), onTimeBps: nullable(int()) })),
+          totals: ref('DeliveryFigures'),
+        }),
+        Slot: obj({ slotId: str('Opaque.'), date: str(), from: str(), to: str('May be 24:00.'), startsAt: str(), endsAt: str(), cutoffAt: str(), feePaise: int("The delivery fee a place in this slot adds to the order's fare, in paise (a fare line SLOT_FEE); 0 is free. Show it to the shopper before they choose.") }),
         BookedSlot: obj({ slotId: str(), date: str(), from: str(), to: str(), startsAt: str(), endsAt: str() }),
         PlatformOrder: PLATFORM_ORDER_SCHEMA,
         OrderCreate: ORDER_CREATE_SCHEMA,
@@ -202,6 +229,19 @@ export function platformOpenApi(): Obj {
         get: op('The statement as CSV, with a total.', {
           parameters: [{ name: 'id', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }],
           responses: { 200: { description: 'CSV', content: { 'text/csv': { schema: str() } } }, ...errors(401, 429), ...refused(404, 'No such statement of yours.', 'NOT_FOUND', 'Remittance not found') },
+        }),
+      },
+      '/platform/reports/deliveries': {
+        get: op('How your hubs delivered, by hub and day (up to 31 days): on-time rate by slot, drops per route and per hour, why drops failed, and the cost per delivered drop.', {
+          parameters: [
+            { name: 'from', in: 'query', required: true, schema: str('YYYY-MM-DD') },
+            { name: 'to', in: 'query', required: true, schema: str('YYYY-MM-DD, at most 30 days after from') },
+            { name: 'hubCode', in: 'query', required: false, schema: str('One of your hubs; all of them when left out.') },
+          ],
+          responses: {
+            200: { description: 'OK', content: json(ref('DeliveryReport'), DELIVERY_REPORT) },
+            ...errors(400, 401, 429),
+          },
         }),
       },
       '/platform/hubs': { get: op('Your hubs, closed ones included.', { responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('Hub')) }), { items: [HUB] }) }, ...errors(401, 429) } }) },
