@@ -84,7 +84,7 @@ const QUOTE = {
   lines: [{ code: 'BASE', label: 'Base fare', amountPaise: 9000 }, { code: 'DISTANCE', label: '7 km', amountPaise: 14400 }], city: 'Bengaluru', cityCode: 'bengaluru', transitDays: 0,
 };
 const WEBHOOK_ORDER = { orderNo: ORDER.orderNo, externalRef: 'SHOP-1001', hubCode: 'WH-01' };
-const WEBHOOK_TRIP = { tripNo: 'TRP/2026-27/000456', status: 'AT_DROP', previousStatus: 'IN_TRANSIT', milestone: 'at_drop', returnToSender: false, failReason: null, trackingUrl: 'https://logistics.example.in/track/Xy7…' };
+const WEBHOOK_TRIP = { tripNo: 'TRP/2026-27/000456', status: 'AT_DROP', previousStatus: 'IN_TRANSIT', changedAt: '2026-12-03T08:59:58.000Z', milestone: 'at_drop', returnToSender: false, failReason: null, trackingUrl: 'https://logistics.example.in/track/Xy7…' };
 const WEBHOOK_ROUTE = { routeNo: 'RTE/2026-27/000031', date: '2026-12-08', startsAt: '2026-12-08T04:30:00.000Z', endsAt: '2026-12-08T12:30:00.000Z', stopSeq: 4, plannedArrivalAt: '2026-12-08T05:42:00.000Z' };
 const EVENT_ID = '3b6f2c1a-9d8e-4f7a-b6c5-d4e3f2a1b0c9';
 const WEBHOOK_EXAMPLES: Record<string, Obj> = {
@@ -141,7 +141,7 @@ const ORDER_CREATE_SCHEMA = obj({
   dropName: str('Required unless transferToHubCode is sent.'), dropAddress: str('Required unless transferToHubCode is sent.'), dropCity: str('Required unless transferToHubCode is sent.'), dropState: str('Required unless transferToHubCode is sent.'), dropPincode: str(), dropLat: num(), dropLng: num(),
   consigneePhone: str('The receiver\'s mobile; gets the delivery code.'), material: str(), weightKg: int(undefined, { minimum: 1 }), packages: int(), volumeL: int(),
   declaredValueRupees: int(), isHazmat: bool(), isOdc: bool(), vehicleType: str(), reportingAt: str(undefined, { format: 'date-time' }), expectedDeliveryAt: str(undefined, { format: 'date-time' }),
-  distanceKm: int(), notes: str(), helpers: int(undefined, { minimum: 0, maximum: 6 }), quoteId: str(undefined, { format: 'uuid' }),
+  distanceKm: int(), notes: str(), helpers: int("At most the operator's limit (6 unless changed); more is refused with TOO_MANY_HELPERS.", { minimum: 0, maximum: 20 }), quoteId: str(undefined, { format: 'uuid' }),
   codPaise: int("Cash on delivery: the goods' value the driver takes from the receiver for you, in paise, up to the operator's limit.", { minimum: 0 }),
   fareAtDrop: bool('The receiver pays the fare at the drop, in cash or by UPI.'),
   toHub: bool('A reverse pickup (a return or exchange): with hubCode, the goods are collected at the drop address sent and brought to the hub; the slot is when they are collected. No codPaise or fareAtDrop.'),
@@ -219,7 +219,7 @@ export function platformOpenApi(): Obj {
           sequence: int('Rises with every event. Of two trip events about one order, the higher is the later change: skip a trip event whose sequence is lower than one you already applied (a retry that arrived late). Compare trip events with trip events only.'),
           data: obj({
             eventId: str(), order: obj({ orderNo: str(), externalRef: nullable(str()), hubCode: nullable(str()), status: str('On order.* events.') }),
-            trip: obj({ tripNo: str(), status: str(), previousStatus: str(), milestone: str(), returnToSender: bool(), failReason: nullable(str()), trackingUrl: nullable(str()) }),
+            trip: obj({ tripNo: str(), status: str(), previousStatus: str(), changedAt: nullable(str('When the trip reached this status: the `at` of the same step in the events list, so a webhook and a poll of one step can be matched.', { format: 'date-time' })), milestone: str(), returnToSender: bool(), failReason: nullable(str()), trackingUrl: nullable(str()) }),
             route: nullable(obj({ routeNo: str(), date: str(), startsAt: str(), endsAt: str(), stopSeq: nullable(int()), plannedArrivalAt: nullable(str()), previousPlannedArrivalAt: nullable(str('On order.eta_changed.')) })),
             slot: ref('BookedSlot'), pod: obj({ receiverName: nullable(str()), otpVerified: bool(), verifiedAt: str() }),
           }, ['eventId', 'order']),

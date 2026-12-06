@@ -221,8 +221,8 @@ carries the address's **signing secret** (`whsec_…`), shown once. Each event i
 | `order.cancelled` | Cancelled, by you or the operator | |
 | `order.slot_changed` | Moved to another delivery slot | `slot` |
 | `order.eta_changed` | The operator re-planned the order's route on the road and the expected arrival moved by 15 minutes or more from what you last heard (task L40) | `route` (`routeNo`, `date`, `stopSeq`, `plannedArrivalAt`, `previousPlannedArrivalAt`); at the drop, the stop `trip.*` events report (for a reverse pickup, the arrival back at the hub); `previousPlannedArrivalAt` is null when no time had been sent (an order added on the road) |
-| `trip.assigned` | A vehicle was given the order | `trip` (`tripNo`, `status`, `milestone`, `trackingUrl`), `route` when it is a stop of a route (`routeNo`, `date`, `startsAt`, `endsAt`, `stopSeq`, `plannedArrivalAt`) |
-| `trip.status_changed` | The trip moved on (at the pickup, loaded, at the drop, held after a failed attempt, returning, …) | `trip` with `previousStatus`, `milestone` (as in the events list below), `failReason`, `returnToSender`; `route` |
+| `trip.assigned` | A vehicle was given the order | `trip` (`tripNo`, `status`, `changedAt`, `milestone`, `trackingUrl`), `route` when it is a stop of a route (`routeNo`, `date`, `startsAt`, `endsAt`, `stopSeq`, `plannedArrivalAt`) |
+| `trip.status_changed` | The trip moved on (at the pickup, loaded, at the drop, held after a failed attempt, returning, …) | `trip` with `previousStatus`, `changedAt` (when it reached this status: the `at` of the same step in the events list, so a webhook and a poll can be matched; the message's `timestamp` is when it was written), `milestone` (as in the events list below), `failReason`, `returnToSender`; `route` |
 | `order.delivered` / `order.returned` | The operator checked the proof of delivery (or of the return) | `trip.tripNo`, `pod` (`receiverName`, `otpVerified`, `verifiedAt`) |
 
 Driver, vehicle and hire details are never sent. An address takes every event unless the admin ticks some.

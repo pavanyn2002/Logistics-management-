@@ -154,6 +154,12 @@ describe('status webhooks', () => {
     expect(msgs.map((m) => m.json.type)).toEqual(['trip.assigned', 'trip.status_changed']);
     expect(msgs[0].json.data).toMatchObject({ order: { externalRef: 'SHOP-2001' }, trip: { tripNo: trip.tripNo, status: 'ASSIGNED', milestone: 'assigned' }, route: null });
     expect(msgs[1].json.data.trip).toMatchObject({ status: 'AT_PICKUP', previousStatus: 'ASSIGNED', milestone: 'at_pickup' });
+    // Each step carries when it happened: the same time the events list gives it, so a client that polls too matches them (L47).
+    const polled = (await call.get('/platform/orders/SHOP-2001/events').expect(200)).body.items as { kind: string; tripStatus: string | null; at: string }[];
+    for (const m of msgs) {
+      const step = polled.find((i) => i.kind === 'TRIP_STATUS' && i.tripStatus === m.json.data.trip.status);
+      expect(m.json.data.trip.changedAt).toBe(step?.at);
+    }
     for (const m of msgs) {
       expect(m.body).not.toContain('123456');
       expect(m.body).not.toContain(owner.name);

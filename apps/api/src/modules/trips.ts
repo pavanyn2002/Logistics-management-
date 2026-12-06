@@ -518,6 +518,9 @@ export class TripsService {
       },
     });
     if (!t.order.apiClientId) return;
+    // When the trip reached this status: the time its status history (the events list) gives the same step, so a
+    // client that polls and takes webhooks can match the two (task L47).
+    const changed = await tx.tripEvent.findFirst({ where: { tripId, type: 'STATE_CHANGE', toStatus: t.status }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
     const stop = t.routeId ? await tx.routeStop.findFirst({ where: { routeId: t.routeId, orderId: t.orderId, kind: 'DROP' }, select: { id: true, seq: true, plannedAt: true } }) : null;
     // The arrival sent here is what the platform now knows: later re-plans are measured from it (task L40).
     if (stop?.plannedAt) await tx.routeStop.update({ where: { id: stop.id }, data: { toldPlannedAt: stop.plannedAt } });
@@ -525,7 +528,7 @@ export class TripsService {
     const live = t.status !== 'CANCELLED' && (!t.trackingExpiresAt || t.trackingExpiresAt > new Date()) && this.config.publicBaseUrl;
     await recordOrderEvent(tx, t.orderId, type, {
       trip: {
-        tripNo: t.tripNo, status: t.status, ...(previous ? { previousStatus: previous } : {}), milestone: milestoneFor(t.status, t.returnToSender),
+        tripNo: t.tripNo, status: t.status, ...(previous ? { previousStatus: previous } : {}), changedAt: changed?.createdAt ?? null, milestone: milestoneFor(t.status, t.returnToSender),
         returnToSender: t.returnToSender, failReason: t.failReason, trackingUrl: live ? `${this.config.publicBaseUrl}/track/${t.trackingToken}` : null,
       },
       route: t.route ? { routeNo: t.route.routeNo, date: t.route.date, startsAt: t.route.startsAt, endsAt: t.route.endsAt, stopSeq: stop?.seq ?? null, plannedArrivalAt: stop?.plannedAt ?? null } : null,
