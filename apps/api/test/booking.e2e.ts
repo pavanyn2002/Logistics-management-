@@ -155,6 +155,37 @@ describe('booking app and cash orders', () => {
       await C(token).post('/booking/orders', orderBody(q2.quoteId, { confirmDuplicate: true })).expect(201);
     });
 
+    it('lets the receiver pay the driver at the drop, only with their number and never online (L39)', async () => {
+      const { token } = await signUp();
+      const q1 = (await C(token).post('/booking/quotes', quoteBody()).expect(200)).body;
+      expect((await C(token).post('/booking/orders', orderBody(q1.quoteId, { receiverPays: true, consigneePhone: undefined })).expect(400)).body.code).toBe('RECEIVER_PHONE_NEEDED');
+      expect((await C(token).post('/booking/orders', orderBody(q1.quoteId, { receiverPays: true, paymentMode: 'ONLINE' })).expect(400)).body.code).toBe('FARE_AT_DROP_IS_CASH');
+      const order = (await C(token).post('/booking/orders', orderBody(q1.quoteId, { receiverPays: true })).expect(201)).body;
+      expect(order).toMatchObject({ paymentMode: 'CASH', fareAtDrop: true });
+      expect((await C(token).get(`/booking/orders/${order.id}`).expect(200)).body).toMatchObject({ fareAtDrop: true });
+      expect(await ctx.prisma.order.findUniqueOrThrow({ where: { id: order.id }, select: { fareAtDrop: true, paymentMode: true } })).toEqual({ fareAtDrop: true, paymentMode: 'CASH' });
+      // Paid by the customer, as before: not at the drop.
+      const q2 = (await C(token).post('/booking/quotes', quoteBody({ dropPincode: '560010', dropLat: 12.99, dropLng: 77.55 })).expect(200)).body;
+      expect((await C(token).post('/booking/orders', orderBody(q2.quoteId, { confirmDuplicate: true })).expect(201)).body).toMatchObject({ fareAtDrop: false });
+
+      // The same trip again by the receiver: the payer is checked first, then the duplicate is asked about (review of L39).
+      const q3 = (await C(token).post('/booking/quotes', quoteBody()).expect(200)).body;
+      expect((await C(token).post('/booking/orders', orderBody(q3.quoteId, { receiverPays: true, consigneePhone: undefined })).expect(400)).body.code).toBe('RECEIVER_PHONE_NEEDED');
+      expect((await C(token).post('/booking/orders', orderBody(q3.quoteId, { receiverPays: true })).expect(409)).body.code).toBe('POSSIBLE_DUPLICATE');
+      expect((await C(token).post('/booking/orders', orderBody(q3.quoteId, { receiverPays: true, confirmDuplicate: true })).expect(201)).body).toMatchObject({ fareAtDrop: true });
+    });
+
+    it("never asks the receiver for the customer's own earlier cancellation fees (review of L39)", async () => {
+      const { token, user } = await signUp();
+      const first = await book(token);
+      await ctx.prisma.accountAdjustment.create({ data: { partyId: user.partyId, kind: 'CANCELLATION_FEE', amountPaise: 150_00, orderId: first.order.id, stage: 'ASSIGNED', createdById: admin.id } });
+      const q = (await C(token).post('/booking/quotes', quoteBody({ dropPincode: '560010', dropLat: 12.99, dropLng: 77.55 })).expect(200)).body;
+      expect(q.earlierCancellationsPaise).toBe(150_00);
+      expect((await C(token).post('/booking/orders', orderBody(q.quoteId, { receiverPays: true })).expect(409)).body.code).toBe('RECEIVER_PAYS_FEES_OWED');
+      // Paid by the customer, the fee is settled on it as before.
+      await C(token).post('/booking/orders', orderBody(q.quoteId, { expectedPricePaise: q.bookingPricePaise })).expect(201);
+    });
+
     it('shows a customer only their own bookings, cancels an open one free, and gives a receipt', async () => {
       const mine = await signUp();
       const theirs = await signUp();

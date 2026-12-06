@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { WEEKDAYS, type Hub } from '../lib/hubs';
 import {
-  type HubSlot, type SlotTemplate, type TemplateForm, blankTemplate, cutoffText, feeText, slotDay, templateBody, validateTemplate, weekdayName,
+  type HubSlot, STRANDED_REASON_TEXT, type SlotTemplate, type StrandedBooking, type TemplateForm, blankTemplate, cutoffText, feeText, slotDay, strandedText,
+  templateBody, validateTemplate, weekdayName,
 } from '../lib/slots';
-import { Badge, Button, Card, ConfirmButton, ErrorBanner, QueryView, SelectField, Table, TextField, useAction, useForm } from '../ui';
+import { Badge, Button, Card, ConfirmButton, ErrorBanner, Notice, QueryView, SelectField, Table, TextField, useAction, useForm } from '../ui';
 
 const STATE_TEXT: Record<HubSlot['state'], string> = { OPEN: 'Open', FULL: 'Full', CLOSED: 'Closed' };
 /** Days of slots shown to staff. */
@@ -44,6 +46,38 @@ function TemplateFields({ onSubmit, pending, error }: { onSubmit: (body: Record<
   );
 }
 
+/**
+ * Booked orders whose slot no longer runs, after a holiday, an ended slot or the hub's closing (task L39): they keep
+ * their place, so staff move them or tell the customer.
+ */
+function Stranded({ hubId }: { hubId: string }) {
+  const query = useQuery({ queryKey: ['hub-stranded', hubId], queryFn: () => api.get<{ items: StrandedBooking[]; truncated: boolean }>(`/hubs/${hubId}/stranded-bookings`) });
+  const items = query.data?.items ?? [];
+  const text = strandedText(items.length);
+  if (query.isError) return <ErrorBanner error={query.error} />;
+  if (!text) return null;
+  return (
+    <div className="stack" data-testid="hub-stranded">
+      <Notice tone="warn">{text}{query.data?.truncated ? ' Only the first ones are listed: move these, then look again.' : ''}</Notice>
+      <Table>
+        <thead>
+          <tr><th>Order</th><th>Day</th><th>Window</th><th>Why</th></tr>
+        </thead>
+        <tbody>
+          {items.map((b) => (
+            <tr key={`${b.orderId}-${b.date}`}>
+              <td><Link to={`/orders/${b.orderId}`}>{b.orderNo}</Link>{b.externalRef && <div className="muted small">{b.externalRef}</div>}</td>
+              <td>{slotDay(b.date)}</td>
+              <td className="mono">{b.from}–{b.to}</td>
+              <td>{STRANDED_REASON_TEXT[b.reason]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </div>
+  );
+}
+
 /** A hub's weekly slot templates and its slots over the coming week (PRD SLT-1, SLT-2). */
 export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean; onClose: () => void }) {
   const templates = useQuery({ queryKey: ['slot-templates', hub.id], queryFn: () => api.get<{ items: SlotTemplate[] }>(`/hubs/${hub.id}/slot-templates`) });
@@ -59,6 +93,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
       }
     >
       <div className="stack">
+        <Stranded hubId={hub.id} />
         <p className="hint">Each slot repeats every week on its weekday. To change a slot's hours, end it and add another; changes to capacity and cut-off apply to every slot still ahead. A booked order keeps the fee it was priced with.</p>
         <QueryView query={templates} empty="No slots yet: storefronts cannot offer delivery slots for this hub until you add some.">
           {(data) => (
@@ -93,7 +128,7 @@ export function HubSlots({ hub, canEdit, onClose }: { hub: Hub; canEdit: boolean
                         <ConfirmButton
                           label="End"
                           title={`End ${weekdayName(t.weekday)} ${t.from}–${t.to}?`}
-                          message="It stops being offered now. Orders already booked in its slots keep their place."
+                          message="It stops being offered now. Orders already booked in its slots keep their place and are listed above to move."
                           confirmLabel="End slot"
                           danger
                           className="btn btn-small"

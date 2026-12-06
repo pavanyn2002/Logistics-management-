@@ -646,6 +646,14 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   in `sequence` order. Outside production `postJson` allows only loopback among private addresses (`allowLoopback`).
   The connectors keep the highest trip-event sequence written back per store order (`Shop.sequences`, bounded like `booked`) and
   skip a `trip.*` event below it.
+- **Receiver pays and stranded bookings (task L39).** The booking app's pay choice sends `receiverPays`; the booking
+  API's `payerCheck` (before the duplicate question) refuses it with `paymentMode: ONLINE`, without `consigneePhone`
+  (`RECEIVER_PHONE_NEEDED`) or while the customer owes cancellation fees (`RECEIVER_PAYS_FEES_OWED`), and the booking
+  view carries `fareAtDrop`. `SlotsService.stranded(hubId)` reads the `CONFIRMED` bookings of the hub still ahead on
+  orders not yet picked up that can be stranded (all of a closed hub's; else those on a holiday or in a template with
+  an end), up to 2,000 (`truncated` beyond), and keeps those `strandedReason` names (`HUB_CLOSED`, `HOLIDAY`, or `SLOT_ENDED` when
+  `slotOn` no longer gives the slot); staff read them at `GET hubs/:id/stranded-bookings` and the console lists them on
+  the hub's slot page.
 - **Cash on delivery (task L35).** `Order.codPaise` (the goods' value, capped by `cash.codMaxPaise`) and
   `Order.fareAtDrop` (forces `paymentMode` CASH). `CodCollection` (one per order and trip: amount, `mode` CASH or UPI,
   `reference`, `outstandingPaise` still on the driver, `remittanceId`) and `CashCollection.mode`/`reference` for fares.

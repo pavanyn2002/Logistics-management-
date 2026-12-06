@@ -121,7 +121,7 @@ class LinkBookingUserDto {
 // ---------- what a customer is shown ----------
 
 const BOOKING_ORDER_SELECT = {
-  id: true, orderNo: true, status: true, channel: true, serviceType: true, vehicleType: true, paymentMode: true, paymentStatus: true, payBy: true,
+  id: true, orderNo: true, status: true, channel: true, serviceType: true, vehicleType: true, paymentMode: true, fareAtDrop: true, paymentStatus: true, payBy: true,
   pricePaise: true, fareLines: true, helpers: true, taxMode: true,
   pickupName: true, pickupAddress: true, pickupPincode: true, pickupLat: true, pickupLng: true,
   dropName: true, dropAddress: true, dropPincode: true, dropLat: true, dropLng: true, consigneePhone: true,
@@ -324,6 +324,20 @@ export class BookingService {
     };
   }
 
+  /**
+   * Who pays, checked before anything else is asked (review of L39): the receiver pays in cash or UPI, never online; must
+   * be reachable (the driver calls them before handing over); and is never asked for the customer's own earlier
+   * cancellation fees, which ride on the booking's price (a credit may still lower it).
+   */
+  private async payerCheck(partyId: string, dto: BookingOrderDto) {
+    if (!dto.receiverPays) return;
+    if (dto.paymentMode === 'ONLINE') throw new DomainError('FARE_AT_DROP_IS_CASH', 'The receiver pays the driver at the drop: choose cash, not online', 400);
+    if (!dto.consigneePhone) throw new DomainError('RECEIVER_PHONE_NEEDED', "Give the receiver's mobile number: they pay at the drop", 400);
+    if ((await this.rules.balance(partyId)) > 0) {
+      throw new DomainError('RECEIVER_PAYS_FEES_OWED', 'You owe fees from earlier cancellations: pay this booking yourself. The receiver can pay the next one.', 409);
+    }
+  }
+
   /** Books on a quote: the trip is the quote's, so it cannot differ from what was priced. Paid in cash to the driver. */
   async createOrder(user: AuthUser, dto: BookingOrderDto) {
     const party = await this.account(user);
@@ -335,13 +349,13 @@ export class BookingService {
     // A retry on a booked quote says so, rather than looking like a second booking for the same trip.
     if (quote.orderId) throw conflict('QUOTE_USED', 'That quote has already been booked; ask for a new one');
     await this.rules.checkGoods(dto.material, dto.goodsAccepted);
+    await this.payerCheck(party.id, dto);
     if (!dto.confirmDuplicate) {
       const same = await this.rules.duplicateOf(party.id, t);
       if (same) throw new DomainError('POSSIBLE_DUPLICATE', `You already have booking ${same.orderNo} for this trip. Book again only if you need a second vehicle.`, 409, { orderId: same.id, orderNo: same.orderNo });
     }
     const extras = { declaredValuePaise: dto.declaredValueRupees != null ? dto.declaredValueRupees * 100 : null, carrierRisk: !!dto.carrierRisk, expectedPricePaise: dto.expectedPricePaise };
     const online = dto.paymentMode === 'ONLINE';
-    if (online && dto.receiverPays) throw new DomainError('FARE_AT_DROP_IS_CASH', 'The receiver pays the driver at the drop: choose cash, not online', 400);
     if (online && !(await this.payments.onlineAvailable())) throw conflict('ONLINE_PAYMENT_OFF', 'Paying online is not available just now; choose cash to the driver');
     const { payments: paySettings } = await this.settings.get();
     const order = await this.orders.create(

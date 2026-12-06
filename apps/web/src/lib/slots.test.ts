@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blankTemplate, cutoffText, feeText, slotDay, slotLabel, templateBody, validateTemplate } from './slots';
+import { blankTemplate, cutoffText, feeText, slotDay, slotLabel, templateBody, validateTemplate, strandedText } from './slots';
 
 describe('the slot template form', () => {
   it('passes a complete template and sends numbers', () => {
@@ -31,5 +31,13 @@ describe('how slots read', () => {
 
   it('writes the cut-off in the largest whole unit', () => {
     expect([0, 45, 120, 1440, 2880].map(cutoffText)).toEqual(['up to the start', '45 min before', '2 h before', '1 day before', '2 days before']);
+  });
+});
+
+describe('booked orders in slots that no longer run', () => {
+  it('warns only when there are some, in words for one or many', () => {
+    expect(strandedText(0)).toBeNull();
+    expect(strandedText(1)).toMatch(/^One booked order/);
+    expect(strandedText(1200)).toMatch(/^1,200 booked orders/);
   });
 });

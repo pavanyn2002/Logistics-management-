@@ -1,6 +1,5 @@
 import {
-  SlotTemplateRule, localDate, slotFeeProblem, withSlotFee, localInstant, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf, validateSlotTemplate, weekdayOf,
-} from './slots';
+  SlotTemplateRule, localDate, slotFeeProblem, withSlotFee, localInstant, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf, validateSlotTemplate, weekdayOf, strandedReason } from './slots';
 
 const T1 = '11111111-1111-4111-8111-111111111111';
 const T2 = '22222222-2222-4222-8222-222222222222';
@@ -119,5 +118,23 @@ describe('whether a slot can be booked', () => {
   });
   it('is closed from the cut-off on, full or not', () => {
     expect(slotState(slot, 0, new Date('2026-12-08T03:00:00Z'))).toBe('CLOSED');
+  });
+});
+
+describe('booked orders in slots that no longer run (L39)', () => {
+  // A Monday 10:00-12:00 template from 1 Dec 2026.
+  const t = { id: '1d1f7a0e-4b6a-4c55-9b1e-2f1a6b0c9d11', weekday: 'mon', startMin: 600, endMin: 720, capacity: 5, cutoffMin: 60, feePaise: 0, validFrom: new Date('2026-12-01T00:00:00+05:30'), validTo: null };
+  it('names the closed hub first, then a holiday, then an ended slot; a slot still running is not stranded', () => {
+    expect(strandedReason(t, '2026-12-07', [], true)).toBeNull();
+    expect(strandedReason(t, '2026-12-07', ['2026-12-07'], false)).toBe('HUB_CLOSED');
+    expect(strandedReason(t, '2026-12-07', ['2026-12-07'], true)).toBe('HOLIDAY');
+    expect(strandedReason(t, '2026-12-07', ['2026-12-14'], true)).toBeNull();
+  });
+  it('counts a slot from the day the template ends, not before it', () => {
+    const ended = { ...t, validTo: new Date('2026-12-14T10:00:00+05:30') };
+    expect(strandedReason(ended, '2026-12-07', [], true)).toBeNull();
+    expect(strandedReason(ended, '2026-12-14', [], true)).toBe('SLOT_ENDED');
+    expect(strandedReason({ ...t, validTo: new Date('2026-12-14T09:59:00+05:30') }, '2026-12-14', [], true)).toBe('SLOT_ENDED');
+    expect(strandedReason({ ...t, validTo: new Date('2026-12-14T10:01:00+05:30') }, '2026-12-14', [], true)).toBeNull();
   });
 });

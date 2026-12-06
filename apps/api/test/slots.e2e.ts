@@ -1,4 +1,5 @@
 import { localDate, localInstant, weekdayOf } from '../src/domain/slots';
+import { SlotsService } from '../src/modules/slots';
 import { Ctx, World, phone, start, uniq } from './helpers';
 
 /** Delivery slots: templates per hub, the slots offered for an address, holds during checkout, orders and moves (PRD SLT-1 to SLT-4, task L28). */
@@ -370,6 +371,67 @@ describe('delivery slots', () => {
       expect(code(await A().post(`/orders/${created.id}/slot`, { slotId: `${yesterday.id}@${day(-1)}` }).expect(409))).toBe('SLOT_CLOSED');
       await ctx.prisma.order.update({ where: { id: created.id }, data: { status: 'IN_PROGRESS' } });
       expect(code(await A().post(`/orders/${created.id}/slot`, { slotId: `${t.id}@${TOMORROW()}` }).expect(409))).toBe('SLOT_LOCKED');
+    });
+  });
+
+  describe('booked orders left in slots that no longer run (L39)', () => {
+    it('lists them after a holiday, an ended slot or the hub closing, with why, until they are moved', async () => {
+      const owner = await merchant();
+      const h = await hub(owner.id);
+      const d2 = day(2);
+      const d3 = day(3);
+      const t2 = await template(h.id, d2);
+      const t3 = await template(h.id, d3, { from: '14:00', to: '16:00' });
+      const spare = await template(h.id, d2, { from: '16:00', to: '18:00' });
+      const o2 = (await A().post('/orders', staffOrder(owner.id, h.code, `${t2.id}@${d2}`)).expect(201)).body;
+      const o3 = (await A().post('/orders', staffOrder(owner.id, h.code, `${t3.id}@${d3}`)).expect(201)).body;
+      const picked = (await A().post('/orders', staffOrder(owner.id, h.code, `${t2.id}@${d2}`)).expect(201)).body;
+      await ctx.prisma.order.update({ where: { id: picked.id }, data: { status: 'IN_PROGRESS' } });
+      const cancelled = (await A().post('/orders', staffOrder(owner.id, h.code, `${t2.id}@${d2}`)).expect(201)).body;
+      await A().post(`/orders/${cancelled.id}/cancel`, { reason: 'Customer changed their mind' }).expect((r) => expect([200, 201]).toContain(r.status));
+      const list = async () => (await A().get(`/hubs/${h.id}/stranded-bookings`).expect(200)).body as { items: { orderId: string; reason: string; date: string; from: string; to: string; orderNo: string }[]; truncated: boolean };
+
+      expect(await list()).toEqual({ items: [], truncated: false });
+      const ops = await ctx.staff('OPS');
+      await ctx.api(ops.token).get(`/hubs/${h.id}/stranded-bookings`).expect(200);
+      const driver = await world.ownerDriver();
+      await ctx.api(await ctx.tokenForParty(driver.id)).get(`/hubs/${h.id}/stranded-bookings`).expect(403);
+      await A().get('/hubs/00000000-0000-4000-8000-000000000000/stranded-bookings').expect(404);
+
+      // A holiday on the first day: its order is listed, the picked-up and cancelled ones are not.
+      await A().patch(`/hubs/${h.id}`, { holidays: [d2] }).expect(200);
+      expect((await list()).items).toEqual([{ orderId: o2.id, orderNo: o2.orderNo, externalRef: null, status: 'OPEN', date: d2, from: '10:00', to: '12:00', reason: 'HOLIDAY' }]);
+
+      // The second day's slot ended: its order is listed too, in time order.
+      await A().patch(`/slot-templates/${t3.id}`, { validTo: new Date().toISOString() }).expect(200);
+      expect((await list()).items.map((i) => [i.orderId, i.reason])).toEqual([[o2.id, 'HOLIDAY'], [o3.id, 'SLOT_ENDED']]);
+
+      // The holiday lifted and the first order moved: only the second is left.
+      await A().patch(`/hubs/${h.id}`, { holidays: [] }).expect(200);
+      await A().post(`/orders/${o2.id}/slot`, { slotId: `${spare.id}@${d2}` }).expect(201);
+      expect((await list()).items.map((i) => i.orderId)).toEqual([o3.id]);
+
+      // Closing the hub strands every booked order still ahead.
+      await A().patch(`/hubs/${h.id}`, { active: false }).expect(200);
+      expect((await list()).items.map((i) => [i.orderId, i.reason])).toEqual([[o2.id, 'HUB_CLOSED'], [o3.id, 'HUB_CLOSED']]);
+      // A list that reaches its cap says so and keeps the earliest (review of L39).
+      const capped = await ctx.app.get(SlotsService).stranded(h.id, new Date(), 1);
+      expect(capped).toMatchObject({ truncated: true, items: [expect.objectContaining({ orderId: o2.id })] });
+      expect(capped.items).toHaveLength(1);
+      expect((await ctx.app.get(SlotsService).stranded(h.id, new Date(), 2)).truncated).toBe(false);
+    });
+
+    it("is not used up by the hub's ordinary bookings: only bookings that can be stranded are read (review of L39)", async () => {
+      const owner = await merchant();
+      const h = await hub(owner.id);
+      const d2 = day(2);
+      const t2 = await template(h.id, d2);
+      const ok = await template(h.id, day(3), { from: '14:00', to: '16:00' });
+      await A().post('/orders', staffOrder(owner.id, h.code, `${ok.id}@${day(3)}`)).expect(201);
+      const o2 = (await A().post('/orders', staffOrder(owner.id, h.code, `${t2.id}@${d2}`)).expect(201)).body;
+      await A().patch(`/slot-templates/${t2.id}`, { validTo: new Date().toISOString() }).expect(200);
+      // With room for one booking, the stranded one is the one read, though an ordinary booking comes before it in time.
+      expect(await ctx.app.get(SlotsService).stranded(h.id, new Date(), 1)).toEqual({ truncated: false, items: [expect.objectContaining({ orderId: o2.id, reason: 'SLOT_ENDED' })] });
     });
   });
 });

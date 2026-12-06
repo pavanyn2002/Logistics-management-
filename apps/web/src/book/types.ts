@@ -104,6 +104,8 @@ export interface BookingOrder {
   serviceType: string;
   vehicleType: string | null;
   paymentMode: PaymentMode;
+  /** The receiver pays the fare to the driver at the drop. */
+  fareAtDrop: boolean;
   /** ONLINE bookings: AWAITING until paid, and cancelled when `payBy` passes unpaid. */
   paymentStatus: 'NOT_DUE' | 'AWAITING' | 'PAID';
   payBy: string | null;

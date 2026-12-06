@@ -324,7 +324,7 @@ export function BookingDetail() {
           <div>
             <dt>{t('fare')}</dt>
             <dd>
-              {formatPaise(o.pricePaise)} · {t(o.paymentMode === 'ONLINE' ? 'payOnlineMode' : 'payCash')}
+              {formatPaise(o.pricePaise)} · {t(o.fareAtDrop ? 'payReceiverMode' : o.paymentMode === 'ONLINE' ? 'payOnlineMode' : 'payCash')}
             </dd>
           </div>
           {o.liabilityCapPaise != null && (

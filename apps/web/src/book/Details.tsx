@@ -5,7 +5,7 @@ import { ApiError, api, errorMessage } from '../lib/api';
 import { fmtDateTimeIn } from '../lib/format';
 import { formatPaise } from '../lib/money';
 import { Modal, useToast } from '../ui';
-import { PayChoice, openCheckout } from './Pay';
+import { type Payer, PayChoice, openCheckout } from './Pay';
 import { type DetailsForm, type FormErrors, type QuoteBody, contactLine, detail, errorKey, orderBody, priceRows } from './booking';
 import { useBookingRules } from './Terms';
 import { useBookT } from './strings';
@@ -36,7 +36,7 @@ export function QuoteCard({ quote }: { quote: BookingQuote }) {
         </div>
       </dl>
       <p>
-        <strong>{t('payCash')}</strong>
+        <strong>{t('payWaysNote')}</strong>
       </p>
       <p className="muted small">{t('liabilityCap', { amount: formatPaise(quote.liability.capPaise) })}</p>
       {quote.liability.riskChargePaise === 0 && quote.liability.capPaise === quote.liability.standardCapPaise && (
@@ -110,7 +110,7 @@ export function BookingDetailsStep({ sent, quote, found, onBack }: { sent: Quote
   const [duplicate, setDuplicate] = useState<{ orderId: string; orderNo: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const onlineOffered = quote.paymentModes?.includes('ONLINE') ?? false;
-  const [payOnline, setPayOnline] = useState(false);
+  const [payer, setPayer] = useState<Payer>('CASH');
   const set = <K extends keyof DetailsForm>(k: K, v: DetailsForm[K]) => setF((prev) => ({ ...prev, [k]: v }));
   const err = (k: keyof DetailsForm) => (errors[k] ? t(errors[k]) : undefined);
 
@@ -118,7 +118,7 @@ export function BookingDetailsStep({ sent, quote, found, onBack }: { sent: Quote
   // Whether the price has expired is the server's to say (QUOTE_EXPIRED): a phone clock that is off must not block booking.
   async function book(confirmDuplicate = false) {
     if (!rules.data) return;
-    const r = orderBody(f, quote, { goodsVersion: rules.data.restrictedGoods.version, declaredValueRupees: sent.declaredValueRupees, carrierRisk: sent.carrierRisk, confirmDuplicate, payOnline: onlineOffered && payOnline });
+    const r = orderBody(f, quote, { goodsVersion: rules.data.restrictedGoods.version, declaredValueRupees: sent.declaredValueRupees, carrierRisk: sent.carrierRisk, confirmDuplicate, payOnline: onlineOffered && payer === 'ONLINE', receiverPays: payer === 'RECEIVER' });
     setErrors(r.errors ?? {});
     setMaterialWord(null);
     if (!r.body) return;
@@ -217,7 +217,7 @@ export function BookingDetailsStep({ sent, quote, found, onBack }: { sent: Quote
           </label>
           {err('goodsAccepted') && <p className="field-error">{err('goodsAccepted')}</p>}
         </fieldset>
-        {onlineOffered && <PayChoice online={payOnline} onChange={setPayOnline} />}
+        <PayChoice value={payer} onChange={setPayer} onlineOffered={onlineOffered} receiverOffered={quote.earlierCancellationsPaise <= 0} />
         {rules.data && <BookingTermsNote terms={rules.data} />}
         {problem && (
           <p className="text-error" role="alert" data-testid="book-order-error">

@@ -9,7 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { localMinuteOfDay } from '../domain/fares';
 import { WEEKDAYS } from '../domain/hubs';
 import {
-  MAX_CUTOFF_MINUTES, MAX_SLOT_CAPACITY, MAX_SLOT_FEE_PAISE, Slot, paidSlotFee, SlotTemplateRule, localDate, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, timeOf,
+  MAX_CUTOFF_MINUTES, MAX_SLOT_CAPACITY, MAX_SLOT_FEE_PAISE, Slot, paidSlotFee, SlotTemplateRule, localDate, parseSlotId, slotIdOf, slotOn, slotState, slotsBetween, strandedReason, timeOf,
   validateSlotTemplate,
 } from '../domain/slots';
 import { PlaceRef } from '../domain/zones';
@@ -116,6 +116,9 @@ function slotMoveCheck(order: { transferToHubId: string | null; fareLines: Prism
 /** Who changes a booking: a storefront is held to the cut-offs; staff are not (PRD SLT-4). */
 export type SlotActor = { kind: 'platform'; customerId: string; apiClientId: string } | { kind: 'staff' };
 
+/** The most bookings one stranded-orders check reads; it says when it stopped (`truncated`). */
+const MAX_STRANDED_READ = 2000;
+
 /** Orders whose slot may still change: not yet picked up. */
 const MOVABLE: OrderStatus[] = [OrderStatus.OPEN, OrderStatus.ASSIGNED];
 
@@ -173,6 +176,33 @@ export class SlotsService {
         return { ...openSlotView(s), weekday: s.weekday, capacity: s.capacity, taken: used, state: hub.active ? slotState(s, used, now) : 'CLOSED' };
       }),
     };
+  }
+
+  /**
+   * Booked orders whose slot no longer runs (task L39): the hub was closed, a holiday added, or the slot ended after they
+   * were booked. They keep their place, so staff move them or tell the customer; orders already picked up are left out.
+   */
+  async stranded(hubId: string, now = new Date(), max = MAX_STRANDED_READ) {
+    const hub = await this.prisma.hub.findUnique({ where: { id: hubId }, select: { id: true, holidays: true, active: true } });
+    if (!hub) throw notFound('Hub');
+    // Only bookings that can be stranded are read, so the cap is not used up by the hub's ordinary bookings (review of
+    // L39): every booking of a closed hub, else those on a holiday or in a template with an end.
+    const candidates: Prisma.SlotBookingWhereInput = hub.active ? { OR: [{ date: { in: hub.holidays } }, { template: { validTo: { not: null } } }] } : {};
+    const rows = await this.prisma.slotBooking.findMany({
+      where: { status: 'CONFIRMED', endsAt: { gt: now }, template: { hubId }, order: { status: { in: MOVABLE } }, AND: [candidates] },
+      select: {
+        date: true, startsAt: true, template: true,
+        order: { select: { id: true, orderNo: true, externalRef: true, status: true } },
+      },
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: max + 1,
+    });
+    const items = rows.slice(0, max).flatMap((b) => {
+      const reason = b.order ? strandedReason(b.template, b.date, hub.holidays, hub.active) : null;
+      if (!reason || !b.order) return [];
+      return [{ orderId: b.order.id, orderNo: b.order.orderNo, externalRef: b.order.externalRef, status: b.order.status, date: b.date, from: timeOf(b.template.startMin), to: timeOf(b.template.endMin), reason }];
+    });
+    return { items, truncated: rows.length > max };
   }
 
   /**
@@ -474,6 +504,12 @@ export class SlotsController {
   @Roles(Role.ADMIN, Role.OPS)
   updateTemplate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateSlotTemplateDto) {
     return this.slots.updateTemplate(id, dto);
+  }
+
+  /** Booked orders left in slots that no longer run, to move (task L39). Staff only, as every route without a role. */
+  @Get('hubs/:id/stranded-bookings')
+  stranded(@Param('id', ParseUUIDPipe) id: string) {
+    return this.slots.stranded(id);
   }
 
   @Get('hubs/:id/slots')

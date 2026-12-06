@@ -157,6 +157,8 @@ export interface OrderBody {
   confirmDuplicate?: boolean;
   /** Left out for cash to the driver, the default. */
   paymentMode?: 'ONLINE';
+  /** The receiver pays the driver at the drop instead (PRD BKG-14); cash or UPI, never online. */
+  receiverPays?: true;
   expectedPricePaise: number;
 }
 
@@ -172,7 +174,7 @@ const between = (raw: string, min: number, max: number): boolean => raw.trim().l
 export function orderBody(
   f: DetailsForm,
   quote: { quoteId: string; bookingPricePaise: number },
-  ctx: { goodsVersion: string; declaredValueRupees?: number; carrierRisk?: boolean; confirmDuplicate?: boolean; payOnline?: boolean },
+  ctx: { goodsVersion: string; declaredValueRupees?: number; carrierRisk?: boolean; confirmDuplicate?: boolean; payOnline?: boolean; receiverPays?: boolean },
 ): { body: OrderBody; errors: null } | { body: null; errors: FormErrors<DetailsForm> } {
   const errors: FormErrors<DetailsForm> = {};
   if (!between(f.pickupName, 2, 160)) errors.pickupName = 'errName';
@@ -181,6 +183,8 @@ export function orderBody(
   if (!between(f.dropAddress, 2, 300)) errors.dropAddress = 'errAddress';
   const phone = f.consigneePhone.trim() ? mobile(f.consigneePhone) : undefined;
   if (phone === null) errors.consigneePhone = 'errPhone';
+  // Whoever pays at the drop must be reachable: the driver calls them before handing over.
+  else if (ctx.receiverPays && !phone) errors.consigneePhone = 'errReceiverPhone';
   if (!between(f.material, 2, 160)) errors.material = 'errMaterial';
   const packages = f.packages.trim() ? wholeNumber(f.packages) : undefined;
   if (packages === null || (packages !== undefined && (packages < 1 || packages > 100_000))) errors.packages = 'errPackages';
@@ -203,7 +207,8 @@ export function orderBody(
   if (ctx.declaredValueRupees !== undefined) body.declaredValueRupees = ctx.declaredValueRupees;
   if (ctx.carrierRisk) body.carrierRisk = true;
   if (ctx.confirmDuplicate) body.confirmDuplicate = true;
-  if (ctx.payOnline) body.paymentMode = 'ONLINE';
+  if (ctx.receiverPays) body.receiverPays = true;
+  else if (ctx.payOnline) body.paymentMode = 'ONLINE';
   return { body, errors: null };
 }
 
@@ -211,6 +216,8 @@ export function orderBody(
 const KNOWN: Record<string, BookKey> = {
   NOT_SERVICEABLE: 'err_NOT_SERVICEABLE',
   NO_RATE: 'err_NO_RATE',
+  RECEIVER_PHONE_NEEDED: 'errReceiverPhone',
+  RECEIVER_PAYS_FEES_OWED: 'errReceiverOwes',
   PICKUP_IN_PAST: 'errWhenPast',
   OVER_CAPACITY: 'err_OVER_CAPACITY',
   VEHICLE_NOT_OFFERED: 'err_VEHICLE_NOT_OFFERED',

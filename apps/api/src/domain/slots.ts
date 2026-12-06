@@ -172,6 +172,19 @@ export function slotsBetween(templates: readonly SlotTemplateRule[], fromDate: s
   return out.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.endsAt.getTime() - b.endsAt.getTime() || a.templateId.localeCompare(b.templateId));
 }
 
+/** Why a booked slot no longer runs (task L39): the hub closed, a holiday added, or the template ended or not in force. */
+export type StrandedReason = 'HUB_CLOSED' | 'HOLIDAY' | 'SLOT_ENDED';
+
+/**
+ * Why an order booked in the template's slot on `date` is left in a slot that no longer runs, or null when the slot
+ * still runs. A booking keeps its place through such changes (staff move it or tell the customer), so this names them.
+ */
+export function strandedReason(template: SlotTemplateRule, date: string, holidays: readonly string[], hubActive: boolean): StrandedReason | null {
+  if (!hubActive) return 'HUB_CLOSED';
+  if (holidays.includes(date)) return 'HOLIDAY';
+  return slotOn(template, date, []) ? null : 'SLOT_ENDED';
+}
+
 export type SlotState = 'OPEN' | 'FULL' | 'CLOSED';
 
 /** Whether a slot can still be booked: CLOSED once its cut-off has passed, FULL when every place is taken. */

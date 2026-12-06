@@ -101,3 +101,22 @@ export function cutoffText(minutesBefore: number): string {
 }
 
 export const weekdayName = (w: Weekday): string => WEEKDAY_NAMES[w];
+
+/** Why a booked order's slot no longer runs (task L39). */
+export type StrandedReason = 'HUB_CLOSED' | 'HOLIDAY' | 'SLOT_ENDED';
+export interface StrandedBooking {
+  orderId: string; orderNo: string; externalRef: string | null; status: string; date: string; from: string; to: string; reason: StrandedReason;
+}
+export const STRANDED_REASON_TEXT: Record<StrandedReason, string> = {
+  HUB_CLOSED: 'The hub is closed',
+  HOLIDAY: 'A holiday at the hub',
+  SLOT_ENDED: 'The slot was ended',
+};
+
+/** The warning over the list, or null when no booked order is affected. */
+export function strandedText(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? 'One booked order is in a slot that no longer runs: move it to another slot or tell the customer.'
+    : `${count.toLocaleString('en-IN')} booked orders are in slots that no longer run: move them to other slots or tell the customers.`;
+}

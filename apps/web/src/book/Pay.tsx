@@ -27,21 +27,36 @@ export async function openCheckout(orderId: string, t: BookT): Promise<string | 
   }
 }
 
-/** Cash to the driver, or online now. Shown only when the install takes online payments. */
-export function PayChoice({ online, onChange }: { online: boolean; onChange: (online: boolean) => void }) {
+/** Who pays and how: the customer in cash to the driver, the receiver at the drop, or online now (offered only when the install takes online payments). */
+export type Payer = 'CASH' | 'RECEIVER' | 'ONLINE';
+
+/**
+ * The receiver option is left out while the customer owes earlier cancellation fees: they ride on this booking's price,
+ * and a receiver must not be asked for the sender's fees.
+ */
+export function PayChoice({ value, onChange, onlineOffered, receiverOffered }: { value: Payer; onChange: (payer: Payer) => void; onlineOffered: boolean; receiverOffered: boolean }) {
   const { t } = useBookT();
   return (
     <fieldset className="fieldset" data-testid="book-pay-choice">
       <legend>{t('payHowTitle')}</legend>
       <label className="check">
-        <input type="radio" name="pay" checked={!online} onChange={() => onChange(false)} />
+        <input type="radio" name="pay" checked={value === 'CASH'} onChange={() => onChange('CASH')} />
         <span>{t('payCash')}</span>
       </label>
-      <label className="check">
-        <input type="radio" name="pay" checked={online} onChange={() => onChange(true)} data-testid="book-pay-online" />
-        <span>{t('payOnlineOption')}</span>
-      </label>
-      {online && <p className="muted small">{t('payOnlineHint')}</p>}
+      {receiverOffered && (
+        <label className="check">
+          <input type="radio" name="pay" checked={value === 'RECEIVER'} onChange={() => onChange('RECEIVER')} data-testid="book-pay-receiver" />
+          <span>{t('payReceiver')}</span>
+        </label>
+      )}
+      {onlineOffered && (
+        <label className="check">
+          <input type="radio" name="pay" checked={value === 'ONLINE'} onChange={() => onChange('ONLINE')} data-testid="book-pay-online" />
+          <span>{t('payOnlineOption')}</span>
+        </label>
+      )}
+      {value === 'RECEIVER' && <p className="muted small">{t('payReceiverHint')}</p>}
+      {value === 'ONLINE' && <p className="muted small">{t('payOnlineHint')}</p>}
     </fieldset>
   );
 }

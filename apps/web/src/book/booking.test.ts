@@ -111,6 +111,16 @@ describe('the booking request', () => {
     expect(orderBody(details(), QUOTE, { goodsVersion: 'v3', payOnline: false }).body).not.toHaveProperty('paymentMode');
   });
 
+  it('has the receiver pay at the drop only with their mobile number, and never online as well', () => {
+    expect(orderBody(details({ consigneePhone: '98450 12345' }), QUOTE, { goodsVersion: 'v3', receiverPays: true }).body).toMatchObject({ receiverPays: true, consigneePhone: '9845012345' });
+    expect(orderBody(details({ consigneePhone: '' }), QUOTE, { goodsVersion: 'v3', receiverPays: true }).errors).toEqual({ consigneePhone: 'errReceiverPhone' });
+    expect(orderBody(details({ consigneePhone: '12345' }), QUOTE, { goodsVersion: 'v3', receiverPays: true }).errors).toEqual({ consigneePhone: 'errPhone' });
+    const both = orderBody(details({ consigneePhone: '9845012345' }), QUOTE, { goodsVersion: 'v3', receiverPays: true, payOnline: true }).body;
+    expect(both).toMatchObject({ receiverPays: true });
+    expect(both).not.toHaveProperty('paymentMode');
+    expect(orderBody(details(), QUOTE, { goodsVersion: 'v3' }).body).not.toHaveProperty('receiverPays');
+  });
+
   it('refuses missing details and an unaccepted goods list', () => {
     const r = orderBody(details({ pickupName: 'R', dropAddress: '', consigneePhone: '12345', material: '', packages: '0', notes: 'x'.repeat(501), goodsAccepted: false }), QUOTE, { goodsVersion: 'v3' });
     expect(r.errors).toEqual({ pickupName: 'errName', dropAddress: 'errAddress', consigneePhone: 'errPhone', material: 'errMaterial', packages: 'errPackages', notes: 'errNotes', goodsAccepted: 'errGoods' });
@@ -142,7 +152,7 @@ describe('refusals', () => {
 });
 
 const order = (over: Partial<BookingOrder> = {}): BookingOrder => ({
-  id: 'o1', orderNo: 'BK/1', status: 'OPEN', channel: 'BOOKING', serviceType: 'CITY_ON_DEMAND', vehicleType: 'TATA_ACE', paymentMode: 'CASH', paymentStatus: 'NOT_DUE', payBy: null, pricePaise: 65000, fareLines: [], helpers: 0,
+  id: 'o1', orderNo: 'BK/1', status: 'OPEN', channel: 'BOOKING', serviceType: 'CITY_ON_DEMAND', vehicleType: 'TATA_ACE', paymentMode: 'CASH', fareAtDrop: false, paymentStatus: 'NOT_DUE', payBy: null, pricePaise: 65000, fareLines: [], helpers: 0,
   pickupName: 'Ravi', pickupAddress: 'MG Road', pickupPincode: null, dropName: 'Asha', dropAddress: 'ITPL', dropPincode: null, consigneePhone: null, material: 'Furniture', weightKg: 400,
   packages: null, notes: null, reportingAt: null, createdAt: '2026-12-04T06:00:00Z', declaredValueRupees: null, carrierRisk: false, liabilityCapPaise: null, trip: null, ...over,
 });
