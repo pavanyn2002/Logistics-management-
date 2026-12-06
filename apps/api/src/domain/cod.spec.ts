@@ -1,4 +1,4 @@
-import { allocate, cashUp, codAmountProblem, remittanceCsv, rupeeFigure } from './cod';
+import { allocate, cashUp, codAmountProblem, nettingOn, pickNetting, remittanceCsv, rupeeFigure } from './cod';
 
 describe('cash on delivery rules', () => {
   it('takes whole paise up to the limit, and none at all', () => {
@@ -37,5 +37,30 @@ describe('cash on delivery rules', () => {
       '',
     ]);
     expect(rupeeFigure(-250)).toBe('-2.50');
+  });
+  it("nets a merchant's invoices out of its COD only when it or the setting says so (L44)", () => {
+    expect(nettingOn('DEFAULT', false)).toBe(false);
+    expect(nettingOn('DEFAULT', true)).toBe(true);
+    expect(nettingOn('ON', false)).toBe(true);
+    expect(nettingOn('OFF', true)).toBe(false);
+  });
+
+  it('takes whole invoices oldest first while they fit, skipping one too large and those with nothing owed (L44)', () => {
+    const inv = (id: string, duePaise: number) => ({ id, duePaise });
+    expect(pickNetting(1000_00, [inv('a', 400_00), inv('b', 700_00), inv('c', 500_00), inv('d', 100_00)])).toEqual({ picked: [inv('a', 400_00), inv('c', 500_00), inv('d', 100_00)], nettedPaise: 1000_00 });
+    expect(pickNetting(300_00, [inv('a', 400_00)])).toEqual({ picked: [], nettedPaise: 0 });
+    expect(pickNetting(300_00, [inv('a', 0), inv('b', 300_00)])).toEqual({ picked: [inv('b', 300_00)], nettedPaise: 300_00 });
+    expect(pickNetting(500_00, [])).toEqual({ picked: [], nettedPaise: 0 });
+  });
+
+  it('lists the invoices taken off on the statement and what is paid (L44)', () => {
+    const csv = remittanceCsv(
+      [{ orderNo: 'ORD/1', externalRef: null, collectedAt: new Date('2026-12-08T06:00:00Z'), mode: 'CASH', amountPaise: 1000_00 }],
+      [{ invoiceNo: 'INV/2026-27/000001', issuedAt: new Date('2026-12-07T06:00:00Z'), nettedPaise: 945_00 }],
+    );
+    expect(csv).toContain('Total,,,,1000.00\r\n');
+    expect(csv).toContain('Less invoice INV/2026-27/000001,,');
+    expect(csv).toContain('2026-12-07 11:30,,945.00\r\n');
+    expect(csv).toContain('Paid,,,,55.00\r\n');
   });
 });

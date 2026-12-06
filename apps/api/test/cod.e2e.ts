@@ -166,7 +166,8 @@ describe('cash on delivery', () => {
     const drafts = await Promise.all([F().post('/cod/remittances', { customerId: m.customer.id }), F().post('/cod/remittances', { customerId: m.customer.id })]);
     expect(drafts.map((r) => r.status).sort()).toEqual([201, 409]);
     const r = drafts.find((x) => x.status === 201)!.body;
-    expect(r).toMatchObject({ status: 'DRAFT', totalPaise: 1999_50, remittanceNo: expect.stringMatching(/^COD\//) });
+    // Netting is off by default: the whole COD is paid on (L44).
+    expect(r).toMatchObject({ status: 'DRAFT', totalPaise: 1999_50, codPaise: 1999_50, nettedPaise: 0, remittanceNo: expect.stringMatching(/^COD\//) });
 
     const csv = await F().get(`/cod/remittances/${r.id}/csv`).expect(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
@@ -186,6 +187,117 @@ describe('cash on delivery', () => {
     expect((await F().post(`/cod/remittances/${r.id}/cancel`).expect(409)).body.code).toBe('REMITTANCE_NOT_DRAFT');
     expect(await codPayable(m.customer.id)).toBe(0);
     expect((await F().get('/ledger/trial-balance').expect(200)).body.balanced).toBe(true);
+  });
+
+  /** Delivers COD orders on one route, verifies their PODs, counts the cash in and raises their invoices. */
+  async function deliveredAndInvoiced(m: Awaited<ReturnType<typeof merchant>>, cods: number[]) {
+    const orders = [];
+    for (const codPaise of cods) orders.push((await hubOrder(m, { codPaise }).expect(201)).body as { id: string });
+    const { routeId, trips, D } = await routeAtDrops(m, orders.map((o) => o.id));
+    for (const [i, t] of trips.entries()) {
+      for (const to of ['AT_DROP', 'UNLOADED']) await D.post(`/trips/${t}/transition`, { to }).expect(201);
+      await D.post(`/trips/${t}/cod`, { amountPaise: cods[i], mode: 'CASH' }).expect(201);
+      await pod(D, t, 201);
+      await A().post(`/trips/${t}/pod/verify`, { approve: true }).expect(201);
+    }
+    await A().post(`/routes/${routeId}/cash-up`, { countedPaise: cods.reduce((s, c) => s + c, 0) }).expect(201);
+    const invoices = [];
+    for (const t of trips) invoices.push((await F().post(`/trips/${t}/invoice`).expect(201)).body as { id: string; invoiceNo: string; totalPaise: number });
+    return invoices;
+  }
+
+  it("takes a merchant's unpaid delivery invoices off its COD statement when netting is on for it (L44)", async () => {
+    const m = await merchant();
+    // Only finance and admins choose, and only for a merchant.
+    await ctx.api((await ctx.staff('OPS')).token).put(`/parties/${m.customer.id}/cod-netting`, { netting: 'ON' }).expect(403);
+    await F().put(`/parties/${m.customer.id}/cod-netting`, { netting: 'SOMETIMES' }).expect(400);
+    const driver = await world.ownerDriver();
+    expect((await F().put(`/parties/${driver.id}/cod-netting`, { netting: 'ON' }).expect(409)).body.code).toBe('NOT_A_CUSTOMER');
+    expect((await F().put(`/parties/${m.customer.id}/cod-netting`, { netting: 'ON' }).expect(200)).body).toMatchObject({ codNetting: 'ON' });
+
+    const [inv1, inv2] = await deliveredAndInvoiced(m, [2500_00, 300_00]);
+    const netted = inv1.totalPaise + inv2.totalPaise;
+    expect(netted).toBeLessThanOrEqual(2800_00);
+
+    // Both invoices fit in the COD held: they are taken off, and the rest is paid.
+    const draft = (await F().post('/cod/remittances', { customerId: m.customer.id }).expect(201)).body;
+    expect(draft).toMatchObject({ codPaise: 2800_00, nettedPaise: netted, totalPaise: 2800_00 - netted });
+    // An invoice held on the statement is not received a second time.
+    expect((await F().post(`/invoices/${inv1.id}/pay`, { reference: 'NEFT-123456' }).expect(409)).body.code).toBe('ON_REMITTANCE');
+    // Withdrawn, the invoices are open again; drafted again, they are held again.
+    await F().post(`/cod/remittances/${draft.id}/cancel`).expect(201);
+    expect(await ctx.prisma.invoice.count({ where: { id: { in: [inv1.id, inv2.id] }, remittanceId: null, status: 'ISSUED' } })).toBe(2);
+    const r = (await F().post('/cod/remittances', { customerId: m.customer.id }).expect(201)).body;
+    expect(r).toMatchObject({ nettedPaise: netted, totalPaise: 2800_00 - netted });
+    const seen = (await F().get(`/cod/remittances/${r.id}`).expect(200)).body;
+    expect(seen.invoices.map((i: { invoiceNo: string; nettedPaise: number }) => [i.invoiceNo, i.nettedPaise])).toEqual([[inv1.invoiceNo, inv1.totalPaise], [inv2.invoiceNo, inv2.totalPaise]]);
+    // The store sees what was taken off its statement.
+    expect((await ctx.api().get(`/platform/cod/remittances/${r.id}`).set('X-Api-Key', m.key).expect(200)).body)
+      .toMatchObject({ nettedPaise: netted, invoices: [expect.objectContaining({ invoiceNo: inv1.invoiceNo }), expect.objectContaining({ invoiceNo: inv2.invoiceNo })] });
+    const csv = (await F().get(`/cod/remittances/${r.id}/csv`).expect(200)).text;
+    expect(csv).toContain(`Less invoice ${inv1.invoiceNo}`);
+    expect(csv).toContain(`Paid,,,,${((2800_00 - netted) / 100).toFixed(2)}`);
+
+    // Money is still sent to the merchant, so the bank reference is needed.
+    expect((await F().post(`/cod/remittances/${r.id}/pay`, {}).expect(400)).body.code).toBe('REFERENCE_REQUIRED');
+    // What an invoice owes is checked again at payment: a change since the draft (a refund of an online payment) stops it.
+    await ctx.prisma.invoice.update({ where: { id: inv2.id }, data: { nettedPaise: inv2.totalPaise - 1 } });
+    expect((await F().post(`/cod/remittances/${r.id}/pay`, { reference: 'HDFCR52026120699999' }).expect(409)).body.code).toBe('REMITTANCE_CHANGED');
+    await ctx.prisma.invoice.update({ where: { id: inv2.id }, data: { nettedPaise: inv2.totalPaise } });
+    await F().post(`/cod/remittances/${r.id}/pay`, { reference: 'HDFCR52026120699999' }).expect(201);
+    expect(await ctx.prisma.invoice.count({ where: { id: { in: [inv1.id, inv2.id] }, status: 'PAID', remittanceId: r.id } })).toBe(2);
+    const receivable = await ctx.prisma.ledgerEntry.aggregate({ where: { account: 'CUSTOMER_RECEIVABLE', partyId: m.customer.id }, _sum: { debitPaise: true, creditPaise: true } });
+    expect((receivable._sum.debitPaise ?? 0) - (receivable._sum.creditPaise ?? 0)).toBe(0);
+    expect(await codPayable(m.customer.id)).toBe(0);
+    const bank = await ctx.prisma.ledgerEntry.aggregate({ where: { account: 'BANK', memo: { contains: r.remittanceNo } }, _sum: { creditPaise: true } });
+    expect(bank._sum.creditPaise).toBe(2800_00 - netted);
+    expect((await F().get('/ledger/trial-balance').expect(200)).body.balanced).toBe(true);
+  });
+
+  it('settles a statement its invoices take whole without a bank transfer (L44)', async () => {
+    const m = await merchant();
+    // A first delivery's COD is paid on in full (netting off); its invoice stays open.
+    const [first] = await deliveredAndInvoiced(m, [5000_00]);
+    const paidOn = (await F().post('/cod/remittances', { customerId: m.customer.id }).expect(201)).body;
+    expect(paidOn.nettedPaise).toBe(0);
+    await F().post(`/cod/remittances/${paidOn.id}/pay`, { reference: 'HDFCR52026120611111' }).expect(201);
+    // The next delivery holds exactly what the open invoice owes; with netting on, the invoice takes all of it.
+    const [second] = await deliveredAndInvoiced(m, [first.totalPaise]);
+    await F().put(`/parties/${m.customer.id}/cod-netting`, { netting: 'ON' }).expect(200);
+    const r = (await F().post('/cod/remittances', { customerId: m.customer.id }).expect(201)).body;
+    expect(r).toMatchObject({ codPaise: first.totalPaise, nettedPaise: first.totalPaise, totalPaise: 0 });
+    // Nothing is transferred, so no bank reference is asked for or kept.
+    expect((await F().post(`/cod/remittances/${r.id}/pay`, {}).expect(201)).body).toMatchObject({ status: 'PAID', reference: null });
+    expect((await ctx.prisma.invoice.findUniqueOrThrow({ where: { id: first.id } })).status).toBe('PAID');
+    expect((await ctx.prisma.invoice.findUniqueOrThrow({ where: { id: second.id } })).status).toBe('ISSUED');
+    expect(await ctx.prisma.ledgerEntry.count({ where: { account: 'BANK', memo: { contains: r.remittanceNo } } })).toBe(0);
+    expect(await codPayable(m.customer.id)).toBe(0);
+    expect((await F().get('/ledger/trial-balance').expect(200)).body.balanced).toBe(true);
+  });
+
+  it('follows the setting for a merchant left on the default, and never nets one set to never (L44)', async () => {
+    const m = await merchant();
+    const [inv] = await deliveredAndInvoiced(m, [2000_00]);
+    const draft = async () => (await F().post('/cod/remittances', { customerId: m.customer.id }).expect(201)).body as { id: string; nettedPaise: number };
+    try {
+      // The setting is off: nothing is taken off.
+      let r = await draft();
+      expect(r.nettedPaise).toBe(0);
+      await F().post(`/cod/remittances/${r.id}/cancel`).expect(201);
+      // Turned on, the default merchant is netted.
+      await A().put('/settings/cash', { value: { codNetFreight: true } }).expect(200);
+      r = await draft();
+      expect(r.nettedPaise).toBe(inv.totalPaise);
+      await F().post(`/cod/remittances/${r.id}/cancel`).expect(201);
+      // Set to never, it is not, whatever the setting says.
+      await F().put(`/parties/${m.customer.id}/cod-netting`, { netting: 'OFF' }).expect(200);
+      r = await draft();
+      expect(r.nettedPaise).toBe(0);
+      // And its invoice can be received the usual way.
+      await F().post(`/invoices/${inv.id}/pay`, { reference: 'NEFT-654321' }).expect(201);
+    } finally {
+      await A().put('/settings/cash', { value: { codNetFreight: false } }).expect(200);
+    }
   });
 
   it('lets a draft statement be withdrawn, its collections waiting for the next one, and a deposit clear the goods\' cash too', async () => {

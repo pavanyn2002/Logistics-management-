@@ -167,6 +167,9 @@ model Party {
   homeHub                  Hub?         @relation("HubDrivers", fields: [homeHubId], references: [id])
   /// A customer that is the client's own store (PRD FLT-3): delivering its goods raises no transport invoice.
   ownStore                 Boolean      @default(false)
+  /// Whether this merchant's unpaid delivery invoices are taken off its COD statements (task L44): DEFAULT follows the
+  /// `cash.codNetFreight` setting.
+  codNetting               CodNetting   @default(DEFAULT)
   status                   RecordStatus @default(PENDING)
   /// Set when the party was erased on request (DPDP); an erased party is never reinstated.
   erasedAt                 DateTime?
@@ -1447,8 +1450,13 @@ model Invoice {
   issuedAt     DateTime      @default(now())
   paidAt       DateTime?
   createdById  String
+  /// The COD statement that pays this invoice out of the merchant's COD (task L44), and how much it takes.
+  remittanceId String?
+  remittance   CodRemittance? @relation(fields: [remittanceId], references: [id])
+  nettedPaise  Int?
 
   @@index([customerId])
+  @@index([remittanceId])
 }
 
 /// A driver's online spell with one vehicle (PRD DSP-1). The live position is in Redis; this is the history.
@@ -1527,6 +1535,13 @@ enum RemittanceStatus {
   CANCELLED
 }
 
+/// A merchant's choice about COD netting (task L44): follow the setting, or always, or never.
+enum CodNetting {
+  DEFAULT
+  ON
+  OFF
+}
+
 /// A statement of COD paid on to a merchant (PRD FLT-4): drafted from collections the operator holds, then paid by bank.
 model CodRemittance {
   id           String           @id @default(uuid())
@@ -1534,7 +1549,11 @@ model CodRemittance {
   customerId   String
   customer     Party            @relation(fields: [customerId], references: [id])
   status       RemittanceStatus @default(DRAFT)
+  /// What is paid to the merchant: the COD collected (`codPaise`) less its delivery invoices taken off (`nettedPaise`).
   totalPaise   Int
+  /// The goods' value collected on the statement's lines, and the part of it kept for the merchant's invoices (L44).
+  codPaise     Int
+  nettedPaise  Int              @default(0)
   /// The bank transfer's reference (UTR), when paid.
   reference    String?
   createdById  String
@@ -1542,6 +1561,7 @@ model CodRemittance {
   paidAt       DateTime?
   paidById     String?
   collections  CodCollection[]
+  invoices     Invoice[]
 
   @@index([customerId, createdAt])
   @@index([status])

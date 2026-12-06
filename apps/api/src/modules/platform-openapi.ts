@@ -70,7 +70,7 @@ const ORDER = {
 };
 const REMITTANCE = {
   id: '3b2a1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d', remittanceNo: 'COD/2026-27/000012', customerId: '6f5e4d3c-2b1a-4c0d-9e8f-7a6b5c4d3e2f',
-  customer: { id: '6f5e4d3c-2b1a-4c0d-9e8f-7a6b5c4d3e2f', name: 'Acme Stores' }, status: 'PAID', totalPaise: 2549900, reference: 'HDFCR52026120912345',
+  customer: { id: '6f5e4d3c-2b1a-4c0d-9e8f-7a6b5c4d3e2f', name: 'Acme Stores' }, status: 'PAID', codPaise: 2655100, nettedPaise: 105200, totalPaise: 2549900, reference: 'HDFCR52026120912345',
   createdAt: '2026-12-09T05:00:00.000Z', paidAt: '2026-12-09T09:30:00.000Z',
 };
 const ORDER_BODY = {
@@ -124,7 +124,10 @@ const PLATFORM_ORDER_SCHEMA = obj({
 });
 
 const REMITTANCE_FIELDS = {
-  id: str(), remittanceNo: str(), customerId: str(), customer: obj({ id: str(), name: str() }), status: str('DRAFT, PAID or CANCELLED'), totalPaise: int(),
+  id: str(), remittanceNo: str(), customerId: str(), customer: obj({ id: str(), name: str() }), status: str('DRAFT, PAID or CANCELLED'),
+  codPaise: int('The cash on delivery collected for you on this statement.'),
+  nettedPaise: int('Your unpaid delivery invoices taken off it, when that is agreed with you (listed on the statement); 0 otherwise.'),
+  totalPaise: int('What is paid to you: codPaise less nettedPaise.'),
   reference: nullable(str('The bank transfer reference (UTR), once paid.')), createdAt: str(undefined, { format: 'date-time' }), paidAt: nullable(str(undefined, { format: 'date-time' })),
 };
 const REMITTANCE_SCHEMA = obj(REMITTANCE_FIELDS);
@@ -230,13 +233,15 @@ export function platformOpenApi(): Obj {
         get: op('Your cash on delivery statements, newest first.', { responses: { 200: { description: 'OK', content: json(obj({ items: arr(ref('Remittance')) }), { items: [REMITTANCE] }) }, ...errors(401, 429) } }),
       },
       '/platform/cod/remittances/{id}': {
-        get: op('A statement with the collections on it.', {
+        get: op('A statement with the collections on it, and any of your delivery invoices taken off it.', {
           parameters: [{ name: 'id', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }],
           responses: {
             200: {
               description: 'OK',
-              content: json(obj({ ...REMITTANCE_FIELDS, collections: arr(obj({ id: str(), amountPaise: int(), mode: str(), reference: nullable(str()), collectedAt: str(), order: obj({ id: str(), orderNo: str(), externalRef: nullable(str()) }) })) }), {
+              content: json(obj({ ...REMITTANCE_FIELDS, collections: arr(obj({ id: str(), amountPaise: int(), mode: str(), reference: nullable(str()), collectedAt: str(), order: obj({ id: str(), orderNo: str(), externalRef: nullable(str()) }) })),
+                invoices: arr(obj({ id: str(), invoiceNo: str(), issuedAt: str(undefined, { format: 'date-time' }), nettedPaise: int(), trip: obj({ tripNo: str() }) })) }), {
                 ...REMITTANCE, collections: [{ id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', amountPaise: 149950, mode: 'CASH', reference: null, collectedAt: '2026-12-08T06:10:00.000Z', order: { id: ORDER.id, orderNo: ORDER.orderNo, externalRef: ORDER.externalRef } }],
+                invoices: [{ id: '7e6d5c4b-3a29-4180-9f8e-7d6c5b4a3928', invoiceNo: 'INV/2026-27/000431', issuedAt: '2026-12-08T12:00:00.000Z', nettedPaise: 105200, trip: { tripNo: 'TRP/2026-27/001207' } }],
               }),
             },
             ...errors(401, 429), ...refused(404, 'No such statement of yours.', 'NOT_FOUND', 'Remittance not found'),
@@ -244,7 +249,7 @@ export function platformOpenApi(): Obj {
         }),
       },
       '/platform/cod/remittances/{id}/csv': {
-        get: op('The statement as CSV, with a total.', {
+        get: op('The statement as CSV, with a total, any invoices taken off and what is paid.', {
           parameters: [{ name: 'id', in: 'path', required: true, schema: str(undefined, { format: 'uuid' }) }],
           responses: { 200: { description: 'CSV', content: { 'text/csv': { schema: str() } } }, ...errors(401, 429), ...refused(404, 'No such statement of yours.', 'NOT_FOUND', 'Remittance not found') },
         }),

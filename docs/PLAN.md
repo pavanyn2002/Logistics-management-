@@ -86,6 +86,7 @@ accounts. Each task is one run of the ship-task skill, in this order:
 | L41 | Gap from L36. Built 6 Dec 2026: the receiver is sent a corrected delivery window when a re-plan on the road moves it 15 minutes or more, or the route will miss their slot | RTS-8 | — |
 | L42 | Gap from L36. Built 6 Dec 2026: the supplier is paid for a failed attempt booked again, through a settlement with maker-checker, the trip left REBOOKED | FIN-4, RTS-9 | — |
 | L43 | Gap from L36. Built 6 Dec 2026: the person handing a reverse pickup over is sent the pickup window, corrections and "you are next"; the tracking link shows the pickup window | RTS-8, RTS-9 | — |
+| L44 | Gap from L35 (owner, 6 Dec 2026). Built 6 Dec 2026: COD statements take the merchant's unpaid delivery invoices off, whole ones oldest first, when `cash.codNetFreight` or the merchant's own choice says so | FLT-4 | — |
 
 Release 1's own remaining items (live provider checks, L2 for platforms, L14, publishing L12, L25 after the pilot)
 are unchanged.

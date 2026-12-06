@@ -62,8 +62,10 @@ export interface AppSettings {
    * Cash paid to a supplier in a day (advances), and the cash a driver may hold from cash orders before new cash orders
    * are refused to them (PRD PAY-1). `codMaxPaise`: the most an order may ask the driver to collect for the goods at the
    * drop (PRD BKG-13); the operator's own limit, kept below the Income-tax Act s.269ST cash limit (⚠ verify, COMPLIANCE §8).
+   * `codNetFreight`: whether a merchant's unpaid delivery invoices are taken off its COD statements (task L44); each
+   * merchant may follow it or choose always or never (`Party.codNetting`). Off until the client and its CA agree.
    */
-  cash: { dailyCapPaise: number; driverCashLimitPaise: number; codMaxPaise: number };
+  cash: { dailyCapPaise: number; driverCashLimitPaise: number; codMaxPaise: number; codNetFreight: boolean };
   alerts: { documentExpiryDays: number[]; staleTrackingMinutes: number };
   /**
    * Online drivers report their position every `pingIntervalSec`; one silent for `timeoutSec` is taken offline and
@@ -185,7 +187,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   routing: { serviceMinutes: 5, roadFactorBp: 13_000, lateGraceMinutes: 15, maxShiftMinutes: 600 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
-  cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00, codMaxPaise: 50_000_00 },
+  cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00, codMaxPaise: 50_000_00, codNetFreight: false },
   alerts: { documentExpiryDays: [30, 15, 7, 1], staleTrackingMinutes: 60 },
   presence: { pingIntervalSec: 10, timeoutSec: 60 },
   dispatch: {

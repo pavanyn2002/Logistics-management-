@@ -25,6 +25,31 @@ export async function onlineReceivedPaise(tx: Prisma.TransactionClient, orderId:
   return paid.reduce((sum, p) => sum + refundDue(p.amountPaise, refundedSoFar(p.refunds)), 0);
 }
 
+/**
+ * What is still owed on an issued invoice: its total less the cash the driver took for it and what was paid online
+ * (task L44 shares this with the invoice receipt).
+ */
+export async function invoiceDuePaise(tx: Prisma.TransactionClient, inv: { id: string; tripId: string; totalPaise: number }): Promise<number> {
+  return (await invoicesDuePaise(tx, [inv])).get(inv.id) ?? 0;
+}
+
+/** What is still owed on each of several invoices, in three queries whatever their number (review of L44). */
+export async function invoicesDuePaise(tx: Prisma.TransactionClient, invs: readonly { id: string; tripId: string; totalPaise: number }[]): Promise<Map<string, number>> {
+  const tripIds = invs.map((i) => i.tripId);
+  const [cash, trips] = await Promise.all([
+    tx.cashCollection.findMany({ where: { tripId: { in: tripIds } }, select: { tripId: true, amountPaise: true } }),
+    tx.trip.findMany({ where: { id: { in: tripIds } }, select: { id: true, orderId: true } }),
+  ]);
+  const payments = await tx.payment.findMany({
+    where: { orderId: { in: trips.map((t) => t.orderId) }, status: 'PAID' }, select: { orderId: true, amountPaise: true, refunds: { select: { amountPaise: true, status: true } } },
+  });
+  const online = new Map<string, number>();
+  for (const p of payments) online.set(p.orderId, (online.get(p.orderId) ?? 0) + refundDue(p.amountPaise, refundedSoFar(p.refunds)));
+  const cashBy = new Map(cash.map((c) => [c.tripId, c.amountPaise]));
+  const orderBy = new Map(trips.map((t) => [t.id, t.orderId]));
+  return new Map(invs.map((i) => [i.id, Math.max(0, i.totalPaise - (cashBy.get(i.tripId) ?? 0) - (online.get(orderBy.get(i.tripId) ?? '') ?? 0))]));
+}
+
 type Tx = Prisma.TransactionClient;
 type ChargeInput = (ChargeDto | (Omit<ChargeDto, 'kind'> & { kind: string })) & { fileId?: string };
 
@@ -362,12 +387,14 @@ export class FinanceService {
     return this.prisma.$transaction(async (tx) => {
       const inv = await tx.invoice.findUnique({ where: { id } });
       if (!inv) throw notFound('Invoice');
-      const claimed = await tx.invoice.updateMany({ where: { id, status: 'ISSUED' }, data: { status: 'PAID', paidAt: new Date() } });
-      if (claimed.count !== 1) throw new DomainError('NOT_ISSUED', `Invoice is ${inv.status}`, 409);
+      // An invoice on a COD statement is paid by that statement (task L44), not received again here.
+      const claimed = await tx.invoice.updateMany({ where: { id, status: 'ISSUED', remittanceId: null }, data: { status: 'PAID', paidAt: new Date() } });
+      if (claimed.count !== 1) {
+        if (inv.status === 'ISSUED' && inv.remittanceId) throw new DomainError('ON_REMITTANCE', 'This invoice is being paid out of the merchant\'s COD on a statement', 409);
+        throw new DomainError('NOT_ISSUED', `Invoice is ${inv.status}`, 409);
+      }
       // Part paid in cash to the driver or online: only the rest comes in now.
-      const cash = await tx.cashCollection.findUnique({ where: { tripId: inv.tripId }, select: { amountPaise: true } });
-      const { orderId } = await tx.trip.findUniqueOrThrow({ where: { id: inv.tripId }, select: { orderId: true } });
-      const due = Math.max(0, inv.totalPaise - (cash?.amountPaise ?? 0) - (await onlineReceivedPaise(tx, orderId)));
+      const due = await invoiceDuePaise(tx, inv);
       await this.post(tx, inv.tripId, `Receipt for ${inv.invoiceNo} (${dto.reference})`, [
         { account: 'BANK', debit: due },
         { account: 'CUSTOMER_RECEIVABLE', partyId: inv.customerId, credit: due },

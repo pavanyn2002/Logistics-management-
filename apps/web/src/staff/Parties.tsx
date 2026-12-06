@@ -1,3 +1,4 @@
+import { CodNettingCard } from './Cod';
 import { EmploymentCard, OwnStoreCard } from './Fleet';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -536,6 +537,7 @@ export function PartyDetail() {
               <DocumentsPanel documents={p.documents} subject={{ partyId: p.id }} isDriver={p.roles.includes('DRIVER')} />
               {p.roles.includes('DRIVER') && <EmploymentCard key={`${p.employment ?? 'GIG'}:${p.employerId ?? ''}:${p.homeHubId ?? ''}`} party={p} />}
               {p.roles.includes('CUSTOMER') && <OwnStoreCard party={p} />}
+              {p.roles.includes('CUSTOMER') && <CodNettingCard party={p} />}
               {p.roles.includes('DRIVER') && <WorkerIds key={`${p.eshramUan ?? ''}:${p.stateWorkerId ?? ''}`} party={p} />}
               {p.roles.includes('DRIVER') && can(user.role, 'deactivation.list') && <DriverDeactivations party={p} />}
               {p.roles.includes('CUSTOMER') && <BookingAccountCard partyId={p.id} />}

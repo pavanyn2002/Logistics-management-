@@ -50,6 +50,31 @@ export function allocate(amountPaise: number, open: Array<{ id: string; outstand
   return out;
 }
 
+/** Whether a merchant's COD statements take its unpaid delivery invoices off (task L44): its own choice, else the setting. */
+export const nettingOn = (choice: 'DEFAULT' | 'ON' | 'OFF', setting: boolean): boolean => (choice === 'DEFAULT' ? setting : choice === 'ON');
+
+/**
+ * The invoices a COD statement pays out of `codPaise` (task L44): whole invoices only, oldest first, each taken while
+ * it still fits in what is left; one too large is skipped for a later statement, and nothing is part paid (an invoice
+ * is either open or paid). Returns them in the order given, with what is netted in all.
+ */
+export function pickNetting<T extends { id: string; duePaise: number }>(codPaise: number, open: readonly T[]): { picked: T[]; nettedPaise: number } {
+  let left = codPaise;
+  const picked: T[] = [];
+  for (const inv of open) {
+    if (inv.duePaise <= 0 || inv.duePaise > left) continue;
+    picked.push(inv);
+    left -= inv.duePaise;
+  }
+  return { picked, nettedPaise: codPaise - left };
+}
+
+export interface NettedInvoice {
+  invoiceNo: string;
+  issuedAt: Date;
+  nettedPaise: number;
+}
+
 export interface RemittanceLine {
   orderNo: string;
   externalRef: string | null;
@@ -64,13 +89,21 @@ const csvCell = (v: string) => {
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 
-/** The remittance statement a merchant reconciles against their own orders. */
-export function remittanceCsv(lines: RemittanceLine[]): string {
+/**
+ * The remittance statement a merchant reconciles against their own orders: the COD collected, then (task L44) the
+ * delivery invoices taken off it, and what is paid.
+ */
+export function remittanceCsv(lines: RemittanceLine[], netted: readonly NettedInvoice[] = []): string {
   const rows = [['Order', 'Store reference', 'Collected on (IST)', 'Mode', 'Amount (Rs)']];
   for (const l of lines) {
     rows.push([l.orderNo, l.externalRef ?? '', istDateTime(l.collectedAt), l.mode, rupeeFigure(l.amountPaise)]);
   }
-  rows.push(['Total', '', '', '', rupeeFigure(lines.reduce((s, l) => s + l.amountPaise, 0))]);
+  const cod = lines.reduce((s, l) => s + l.amountPaise, 0);
+  rows.push(['Total', '', '', '', rupeeFigure(cod)]);
+  if (netted.length) {
+    for (const n of netted) rows.push([`Less invoice ${n.invoiceNo}`, '', istDateTime(n.issuedAt), '', rupeeFigure(n.nettedPaise)]);
+    rows.push(['Paid', '', '', '', rupeeFigure(cod - netted.reduce((s, n) => s + n.nettedPaise, 0))]);
+  }
   return `${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 

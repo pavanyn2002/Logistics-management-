@@ -27,11 +27,22 @@ export interface Remittance {
   customerId: string;
   customer: { id: string; name: string };
   status: RemittanceStatus;
+  /** What is paid: the COD collected less the invoices taken off it (task L44). */
   totalPaise: number;
+  codPaise: number;
+  nettedPaise: number;
   reference: string | null;
   createdAt: string;
   paidAt: string | null;
 }
+
+/** Whether a merchant's unpaid delivery invoices come off its COD statements (task L44). */
+export type CodNetting = 'DEFAULT' | 'ON' | 'OFF';
+export const NETTING_OPTIONS: { value: CodNetting; label: string }[] = [
+  { value: 'DEFAULT', label: 'As the cash settings say' },
+  { value: 'ON', label: 'Always take its invoices off' },
+  { value: 'OFF', label: 'Never: it pays its invoices itself' },
+];
 
 export interface RouteCash {
   route: { id: string; routeNo: string; driver: { id: string; name: string | null } | null };

@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
-import { PaymentMode, Prisma, RemittanceStatus, Role } from '@prisma/client';
+import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { CodNetting, PaymentMode, Prisma, RemittanceStatus, Role } from '@prisma/client';
 import type { Response } from 'express';
 import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles, isStaff } from '../common/auth';
@@ -7,10 +7,11 @@ import { MAX_PAISE } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
-import { AT_THE_DROP, DOOR_MODES, type DoorMode, allocate, cashUp, remittanceCsv } from '../domain/cod';
+import { AT_THE_DROP, DOOR_MODES, type DoorMode, allocate, cashUp, nettingOn, pickNetting, remittanceCsv } from '../domain/cod';
 import { routeStatus, stopStatus } from '../domain/routes';
 import { financialYear, seriesNumber } from '../domain/eway';
-import { FinanceService, lockDriverCash } from './finance';
+import { FinanceService, invoicesDuePaise, lockDriverCash } from './finance';
+import { SettingsService } from './settings';
 
 type Tx = Prisma.TransactionClient;
 
@@ -58,8 +59,18 @@ class DraftRemittanceDto {
   @IsUUID() customerId: string;
 }
 
+class CodNettingDto {
+  @IsEnum(CodNetting) netting: CodNetting;
+}
+
+/** A statement with hundreds of lines and invoices is still made or paid in one transaction. */
+const STATEMENT_TIMEOUT_MS = 30_000;
+/** How many open invoices a statement looks at to take off (oldest first). */
+const NETTING_READ = 500;
+
 class PayRemittanceDto {
-  @IsString() @Matches(/^[A-Za-z0-9-]{6,40}$/, { message: 'reference is the bank transfer reference (UTR): 6 to 40 letters, digits or dashes' }) reference: string;
+  /** Required unless the statement's invoices took the whole COD (task L44). */
+  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9-]{6,40}$/, { message: 'reference is the bank transfer reference (UTR): 6 to 40 letters, digits or dashes' }) reference?: string;
 }
 
 class RemittanceQuery {
@@ -68,7 +79,7 @@ class RemittanceQuery {
 }
 
 const REMITTANCE_SELECT = {
-  id: true, remittanceNo: true, customerId: true, status: true, totalPaise: true, reference: true, createdAt: true, paidAt: true,
+  id: true, remittanceNo: true, customerId: true, status: true, totalPaise: true, codPaise: true, nettedPaise: true, reference: true, createdAt: true, paidAt: true,
   customer: { select: { id: true, name: true } },
 } satisfies Prisma.CodRemittanceSelect;
 
@@ -77,16 +88,19 @@ const LINE_SELECT = {
   order: { select: { id: true, orderNo: true, externalRef: true } },
 } satisfies Prisma.CodCollectionSelect;
 
+const NETTED_SELECT = { id: true, invoiceNo: true, issuedAt: true, nettedPaise: true, trip: { select: { tripNo: true } } } satisfies Prisma.InvoiceSelect;
+
 /**
  * Cash on delivery (PRD BKG-13, FLT-4; task L35): the driver takes the goods' value at the drop, the route's cash is
  * counted at the hub, and what the operator holds for a merchant is paid on to them with a remittance statement.
  *
  * Ledger: a collection is DRIVER_CASH (cash) or BANK (UPI) against COD_PAYABLE for the merchant; the cash-up is CASH
- * against DRIVER_CASH; a paid remittance is COD_PAYABLE against BANK.
+ * against DRIVER_CASH; a paid remittance is COD_PAYABLE against BANK, and (task L44) against CUSTOMER_RECEIVABLE for each
+ * of the merchant's invoices it pays out of the COD.
  */
 @Injectable()
 export class CodService {
-  constructor(private readonly prisma: PrismaService, private readonly finance: FinanceService) {}
+  constructor(private readonly prisma: PrismaService, private readonly finance: FinanceService, private readonly settings: SettingsService) {}
 
   /** Only staff and the trip's driver see a trip's COD; anyone else is told the trip does not exist. */
   private canSee(trip: { driverId: string | null }, user: AuthUser) {
@@ -272,20 +286,55 @@ export class CodService {
       .sort((a, b) => b.readyPaise - a.readyPaise);
   }
 
-  /** Drafts a statement of every collection held for the merchant and not yet on one (cash counted in, or UPI). */
+  /**
+   * Drafts a statement of every collection held for the merchant and not yet on one (cash counted in, or UPI). With
+   * netting on for the merchant (task L44), its unpaid delivery invoices are taken off, oldest first, whole ones that fit.
+   */
   async draft(dto: DraftRemittanceDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'cod-remit:' + dto.customerId}))`;
       const lines = await tx.codCollection.findMany({ where: { ...READY, customerId: dto.customerId }, select: { id: true, amountPaise: true } });
       if (lines.length === 0) throw new DomainError('NOTHING_TO_REMIT', 'Nothing collected for this merchant is ready to pay on: cash must be counted in at the hub, and UPI found on the bank statement, first', 409);
-      const totalPaise = lines.reduce((s, l) => s + l.amountPaise, 0);
+      const codPaise = lines.reduce((s, l) => s + l.amountPaise, 0);
+      const netted = await this.invoicesToNet(tx, dto.customerId, codPaise);
       const fy = financialYear(new Date());
       const remittanceNo = seriesNumber('COD', fy, await this.prisma.nextCounter(tx, `COD/${fy}`));
-      const r = await tx.codRemittance.create({ data: { remittanceNo, customerId: dto.customerId, totalPaise, createdById: user.id }, select: REMITTANCE_SELECT });
+      const r = await tx.codRemittance.create({
+        data: { remittanceNo, customerId: dto.customerId, codPaise, nettedPaise: netted.nettedPaise, totalPaise: codPaise - netted.nettedPaise, createdById: user.id },
+        select: REMITTANCE_SELECT,
+      });
       const taken = await tx.codCollection.updateMany({ where: { ...READY, id: { in: lines.map((l) => l.id) } }, data: { remittanceId: r.id } });
       if (taken.count !== lines.length) throw new DomainError('REMITTANCE_CHANGED', 'The collections changed while the statement was made: try again', 409);
+      // Each invoice is held for the statement unless it was paid or put on another meanwhile.
+      for (const inv of netted.picked) {
+        const held = await tx.invoice.updateMany({ where: { id: inv.id, status: 'ISSUED', remittanceId: null }, data: { remittanceId: r.id, nettedPaise: inv.duePaise } });
+        if (held.count !== 1) throw new DomainError('REMITTANCE_CHANGED', 'An invoice changed while the statement was made: try again', 409);
+      }
       return r;
+    }, { timeout: STATEMENT_TIMEOUT_MS });
+  }
+
+  /** The merchant's open invoices a statement of `codPaise` pays, when netting is on for it (task L44). */
+  private async invoicesToNet(tx: Tx, customerId: string, codPaise: number) {
+    const [customer, { cash }] = await Promise.all([
+      tx.party.findUniqueOrThrow({ where: { id: customerId }, select: { codNetting: true } }),
+      this.settings.get(),
+    ]);
+    if (!nettingOn(customer.codNetting, cash.codNetFreight)) return { picked: [], nettedPaise: 0 };
+    const open = await tx.invoice.findMany({
+      where: { customerId, status: 'ISSUED', remittanceId: null }, select: { id: true, tripId: true, totalPaise: true },
+      orderBy: [{ issuedAt: 'asc' }, { id: 'asc' }], take: NETTING_READ,
     });
+    const due = await invoicesDuePaise(tx, open);
+    return pickNetting(codPaise, open.map((inv) => ({ id: inv.id, duePaise: due.get(inv.id) ?? 0 })));
+  }
+
+  /** A merchant's choice about COD netting (task L44): follow the setting, always, or never. */
+  async setNetting(customerId: string, dto: CodNettingDto) {
+    const found = await this.prisma.party.findUnique({ where: { id: customerId }, select: { roles: true } });
+    if (!found) throw notFound('Customer');
+    if (!found.roles.includes('CUSTOMER')) throw new DomainError('NOT_A_CUSTOMER', 'Only a customer has COD statements', 409);
+    return this.prisma.party.update({ where: { id: customerId }, data: { codNetting: dto.netting }, select: { id: true, name: true, codNetting: true } });
   }
 
   // ---- UPI taken at the door, checked against the bank statement ----
@@ -332,16 +381,34 @@ export class CodService {
 
   async pay(id: string, dto: PayRemittanceDto, user: AuthUser) {
     return this.prisma.$transaction(async (tx) => {
-      const r = await tx.codRemittance.findUnique({ where: { id }, select: { id: true, remittanceNo: true, customerId: true, totalPaise: true, status: true } });
+      const r = await tx.codRemittance.findUnique({
+        where: { id }, select: { id: true, remittanceNo: true, customerId: true, totalPaise: true, status: true, invoices: { select: { id: true, tripId: true, invoiceNo: true, totalPaise: true, nettedPaise: true } } },
+      });
       if (!r) throw notFound('Remittance');
-      const done = await tx.codRemittance.updateMany({ where: { id, status: RemittanceStatus.DRAFT }, data: { status: RemittanceStatus.PAID, reference: dto.reference, paidAt: new Date(), paidById: user.id } });
+      // Nothing left to transfer when the invoices took the whole COD: then no bank reference (review of L44).
+      if (r.totalPaise > 0 && !dto.reference) throw new DomainError('REFERENCE_REQUIRED', 'Enter the bank transfer reference (UTR) of the payment to the merchant', 400);
+      const reference = r.totalPaise > 0 ? dto.reference : null;
+      const done = await tx.codRemittance.updateMany({ where: { id, status: RemittanceStatus.DRAFT }, data: { status: RemittanceStatus.PAID, reference, paidAt: new Date(), paidById: user.id } });
       if (done.count !== 1) throw new DomainError('REMITTANCE_NOT_DRAFT', `This statement is ${r.status.toLowerCase()}: only a draft is paid`, 409);
-      await this.finance.post(tx, null, `COD remittance ${r.remittanceNo} (${dto.reference})`, [
+      // What each invoice still owes is checked again: a refund of an online payment since the draft would change it.
+      const due = await invoicesDuePaise(tx, r.invoices);
+      const changed = r.invoices.find((inv) => due.get(inv.id) !== inv.nettedPaise);
+      if (changed) throw new DomainError('REMITTANCE_CHANGED', `What is owed on ${changed.invoiceNo} changed since the statement was drafted: withdraw it and draft it again`, 409);
+      await this.finance.post(tx, null, `COD remittance ${r.remittanceNo}${reference ? ` (${reference})` : ', settled by invoices'}`, [
         { account: 'COD_PAYABLE', partyId: r.customerId, debit: r.totalPaise },
         { account: 'BANK', credit: r.totalPaise },
       ]);
+      // The merchant's invoices paid out of its COD (task L44): each is received on its own trip, from what was held.
+      for (const inv of r.invoices) {
+        await this.finance.post(tx, inv.tripId, `${inv.invoiceNo} paid out of COD on ${r.remittanceNo}`, [
+          { account: 'COD_PAYABLE', partyId: r.customerId, debit: inv.nettedPaise ?? 0 },
+          { account: 'CUSTOMER_RECEIVABLE', partyId: r.customerId, credit: inv.nettedPaise ?? 0 },
+        ]);
+      }
+      const paid = await tx.invoice.updateMany({ where: { remittanceId: id, status: 'ISSUED' }, data: { status: 'PAID', paidAt: new Date() } });
+      if (paid.count !== r.invoices.length) throw new DomainError('REMITTANCE_CHANGED', `An invoice on ${r.remittanceNo} is no longer open: withdraw it and draft it again`, 409);
       return tx.codRemittance.findUniqueOrThrow({ where: { id }, select: REMITTANCE_SELECT });
-    });
+    }, { timeout: STATEMENT_TIMEOUT_MS });
   }
 
   /** Withdraws a draft: its collections go back to wait for the next statement. */
@@ -353,6 +420,7 @@ export class CodService {
         throw new DomainError('REMITTANCE_NOT_DRAFT', 'Only a draft statement is withdrawn', 409);
       }
       await tx.codCollection.updateMany({ where: { remittanceId: id }, data: { remittanceId: null } });
+      await tx.invoice.updateMany({ where: { remittanceId: id }, data: { remittanceId: null, nettedPaise: null } });
       return { id, status: RemittanceStatus.CANCELLED };
     });
   }
@@ -366,7 +434,10 @@ export class CodService {
 
   /** A statement with its lines; `customerId` scopes it to one merchant (the platform's view). */
   async get(id: string, customerId?: string) {
-    const r = await this.prisma.codRemittance.findUnique({ where: { id }, select: { ...REMITTANCE_SELECT, collections: { select: LINE_SELECT, orderBy: { collectedAt: 'asc' } } } });
+    const r = await this.prisma.codRemittance.findUnique({
+      where: { id },
+      select: { ...REMITTANCE_SELECT, collections: { select: LINE_SELECT, orderBy: { collectedAt: 'asc' } }, invoices: { select: NETTED_SELECT, orderBy: { issuedAt: 'asc' } } },
+    });
     if (!r || (customerId && r.customerId !== customerId)) throw notFound('Remittance');
     // A withdrawn draft lists nothing: its collections went back.
     return r;
@@ -377,7 +448,7 @@ export class CodService {
     const lines = r.collections.map((c) => ({ orderNo: c.order.orderNo, externalRef: c.order.externalRef, collectedAt: c.collectedAt, mode: c.mode as DoorMode, amountPaise: c.amountPaise }));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${r.remittanceNo.replace(/\//g, '-')}.csv"`);
-    return remittanceCsv(lines);
+    return remittanceCsv(lines, r.invoices.map((i) => ({ invoiceNo: i.invoiceNo, issuedAt: i.issuedAt, nettedPaise: i.nettedPaise ?? 0 })));
   }
 }
 
@@ -446,6 +517,13 @@ export class CodController {
   @Roles(Role.ADMIN, Role.FINANCE)
   list(@Query() q: RemittanceQuery) {
     return this.cod.list(q);
+  }
+
+  /** Whether a merchant's unpaid delivery invoices come off its COD statements (task L44). */
+  @Put('parties/:id/cod-netting')
+  @Roles(Role.ADMIN, Role.FINANCE)
+  setNetting(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CodNettingDto) {
+    return this.cod.setNetting(id, dto);
   }
 
   @Post('cod/remittances')

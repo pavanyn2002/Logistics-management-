@@ -314,9 +314,9 @@ transfer and marks it paid with the transfer reference.
 
 | Call | What it does |
 |---|---|
-| `GET /platform/cod/remittances` | Your statements, newest first: `{items: [{id, remittanceNo, status, totalPaise, reference, createdAt, paidAt}]}`. `status` is `DRAFT`, `PAID` or `CANCELLED` (withdrawn; its collections go on the next one). |
-| `GET /platform/cod/remittances/:id` | One statement with its lines (order, your reference, when and how it was taken, amount). `404` for another account's. |
-| `GET /platform/cod/remittances/:id/csv` | The same as CSV, to reconcile against your orders. |
+| `GET /platform/cod/remittances` | Your statements, newest first: `{items: [{id, remittanceNo, status, codPaise, nettedPaise, totalPaise, reference, createdAt, paidAt}]}`: `codPaise` collected, `nettedPaise` your unpaid delivery invoices taken off it when that is agreed with you (task L44; 0 otherwise), `totalPaise` paid (when the invoices take the whole COD it is 0 and `reference` stays null). `status` is `DRAFT`, `PAID` or `CANCELLED` (withdrawn; its collections go on the next one). |
+| `GET /platform/cod/remittances/:id` | One statement with its lines (order, your reference, when and how it was taken, amount) and `invoices` taken off it (`invoiceNo`, `issuedAt`, `nettedPaise`, `trip.tripNo`); those invoices are paid by the statement. `404` for another account's. |
+| `GET /platform/cod/remittances/:id/csv` | The same as CSV, to reconcile against your orders: a total, then a "Less invoice" row for each invoice taken off and a "Paid" row. |
 
 ## Errors
 

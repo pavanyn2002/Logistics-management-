@@ -683,7 +683,13 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   `CashService.deposit` allocates over fare and COD collections the same way. Remittances (`CodRemittance`, numbered
   `COD/<FY>/<n>` from `nextCounter`) are drafted under an advisory lock per merchant from collections with nothing
   outstanding and no statement; paying moves DRAFT to PAID with a guarded update and posts `COD_PAYABLE` against bank;
-  withdrawing releases the collections. A UPI collection is ready only once finance confirms it (`upiConfirmedAt`); a
+  withdrawing releases the collections. Netting (task L44): `nettingOn(Party.codNetting, cash.codNetFreight)` decides;
+  `pickNetting` takes whole open invoices of the merchant (status ISSUED, no statement, oldest first, at most 500 looked
+  at) while they fit in the COD; each is held with a guarded `updateMany` (`Invoice.remittanceId`, `nettedPaise` = total
+  less cash and online received), the statement keeps `codPaise`, `nettedPaise` and `totalPaise` (paid). `payInvoice`
+  refuses an invoice on a statement (`ON_REMITTANCE`); paying the statement posts `COD_PAYABLE` against bank for the
+  total and `COD_PAYABLE` against `CUSTOMER_RECEIVABLE` per invoice on its trip, and marks the invoices PAID (count
+  checked); withdrawing releases them. A UPI collection is ready only once finance confirms it (`upiConfirmedAt`); a
   rejected one becomes CASH owed by the driver (driver cash against bank). References are unique on both collection
   tables and checked across them. A door payment is refunded (`/cod/refund`, `/cash/refund`, reversing entries, a
   `COD_REFUNDED` or `FARE_REFUNDED` event) before `deliveryFailed`, which refuses while one stands; the cash-up needs the

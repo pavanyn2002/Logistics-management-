@@ -75,6 +75,8 @@ export interface Party {
   homeHubId?: string | null;
   /** PRD FLT-3: the client's own store, whose deliveries raise no transport invoice. */
   ownStore?: boolean;
+  /** Task L44: whether its unpaid delivery invoices come off its COD statements. */
+  codNetting?: 'DEFAULT' | 'ON' | 'OFF';
   createdAt: string;
 }
 

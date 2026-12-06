@@ -2,10 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { downloadBlob } from '../files';
 import { api } from '../lib/api';
-import { type CodDue, type Remittance, type RouteCash, type UpiToConfirm, utrError } from '../lib/cod';
+import { useUser } from '../auth';
+import { type CodDue, type CodNetting, NETTING_OPTIONS, type Remittance, type RouteCash, type UpiToConfirm, utrError } from '../lib/cod';
 import { fmtDateTime, label } from '../lib/format';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
-import { ActionButton, Badge, Button, Card, ConfirmButton, ErrorBanner, PageHeader, QueryView, Table, TextField, useAction } from '../ui';
+import { can } from '../lib/perm';
+import type { Party } from '../lib/types';
+import { ActionButton, Badge, Button, Card, ConfirmButton, ErrorBanner, PageHeader, QueryView, SelectField, Table, TextField, useAction } from '../ui';
 
 /** Downloads a statement: the CSV needs the bearer header, so it is fetched through the API client. */
 function CsvButton({ r }: { r: Remittance }) {
@@ -120,13 +123,20 @@ function Remittances() {
                 <tr key={r.id}>
                   <td className="mono">{r.remittanceNo}<div className="muted small">{fmtDateTime(r.createdAt)}</div></td>
                   <td>{r.customer.name}</td>
-                  <td className="num">{formatPaise(r.totalPaise)}</td>
+                  <td className="num">
+                    {formatPaise(r.totalPaise)}
+                    {r.nettedPaise > 0 && <div className="muted small">COD {formatPaise(r.codPaise)}, less invoices {formatPaise(r.nettedPaise)}</div>}
+                  </td>
                   <td><Badge code={r.status} text={label(r.status)} /></td>
                   <td className="mono">{r.reference ?? '—'}{r.paidAt && <div className="muted small">{fmtDateTime(r.paidAt)}</div>}</td>
                   <td className="row">
                     <CsvButton r={r} />
                     {r.status === 'DRAFT' && (
                       <>
+                        {r.totalPaise === 0 ? (
+                          <ConfirmButton label="Settle" title={`Settle ${r.remittanceNo}?`} message={`Its invoices take the whole ${formatPaise(r.codPaise)} collected: nothing is transferred, and the invoices are marked paid.`}
+                            confirmLabel="Settle" action={() => api.post(`/cod/remittances/${r.id}/pay`, {})} success="Statement settled" className="btn btn-small btn-primary" />
+                        ) : (
                         <ConfirmButton label="Mark paid" title={`Mark ${r.remittanceNo} paid?`} message={`Pay ${formatPaise(r.totalPaise)} to ${r.customer.name} by bank transfer first, then enter its reference.`}
                           confirmLabel="Mark paid" reason={{ label: 'Bank transfer reference (UTR)', min: 6, max: 40 }}
                           action={(ref) => {
@@ -134,7 +144,8 @@ function Remittances() {
                             return problem ? Promise.reject(new Error(problem)) : api.post(`/cod/remittances/${r.id}/pay`, { reference: ref.trim() });
                           }}
                           success="Statement marked paid" className="btn btn-small btn-primary" />
-                        <ConfirmButton label="Withdraw" title={`Withdraw ${r.remittanceNo}?`} message="Its collections go back to wait for the next statement." confirmLabel="Withdraw" danger
+                        )}
+                        <ConfirmButton label="Withdraw" title={`Withdraw ${r.remittanceNo}?`} message="Its collections, and any invoices taken off it, go back to wait for the next statement." confirmLabel="Withdraw" danger
                           action={() => api.post(`/cod/remittances/${r.id}/cancel`, {})} success="Statement withdrawn" className="btn btn-small" />
                       </>
                     )}
@@ -145,6 +156,28 @@ function Remittances() {
           </Table>
         )}
       </QueryView>
+    </Card>
+  );
+}
+
+/** A merchant's choice of whether its unpaid delivery invoices come off its COD statements (task L44). */
+export function CodNettingCard({ party }: { party: Party }) {
+  const user = useUser();
+  const current = party.codNetting ?? 'DEFAULT';
+  const [choice, setChoice] = useState<CodNetting>(current);
+  const save = useAction(() => api.put(`/parties/${party.id}/cod-netting`, { netting: choice }), { success: 'Saved' });
+  const editable = can(user.role, 'cod.remit');
+  return (
+    <Card title="Delivery charges from COD" testId="cod-netting">
+      <p className="hint">
+        Whether its unpaid delivery invoices are taken off the cash on delivery paid on to it: whole invoices, oldest first, while they fit.
+        Each invoice taken off is marked paid from the COD held. Ask your CA how to show this in the books.
+      </p>
+      <div className="row">
+        <SelectField label="Take its invoices off" options={NETTING_OPTIONS} value={choice} disabled={!editable} onChange={(e) => setChoice(e.target.value as CodNetting)} data-testid="cod-netting-choice" />
+        {editable && <Button className="btn btn-small" pending={save.pending} disabled={choice === current} onClick={() => save.run()}>Save</Button>}
+      </div>
+      <ErrorBanner error={save.error} />
     </Card>
   );
 }
