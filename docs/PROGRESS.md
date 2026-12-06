@@ -438,7 +438,7 @@ The release 0 follow-ups (government verification, payouts, PDFs, languages) rem
 - **Opening a POD photo or PDF in a new tab has not been tested under the production security policy** (the rest of the journey has).
 - **The eligible-vehicle list shows at most 200 vehicles per type**, least recently used first.
 - **The API container image is about 670 MB**, mostly the database toolkit; fine for one VM, worth trimming later.
-- **No second approver for bank-detail or rate-card changes** (the TRD asks for maker–checker on these); only settlements have it today.
+- **Second approver (L45)**: bank details, lane rates, fare and earning rules, compliance rules and named settings wait for a second approver; with a single approver account the change applies at once (setup only).
 - **No two-factor login for staff.** Passwords, lockouts and rotating sessions only.
 - **A deactivated user's current session lasts up to 15 minutes** (until the access token expires); it cannot be renewed.
 - **Refresh token is kept in browser storage.** The strict Content-Security-Policy limits the risk; moving to an HttpOnly cookie is a possible hardening task.
