@@ -425,13 +425,16 @@ function SettlementBlock({ trip }: { trip: TripDetailData }) {
   const prepare = useAction(() => api.post(`/trips/${trip.id}/settlement`), { success: s ? 'Settlement recalculated' : 'Settlement prepared' });
   const approve = useAction(() => api.post(`/settlements/${s?.id ?? ''}/approve`), { success: 'Settlement approved' });
   const makerChecker = approve.error instanceof ApiError && approve.error.code === 'MAKER_CHECKER';
-  const canPrepare = can(user.role, 'settlement.prepare') && trip.status === 'POD_VERIFIED' && (!s || s.status === 'DRAFT');
+  // A failed attempt booked again in another slot is paid like a delivery (task L42): its failure record is the proof.
+  const settleable = trip.status === 'POD_VERIFIED' || trip.status === 'REBOOKED';
+  const canPrepare = can(user.role, 'settlement.prepare') && settleable && (!s || s.status === 'DRAFT');
   return (
     <div className="money-block" data-testid="settlement">
       <h3>
         Supplier settlement {s && <Badge code={s.status} testId="settlement-status" />}
       </h3>
-      {!s && <p className="muted">{trip.status === 'POD_VERIFIED' ? 'Not prepared yet.' : 'Can be prepared once the POD is verified.'}</p>}
+      {trip.status === 'REBOOKED' && <p className="muted">This attempt failed and the order was booked again: the supplier is paid the attempt's hire here.</p>}
+      {!s && <p className="muted">{settleable ? 'Not prepared yet.' : 'Can be prepared once the POD is verified.'}</p>}
       {s && (
         <dl className="money-list">
           <div>

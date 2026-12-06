@@ -465,7 +465,7 @@ export class TripsService {
     if (!routeId) return;
     const route = await tx.route.findUniqueOrThrow({ where: { id: routeId }, select: { hirePricePaise: true } });
     if (route.hirePricePaise == null) return;
-    // With no other trip to carry it, the hire stays on this one for staff to settle by hand (a known gap).
+    // With no other trip to carry it, the hire stays on this one, settled as the attempt (task L42).
     if (!(await tx.trip.count({ where: { routeId, status: { notIn: ENDED_TRIP_STATUSES }, settlement: { is: null } } }))) return;
     await shareLeavingHire(tx, routeId, hirePricePaise, actorId, `${order.orderNo}'s delivery was booked again`);
     // Its share now sits with the route's other trips; this attempt is never settled on its own.

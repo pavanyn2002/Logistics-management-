@@ -617,7 +617,9 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   booked again. Writes are limited per link token (`RateLimit` `by: 'param'`) and per address. A held trip moves to
   `REBOOKED` (system only) by the link or `POST trips/:id/rebook` (ADMIN, OPS): the order is open again with
   `attempts` + 1, its parcels are scanned afresh, the old stop stays as failed (`claimOrder` refuses the same route), a
-  fixed route hire is shared over the route's other trips and the attempt's hire set to 0. `ENDED_TRIP_STATUSES`
+  fixed route hire is shared over the route's other trips and the attempt's hire set to 0. Since L42 a REBOOKED trip
+  with hire of its own is settled through `FinanceService.buildSettlement` like a verified POD (`NO_HIRE_ON_ATTEMPT`
+  when its hire was shared); paying it leaves the trip REBOOKED (no move to SETTLED). `ENDED_TRIP_STATUSES`
   (cancelled, rebooked) are left out wherever the order's live trip is looked up. `DELIVERY_MISSED` asks the receiver to
   choose a slot after a hold while attempts are left (`receiver.maxAttempts`, default 3). Reverse pickups:
   `Order.toHub` with a hub code swaps the ends (collected at the address sent, dropped at the hub), refuses COD and

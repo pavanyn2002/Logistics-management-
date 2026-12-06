@@ -222,7 +222,12 @@ export class FinanceService {
       await tx.$executeRaw`SELECT 1 FROM "Trip" WHERE "id" = ${tripId} FOR UPDATE`;
       const trip = await tx.trip.findUnique({ where: { id: tripId }, include: { settlement: true } });
       if (!trip) throw notFound('Trip');
-      if (trip.status !== 'POD_VERIFIED') throw new DomainError('POD_NOT_VERIFIED', 'A settlement can be prepared once the POD is verified', 409);
+      // A failed attempt booked again in another slot (REBOOKED) is paid too, as carriers are paid per attempt: its
+      // failure record (reason, time, place) is the proof of the attempt (task L42).
+      if (trip.status !== 'POD_VERIFIED' && trip.status !== 'REBOOKED') throw new DomainError('POD_NOT_VERIFIED', 'A settlement can be prepared once the POD is verified', 409);
+      if (trip.status === 'REBOOKED' && trip.hirePricePaise === 0 && !trip.settlement) {
+        throw new DomainError('NO_HIRE_ON_ATTEMPT', "This attempt's hire was shared over the route's other trips; it is paid with them", 409);
+      }
       if (trip.settlement && trip.settlement.status !== 'DRAFT') throw new DomainError('SETTLEMENT_LOCKED', 'The settlement is already approved', 409);
       return this.recompute(tx, tripId, trip.settlement?.createdById ?? user.id);
     });
@@ -292,6 +297,8 @@ export class FinanceService {
           { account: 'BANK', credit: s.netPayablePaise },
         ]);
       }
+      // A failed attempt stays REBOOKED, an ended trip the order's next attempt never mistakes for its live one (task L42).
+      if (s.trip.status === 'REBOOKED') return tx.settlement.findUnique({ where: { id } });
       await this.trips.move(tx, s.trip, 'SETTLED', user.id, { note: `Settled, ref ${dto.reference}` });
       // Invoiced already, or no transport invoice to raise (PRD FLT-3): nothing is left open on the trip.
       if (s.trip.invoice || !(await this.invoiceDue(tx, s.tripId))) await this.trips.move(tx, { id: s.tripId, status: 'SETTLED' }, 'CLOSED', user.id, {}, { trackingExpiresAt: new Date() });

@@ -283,6 +283,44 @@ describe('the receiver\'s day', () => {
     expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t } })).status).toBe('HELD');
   });
 
+  it('pays the supplier for a failed attempt booked again, without reopening the trip; an attempt whose hire moved is not paid twice (L42)', async () => {
+    const finance = await ctx.staff('FINANCE');
+    const F = () => ctx.api(finance.token);
+    const m = await merchant([2, 3]);
+    // Alone on its route: the attempt keeps the route's whole hire.
+    const alone = (await hubOrder(m, 2).expect(201)).body;
+    const one = await route(m, 2, [alone.id]);
+    const [t] = one.trips;
+    // Not before the attempt has ended: a held delivery may still be delivered.
+    await missDrop(one.D, t);
+    expect((await F().post(`/trips/${t}/settlement`).expect(409)).body.code).toBe('POD_NOT_VERIFIED');
+    await A().post(`/trips/${t}/rebook`, { slotId: m.slots[3].slotId }).expect(200);
+    expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t } })).hirePricePaise).toBe(1001_00);
+
+    const draft = (await F().post(`/trips/${t}/settlement`).expect(201)).body;
+    expect(draft).toMatchObject({ status: 'DRAFT', hirePaise: 1001_00, grossPaise: 1001_00 });
+    // Maker-checker as for any settlement.
+    expect((await F().post(`/settlements/${draft.id}/approve`).expect(403)).body.code).toBe('MAKER_CHECKER');
+    await A().post(`/settlements/${draft.id}/approve`).expect(201);
+    expect((await A().post(`/settlements/${draft.id}/pay`, { reference: 'UTR-ATTEMPT-1' }).expect(201)).body).toMatchObject({ status: 'PAID' });
+    // The trip stays an ended attempt: the order's next attempt is its live trip.
+    expect((await ctx.prisma.trip.findUniqueOrThrow({ where: { id: t } })).status).toBe('REBOOKED');
+    expect(await ctx.prisma.order.findUniqueOrThrow({ where: { id: alone.id } })).toMatchObject({ status: 'OPEN', attempts: 2 });
+    const posted = await ctx.prisma.ledgerEntry.aggregate({ where: { tripId: t, account: 'HIRE_COST' }, _sum: { debitPaise: true } });
+    expect(posted._sum.debitPaise).toBe(1001_00);
+    expect((await F().get('/ledger/trial-balance').expect(200)).body.balanced).toBe(true);
+    // Paid once.
+    expect((await F().post(`/trips/${t}/settlement`).expect(409)).body.code).toBe('SETTLEMENT_LOCKED');
+
+    // On a route with another trip, the fixed hire moved to it: the attempt has nothing of its own to pay.
+    const o1 = (await hubOrder(m, 2).expect(201)).body;
+    const o2 = (await hubOrder(m, 2).expect(201)).body;
+    const two = await route(m, 2, [o1.id, o2.id]);
+    await missDrop(two.D, two.trips[0]);
+    await A().post(`/trips/${two.trips[0]}/rebook`, { slotId: m.slots[3].slotId }).expect(200);
+    expect((await F().post(`/trips/${two.trips[0]}/settlement`).expect(409)).body.code).toBe('NO_HIRE_ON_ATTEMPT');
+  });
+
   it('books a missed delivery in another slot by the link or by staff, keeps the route whole, and stops at the attempts allowed', async () => {
     const m = await merchant([2, 3, 4]);
     const o1 = (await hubOrder(m, 2).expect(201)).body;
