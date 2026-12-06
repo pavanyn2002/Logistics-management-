@@ -47,6 +47,6 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   return 6371 * 2 * Math.asin(Math.sqrt(a));
 }
 
-/** Straight-line distance scaled up to approximate road distance when no routing provider is configured. */
-export const estimateRoadKm = (lat1: number, lng1: number, lat2: number, lng2: number): number =>
-  Math.round(haversineKm(lat1, lng1, lat2, lng2) * 1.3);
+/** Straight-line distance scaled up (`routing.roadFactorBp`) to approximate road distance when no routing provider is configured. */
+export const estimateRoadKm = (roadFactorBp: number, lat1: number, lng1: number, lat2: number, lng2: number): number =>
+  Math.round((haversineKm(lat1, lng1, lat2, lng2) * roadFactorBp) / 10_000);

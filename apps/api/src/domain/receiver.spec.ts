@@ -7,12 +7,12 @@ describe('the receiver\'s day', () => {
       from: end === 'to' ? w.from : new Date(w.from.getTime() + min * 60_000),
       to: end === 'from' ? w.to : new Date(w.to.getTime() + min * 60_000),
     });
-    expect(windowMoved(w, w)).toBe(false);
-    expect(windowMoved(w, shift(10, 'both'))).toBe(false);
-    expect(windowMoved(w, shift(15, 'both'))).toBe(true);
-    expect(windowMoved(w, shift(-15, 'from'))).toBe(true);
-    expect(windowMoved(w, shift(15, 'to'))).toBe(true);
-    expect(windowMoved(w, shift(14, 'to'))).toBe(false);
+    expect(windowMoved(w, w, 15)).toBe(false);
+    expect(windowMoved(w, shift(10, 'both'), 15)).toBe(false);
+    expect(windowMoved(w, shift(15, 'both'), 15)).toBe(true);
+    expect(windowMoved(w, shift(-15, 'from'), 15)).toBe(true);
+    expect(windowMoved(w, shift(15, 'to'), 15)).toBe(true);
+    expect(windowMoved(w, shift(14, 'to'), 15)).toBe(false);
   });
   it('tells the slot as the window, or a window around the planned arrival rounded out to five minutes', () => {
     const slot = { from: new Date('2026-12-08T08:30:00Z'), to: new Date('2026-12-08T10:30:00Z') };

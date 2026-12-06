@@ -54,8 +54,9 @@ describe('the quote request', () => {
     expect(quoteBody(form({ weightKg: '80001' }), NOW).errors).toEqual({ weightKg: 'errWeight' });
     expect(quoteBody(form({ weightKg: '12.5' }), NOW).errors).toEqual({ weightKg: 'errWeight' });
     expect(quoteBody(form({ weightKg: '80000' }), NOW).errors).toBeNull();
-    expect(quoteBody(form({ helpers: '7' }), NOW).errors).toEqual({ helpers: 'errHelpers' });
-    expect(quoteBody(form({ helpers: '6' }), NOW).errors).toBeNull();
+    // How many helpers may be booked is a setting the server checks (L46); the form only stops nonsense.
+    expect(quoteBody(form({ helpers: '21' }), NOW).errors).toEqual({ helpers: 'errHelpers' });
+    expect(quoteBody(form({ helpers: '8' }), NOW).errors).toBeNull();
     expect(quoteBody(form({ pickupPincode: '06000' }), NOW).errors).toEqual({ pickupPincode: 'errPincode' });
     expect(quoteBody(form({ dropPincode: '012345' }), NOW).errors).toEqual({ dropPincode: 'errPincode' });
     expect(quoteBody(form({ declaredValue: '20000001' }), NOW).errors).toEqual({ declaredValue: 'errDeclared' });

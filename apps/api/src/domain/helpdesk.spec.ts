@@ -1,14 +1,14 @@
-import { MAX_ACK_HOURS, MAX_RESOLVE_DAYS, canReopen, claimCap, claimDecisionProblem, claimOutcome, claimWindowOpen, overdueClock, ticketClocks } from './helpdesk';
+import { canReopen, claimCap, claimDecisionProblem, claimOutcome, claimWindowOpen, overdueClock, ticketClocks } from './helpdesk';
 
 /** Help desk rules (PRD CTL-6, SAF-6; task L23). */
 describe('help desk rules', () => {
   const at = new Date('2026-12-04T10:00:00Z');
   const hours = (h: number) => new Date(at.getTime() + h * 3_600_000);
 
-  it('sets the clocks from receipt, never beyond the legal limits', () => {
+  it('sets the clocks from receipt, by the settings (whose defaults are the legal limits)', () => {
     expect(ticketClocks(at, { ackHours: 48, resolveDays: 30 })).toEqual({ ackDueAt: hours(48), resolveDueAt: hours(30 * 24) });
     expect(ticketClocks(at, { ackHours: 4, resolveDays: 7 })).toEqual({ ackDueAt: hours(4), resolveDueAt: hours(7 * 24) });
-    expect(ticketClocks(at, { ackHours: 100, resolveDays: 90 })).toEqual({ ackDueAt: hours(MAX_ACK_HOURS), resolveDueAt: hours(MAX_RESOLVE_DAYS * 24) });
+    expect(ticketClocks(at, { ackHours: 100, resolveDays: 90 })).toEqual({ ackDueAt: hours(100), resolveDueAt: hours(90 * 24) });
   });
 
   it('says which clock has run out', () => {

@@ -148,7 +148,7 @@ export function Deactivations() {
     <>
       <PageHeader
         title="Driver deactivations"
-        sub="Notices to platform drivers on a listed ground, with written reasons, 14 days' notice (at once only for harm to people) and an appeal decided by someone other than the issuer. Issue a notice from the driver's page."
+        sub="Notices to platform drivers on a listed ground, with written reasons, the notice period in the gig settings (14 days by default, as the Act requires; at once only for harm to people) and an appeal decided by someone other than the issuer. Issue a notice from the driver's page."
       />
       <div className="filters">
         <select className="input" aria-label="Status" value={status} onChange={(e) => p.set('status', e.target.value)}>

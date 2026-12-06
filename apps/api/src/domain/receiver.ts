@@ -3,7 +3,6 @@
  * route's progress, instructions, and another slot after a missed delivery. Pure rules; the service applies them.
  */
 import { localDate } from './slots';
-import { ETA_CHANGE_MIN } from './webhooks';
 
 const IST_MS = 330 * 60_000;
 const FIVE_MIN = 5 * 60_000;
@@ -40,7 +39,7 @@ export function clockText(d: Date): string {
  * Whether a re-planned window differs enough from the one the receiver was told to tell them again (task L41): either
  * end moved by `minMinutes` or more, the same threshold as a platform's `order.eta_changed`.
  */
-export function windowMoved(told: Window, next: Window, minMinutes = ETA_CHANGE_MIN): boolean {
+export function windowMoved(told: Window, next: Window, minMinutes: number): boolean {
   const apart = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) >= minMinutes * 60_000;
   return apart(told.from, next.from) || apart(told.to, next.to);
 }

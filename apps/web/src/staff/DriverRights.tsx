@@ -44,7 +44,7 @@ function IssueNotice({ party }: { party: Party }) {
             <strong>Suspends the driver at once.</strong> Harm to people is the only ground that takes effect immediately: they are logged out and cannot be given work until the notice is withdrawn or reversed on appeal.
           </Notice>
         ) : (
-          <Notice>The driver keeps working through the notice period (at least 14 days, the gig notice setting) and may appeal; the deactivation takes effect only after that.</Notice>
+          <Notice>The driver keeps working through the notice period (the gig notice setting, 14 days by default as the Act requires) and may appeal; the deactivation takes effect only after that.</Notice>
         ))}
       <TextAreaField
         label="Written reasons (sent to the driver)"

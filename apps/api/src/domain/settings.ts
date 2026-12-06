@@ -1,7 +1,5 @@
 import { APPROVER_ROLE_CHOICES } from './approvals';
 import { LANGUAGES } from './languages';
-import { DEACTIVATION_NOTICE_DAYS, MAX_PAYOUT_DAYS } from './gig';
-import { MAX_ACK_HOURS, MAX_RESOLVE_DAYS } from './helpdesk';
 import { TAX_MODES, type TaxModeCode } from './tax';
 
 /** How a channel prices a same-city order (PRD CHN-5, FARE-3). Intercity orders always use the rate card. */
@@ -37,7 +35,7 @@ export interface AppSettings {
    * Quotes stay valid this long, and book trips reporting within the tolerance of the quoted pickup time; trip time is
    * estimated at the city speed until a routing provider is connected.
    */
-  fares: { quoteTtlMinutes: number; quoteTimeToleranceMinutes: number; citySpeedKmph: number };
+  fares: { quoteTtlMinutes: number; quoteTimeToleranceMinutes: number; citySpeedKmph: number; maxHelpers: number; pastPickupGraceMinutes: number };
   /**
    * Delivery slots (PRD SLT-2, SLT-3): a place is held for a checkout this long, and slots are offered this many days
    * ahead.
@@ -48,14 +46,14 @@ export interface AppSettings {
    * `noticeFromMinute`, minutes after midnight India time) and "you are next"; the window told when an order has no slot
    * (minutes around the planned arrival); and how many delivery attempts an order may have before it goes back.
    */
-  receiver: { notices: boolean; noticeFromMinute: number; windowMinutes: number; maxAttempts: number };
+  receiver: { notices: boolean; noticeFromMinute: number; windowMinutes: number; maxAttempts: number; windowMoveMinutes: number };
   /**
    * Route planning (PRD RTS-4, RTS-7): minutes at each stop (loading at a pickup, handing over at a drop), how much longer
    * roads are than straight lines (basis points, 13000 = 1.3, until a maps provider gives road times; speed is
    * fares.citySpeedKmph), and how late a stop may be before the route board calls it late. An employed driver's shift
    * is at most maxShiftMinutes from start to end (PRD FLT-2; the State's limit on hours and spread-over, ⚠ verify).
    */
-  routing: { serviceMinutes: number; roadFactorBp: number; lateGraceMinutes: number; maxShiftMinutes: number };
+  routing: { serviceMinutes: number; roadFactorBp: number; lateGraceMinutes: number; maxShiftMinutes: number; twoWheelerMaxPayloadKg: number; truckMinPayloadKg: number };
   /** Where each channel's same-city prices come from (CHN-5). */
   channelPricing: { console: PricingRule; api: PricingRule; booking: PricingRule; upload: PricingRule };
   eway: { thresholdRupees: number; kmPerDay: number; odcKmPerDay: number; expiryAlertHours: number };
@@ -95,9 +93,15 @@ export interface AppSettings {
     carrierCode: string;
     /** The fallback books a carrier only if the order keeps at least this margin (customer price less the carrier's). */
     carrierMinMarginPaise: number;
+    /** An order whose reporting time passed longer ago than this is left to staff, not searched for. */
+    staleOrderMinutes: number;
   };
-  /** How far from the pickup or drop point a driver may be when marking arrival before it is flagged. */
-  tracking: { geofenceRadiusM: number };
+  /**
+   * How far from the pickup or drop point a driver may be when marking arrival before it is flagged; on the live view, a
+   * vehicle not at the pickup `pickupGraceMinutes` after its reporting time is late, and one with no position for
+   * `staleSignalMinutes` has a stale signal.
+   */
+  tracking: { geofenceRadiusM: number; pickupGraceMinutes: number; staleSignalMinutes: number };
   /** Waiting time allowed at each end before detention becomes billable. Set these from your contracts. */
   detention: { freeHoursPickup: number; freeHoursDrop: number };
   notifications: { milestones: boolean; expiryReminders: boolean };
@@ -138,19 +142,30 @@ export interface AppSettings {
     cancelFeeAssignedPaise: number; cancelFeeArrivedPaise: number; cancelGraceMinutes: number;
     liabilityFreightMultiple: number; riskRateBps: number; restrictedWords: string[];
     duplicateWindowHours: number; passThroughMaxPaise: number;
+    /** Two bookings are for the same trip when both ends are this close (metres). */
+    duplicateRadiusM: number;
+    /** Staff cancelling "at the customer's request" charge the stage's fee only for a trip cancelled this recently. */
+    staffFeeWindowMinutes: number;
   };
   /**
    * The customer help desk (PRD CTL-6, SAF-6). A ticket is acknowledged within `ackHours` and resolved within
    * `resolveDays` of receipt (Consumer Protection (E-Commerce) Rules 2020, r.4(5): at most 48 hours and one month); a
    * resolved ticket can be reopened for `reopenDays`; a damage or loss claim is made within `claimDays` of delivery.
+   * The defaults are the rule's limits; a change needs a second person (approvals) and the client's own reading of it.
    */
   helpdesk: { ackHours: number; resolveDays: number; reopenDays: number; claimDays: number };
   /**
    * Platform drivers (PRD GIG-2; Karnataka gig-worker Act 2025). The person drivers can reach and the dispute committee
    * (ss.17, 18, 22), the Board for an answer the committee did not settle, payouts within `payoutDays` of delivery (at
-   * most 7, s.15), and `noticeDays` before a deactivation takes effect (at least 14, s.14). ⚠ verify with the lawyer.
+   * most 7, s.15), `noticeDays` before a deactivation takes effect (at least 14, s.14), `termsNoticeDays` before a
+   * change to the terms does (s.12), and the dispute committee's report within `disputeReportDays` (s.22). The defaults
+   * are the Act's; set them from the lawyer's reading, as the Act or its rules change (a second person approves).
+   * ⚠ verify with the lawyer.
    */
-  gig: { supportName: string; supportPhone: string; supportEmail: string; disputeCommittee: string; boardContact: string; payoutDays: number; noticeDays: number };
+  gig: {
+    supportName: string; supportPhone: string; supportEmail: string; disputeCommittee: string; boardContact: string;
+    payoutDays: number; noticeDays: number; termsNoticeDays: number; disputeReportDays: number;
+  };
   /**
    * The booking app as customers see it (PRD BKG-7): its name (blank: the company name) and main colour. The logo is
    * set with `PUT /branding/logo`.
@@ -173,6 +188,11 @@ export interface AppSettings {
    * itself needs approval while any check is on. With no other approver at all, a change applies at once and is recorded.
    */
   approvals: { bankDetails: boolean; rateCards: boolean; complianceRules: boolean; approverRoles: string[]; settingKeys: string[] };
+  /**
+   * Webhooks to platforms (task L33): a re-plan that moves an order's expected arrival by `etaChangeMinutes` or more is
+   * told (L40); delivered events are kept `retentionDays` for the delivery log.
+   */
+  webhooks: { etaChangeMinutes: number; retentionDays: number };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -188,10 +208,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   taxModes: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
   taxModesUnregistered: { intercityFtl: 'GTA', cityOnDemand: 'GTA', cityScheduled: 'GTA' },
-  fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18 },
+  fares: { quoteTtlMinutes: 10, quoteTimeToleranceMinutes: 120, citySpeedKmph: 18, maxHelpers: 6, pastPickupGraceMinutes: 15 },
   slots: { holdMinutes: 10, horizonDays: 14 },
-  receiver: { notices: true, noticeFromMinute: 420, windowMinutes: 60, maxAttempts: 3 },
-  routing: { serviceMinutes: 5, roadFactorBp: 13_000, lateGraceMinutes: 15, maxShiftMinutes: 600 },
+  receiver: { notices: true, noticeFromMinute: 420, windowMinutes: 60, maxAttempts: 3, windowMoveMinutes: 15 },
+  routing: { serviceMinutes: 5, roadFactorBp: 13_000, lateGraceMinutes: 15, maxShiftMinutes: 600, twoWheelerMaxPayloadKg: 50, truckMinPayloadKg: 1500 },
   channelPricing: { console: 'RATE_CARD_THEN_FARE', api: 'RATE_CARD_THEN_FARE', booking: 'FARE_ENGINE', upload: 'RATE_CARD_THEN_FARE' },
   eway: { thresholdRupees: 50_000, kmPerDay: 200, odcKmPerDay: 20, expiryAlertHours: 8 },
   cash: { dailyCapPaise: 35_000_00, driverCashLimitPaise: 10_000_00, codMaxPaise: 50_000_00, codNetFreight: false },
@@ -200,9 +220,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dispatch: {
     autoCityOnDemand: false, autoCityScheduled: false, leadMinutes: 45, radiusStepsM: [2000, 4000, 7000],
     offerTimeoutSec: 30, maxOffers: 10, searchMinutes: 10, retrySec: 20,
-    driversFirst: true, carrierFallback: false, carrierCode: '', carrierMinMarginPaise: 0,
+    driversFirst: true, carrierFallback: false, carrierCode: '', carrierMinMarginPaise: 0, staleOrderMinutes: 60,
   },
-  tracking: { geofenceRadiusM: 2000 },
+  tracking: { geofenceRadiusM: 2000, pickupGraceMinutes: 15, staleSignalMinutes: 10 },
   detention: { freeHoursPickup: 12, freeHoursDrop: 12 },
   notifications: { milestones: true, expiryReminders: true },
   messaging: { whatsappFirst: false, codesOverWhatsapp: false, maxAttempts: 3, retryMinutes: [1, 5, 15], retentionDays: 90, push: true, defaultLanguage: 'en' },
@@ -217,14 +237,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bookingRules: {
     cancelFeeAssignedPaise: 0, cancelFeeArrivedPaise: 0, cancelGraceMinutes: 3,
     liabilityFreightMultiple: 10, riskRateBps: 0, restrictedWords: [],
-    duplicateWindowHours: 24, passThroughMaxPaise: 1000_00,
+    duplicateWindowHours: 24, passThroughMaxPaise: 1000_00, duplicateRadiusM: 150, staffFeeWindowMinutes: 30,
   },
   helpdesk: { ackHours: 48, resolveDays: 30, reopenDays: 14, claimDays: 30 },
-  gig: { supportName: '', supportPhone: '', supportEmail: '', disputeCommittee: '', boardContact: '', payoutDays: 7, noticeDays: 14 },
+  gig: { supportName: '', supportPhone: '', supportEmail: '', disputeCommittee: '', boardContact: '', payoutDays: 7, noticeDays: 14, termsNoticeDays: 14, disputeReportDays: 14 },
   branding: { appName: '', primaryColor: '#0b62c4' },
   payments: { onlineBooking: false, payWithinMinutes: 15 },
   maps: { tileUrl: '', tileAttribution: '' },
-  approvals: { bankDetails: true, rateCards: true, complianceRules: true, approverRoles: ['ADMIN', 'FINANCE'], settingKeys: ['gst', 'tds', 'taxModes', 'taxModesUnregistered'] },
+  approvals: { bankDetails: true, rateCards: true, complianceRules: true, approverRoles: ['ADMIN', 'FINANCE'], settingKeys: ['gst', 'tds', 'taxModes', 'taxModesUnregistered', 'gig', 'helpdesk'] },
+  webhooks: { etaChangeMinutes: 15, retentionDays: 30 },
 };
 
 /** Settings that are lists of words; every other list setting is a list of numbers. */
@@ -261,15 +282,20 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'fares.quoteTtlMinutes': { min: 1, max: 1440 },
   'fares.quoteTimeToleranceMinutes': { min: 0, max: 1440 },
   'fares.citySpeedKmph': { min: 5, max: 80 },
+  'fares.maxHelpers': { min: 0, max: 20 },
+  'fares.pastPickupGraceMinutes': { min: 0, max: 240 },
   'slots.holdMinutes': { min: 1, max: 60 },
   'slots.horizonDays': { min: 1, max: 60 },
   'receiver.noticeFromMinute': { min: 0, max: 1439 },
   'receiver.windowMinutes': { min: 15, max: 240 },
   'receiver.maxAttempts': { min: 1, max: 5 },
+  'receiver.windowMoveMinutes': { min: 1, max: 240 },
   'routing.serviceMinutes': { min: 0, max: 120 },
   'routing.roadFactorBp': { min: 10_000, max: 30_000 },
   'routing.lateGraceMinutes': { min: 0, max: 240 },
   'routing.maxShiftMinutes': { min: 60, max: 960 },
+  'routing.twoWheelerMaxPayloadKg': { min: 0, max: 500 },
+  'routing.truckMinPayloadKg': { min: 100, max: 50_000 },
   'presence.pingIntervalSec': { min: 3, max: 300 },
   'presence.timeoutSec': { min: 15, max: 3600 },
   'dispatch.leadMinutes': { min: 5, max: 1440 },
@@ -277,6 +303,11 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'dispatch.maxOffers': { min: 1, max: 100 },
   'dispatch.searchMinutes': { min: 1, max: 240 },
   'dispatch.retrySec': { min: 5, max: 300 },
+  'dispatch.staleOrderMinutes': { min: 5, max: 1440 },
+  'tracking.pickupGraceMinutes': { min: 0, max: 240 },
+  'tracking.staleSignalMinutes': { min: 1, max: 240 },
+  'webhooks.etaChangeMinutes': { min: 1, max: 240 },
+  'webhooks.retentionDays': { min: 1, max: 365 },
   'messaging.maxAttempts': { min: 1, max: 10 },
   'messaging.retentionDays': { min: 7, max: 3650 },
   /** For people whose language is not known (a consignee, a party with none set). */
@@ -295,12 +326,16 @@ const VALUE_RULES: Record<string, ValueRule> = {
   'bookingRules.riskRateBps': { min: 0, max: 1000 },
   'bookingRules.duplicateWindowHours': { min: 1, max: 168 },
   'bookingRules.passThroughMaxPaise': { min: 0, max: 10_000_00 },
-  'helpdesk.ackHours': { min: 1, max: MAX_ACK_HOURS },
-  'helpdesk.resolveDays': { min: 1, max: MAX_RESOLVE_DAYS },
+  'bookingRules.duplicateRadiusM': { min: 10, max: 5000 },
+  'bookingRules.staffFeeWindowMinutes': { min: 0, max: 1440 },
+  'helpdesk.ackHours': { min: 1, max: 720 },
+  'helpdesk.resolveDays': { min: 1, max: 365 },
   'helpdesk.reopenDays': { min: 0, max: 90 },
   'helpdesk.claimDays': { min: 1, max: 180 },
-  'gig.payoutDays': { min: 1, max: MAX_PAYOUT_DAYS },
-  'gig.noticeDays': { min: DEACTIVATION_NOTICE_DAYS, max: 90 },
+  'gig.payoutDays': { min: 1, max: 90 },
+  'gig.noticeDays': { min: 0, max: 180 },
+  'gig.termsNoticeDays': { min: 0, max: 180 },
+  'gig.disputeReportDays': { min: 1, max: 180 },
   'gig.supportName': { maxLength: 200 },
   'gig.supportPhone': { pattern: /^(|\+?[0-9][0-9 -]{5,18})$/ },
   'gig.supportEmail': { pattern: /^(|[^\s@]{1,64}@[^\s@]{1,180}\.[A-Za-z]{2,24})$/ },

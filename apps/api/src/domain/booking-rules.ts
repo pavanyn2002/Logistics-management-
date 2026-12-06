@@ -135,4 +135,3 @@ export function restrictedGoodsWord(material: string, extraWords: string[] = [])
 export const restrictedGoodsList = (lang: Language) => RESTRICTED_GOODS.map((g) => ({ code: g.code, name: g.names[lang] }));
 
 /** Two bookings are the same trip when both ends are the same PIN code, or within this distance (BKG-9). */
-export const DUPLICATE_RADIUS_M = 150;

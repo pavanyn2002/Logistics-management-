@@ -9,7 +9,7 @@ import { keepStoredCredentials, maskCredentials } from '../common/mask';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
-import { LIVE_STATUSES, LiveStatus, RouteProfile, byRisk, delayRisk, roadKey, routeProfile } from '../domain/maps';
+import { LIVE_STATUSES, LiveStatus, ProfileBands, RouteProfile, byRisk, delayRisk, roadKey, routeProfile } from '../domain/maps';
 import { MapplsMaps } from '../maps/mappls';
 import { TestMaps } from '../maps/mock';
 import { LatLng, MapsAdapter, MapsConfig, MapsError, Place, RoadMatrix, RoadRoute, inIndia } from '../maps/types';
@@ -194,7 +194,7 @@ export class MapsService {
 
   /** The road for a vehicle type, by its code. */
   async roadFor(points: LatLng[], vehicle: { code: string; payloadKg: number }) {
-    return this.road(points, routeProfile(vehicle));
+    return this.road(points, routeProfile(vehicle, (await this.settings.get()).routing));
   }
 
   /**
@@ -342,13 +342,14 @@ export class MapsService {
     });
     const alerts = await this.prisma.alert.groupBy({ by: ['subjectId'], where: { status: 'OPEN', subjectType: 'TRIP', subjectId: { in: trips.map((t) => t.id) } }, _count: true });
     const types = new Map((await this.prisma.vehicleType.findMany({ select: { code: true, payloadKg: true } })).map((v) => [v.code, v]));
-    const etas = await this.secondsToDrop(trips, types);
+    const { routing, tracking } = await this.settings.get();
+    const etas = await this.secondsToDrop(trips, types, routing);
     const rows = [];
     for (const t of trips) {
       const status = t.status as LiveStatus;
       const deliverBy = t.order.expectedDeliveryAt ?? t.plannedEndAt;
       const secondsToDrop = etas.get(t.id) ?? null;
-      const risk = delayRisk({ status, reportingAt: t.order.reportingAt, deliverBy, lastLocationAt: t.lastLocationAt, assignedAt: t.createdAt, secondsToDrop }, now);
+      const risk = delayRisk({ status, reportingAt: t.order.reportingAt, deliverBy, lastLocationAt: t.lastLocationAt, assignedAt: t.createdAt, secondsToDrop }, now, tracking);
       rows.push({
         tripId: t.id, tripNo: t.tripNo, status, orderId: t.order.id, orderNo: t.order.orderNo, customer: t.order.customer.name, vehicleType: t.order.vehicleType,
         vehicleRegNo: t.vehicle?.regNo ?? null, driver: t.driver ? { name: t.driver.name, phone: t.driver.phone } : null,
@@ -374,6 +375,7 @@ export class MapsService {
   private async secondsToDrop(
     trips: { id: string; status: string; lastLat: number | null; lastLng: number | null; order: { vehicleType: string; dropLat: number | null; dropLng: number | null } }[],
     types: Map<string, { code: string; payloadKg: number }>,
+    bands: ProfileBands,
   ): Promise<Map<string, number | null>> {
     const now = Date.now();
     for (const [id, e] of this.etas) if (now - e.at >= ETA_CACHE_MS) this.etas.delete(id);
@@ -387,7 +389,7 @@ export class MapsService {
         continue;
       }
       const points = [{ lat: t.lastLat, lng: t.lastLng }, { lat: t.order.dropLat, lng: t.order.dropLng }];
-      if (points.every(inIndia)) misses.push({ id: t.id, points, profile: routeProfile(types.get(t.order.vehicleType) ?? { code: t.order.vehicleType, payloadKg: 1000 }) });
+      if (points.every(inIndia)) misses.push({ id: t.id, points, profile: routeProfile(types.get(t.order.vehicleType) ?? { code: t.order.vehicleType, payloadKg: 1000 }, bands) });
     }
     const live = misses.length && Date.now() >= this.downUntil ? await this.activeOrNull() : null;
     if (!live) return out;

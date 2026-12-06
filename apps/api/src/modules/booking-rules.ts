@@ -10,7 +10,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import {
-  CancellationStage, DUPLICATE_RADIUS_M, RESTRICTED_GOODS_VERSION, cancellationFee, cancellationStage, liability, restrictedGoodsList, restrictedGoodsWord, settleAdjustments,
+  CancellationStage, RESTRICTED_GOODS_VERSION, cancellationFee, cancellationStage, liability, restrictedGoodsList, restrictedGoodsWord, settleAdjustments,
 } from '../domain/booking-rules';
 import type { FareLine } from '../domain/fares';
 import { haversineKm } from '../domain/eway';
@@ -29,8 +29,6 @@ type Tx = Prisma.TransactionClient;
 /** Trip statuses a customer may cancel from in the app; after loading they call. */
 const CANCELLABLE_TRIP = ['ASSIGNED', 'AT_PICKUP'];
 export { BOOKING_EXTRA_LINES } from '../domain/booking-rules';
-/** A "customer asked" cancel by staff charges the stage's fee only if the trip was cancelled this recently. */
-const STAFF_FEE_WINDOW_MIN = 30;
 /** Where a driver may add a charge they paid for the customer (FARE-8). */
 const PASS_THROUGH_STATUSES = ['AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED'];
 const PASS_THROUGH_KINDS = ['PARKING', 'TOLL', 'OTHER_PAID'] as const;
@@ -124,7 +122,7 @@ export class BookingRulesService {
       take: 50,
     });
     const near = (a: [number | null, number | null], b: [number | null, number | null]) =>
-      a[0] != null && a[1] != null && b[0] != null && b[1] != null && haversineKm(a[0], a[1], b[0], b[1]) * 1000 <= DUPLICATE_RADIUS_M;
+      a[0] != null && a[1] != null && b[0] != null && b[1] != null && haversineKm(a[0], a[1], b[0], b[1]) * 1000 <= bookingRules.duplicateRadiusM;
     const sameEnd = (pin: string | null, otherPin: string | null, at: [number | null, number | null], otherAt: [number | null, number | null]) =>
       at[0] != null && otherAt[0] != null ? near(at, otherAt) : !!pin && pin === otherPin;
     return (
@@ -292,7 +290,8 @@ export class BookingRulesService {
       const reached = last.events.some((e) => e.toStatus === 'AT_PICKUP') ? 'AT_PICKUP' : 'ASSIGNED';
       const cancelledAt = last.events.find((e) => e.toStatus === 'CANCELLED')?.createdAt ?? new Date();
       // A fee only for a trip cancelled as part of this call: a vehicle the operator withdrew earlier is not the customer's doing.
-      if (dto.customerAsked && Date.now() - cancelledAt.getTime() > STAFF_FEE_WINDOW_MIN * 60_000) return null;
+      // A "customer asked" cancel by staff charges the stage's fee only for a trip cancelled this recently.
+      if (dto.customerAsked && Date.now() - cancelledAt.getTime() > bookingRules.staffFeeWindowMinutes * 60_000) return null;
       const stage = cancellationStage(reached, last.createdAt, cancelledAt, bookingRules.cancelGraceMinutes);
       const amountPaise = cancellationFee(stage, bookingRules);
       if (amountPaise <= 0) return null;

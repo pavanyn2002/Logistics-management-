@@ -27,8 +27,6 @@ type OfferNews = { id: string; driverId: string; status: string };
 
 const RUNNING: DispatchStatus[] = ['SEARCHING', 'OFFERED'];
 const SAME_CITY: ServiceType[] = ['CITY_ON_DEMAND', 'CITY_SCHEDULED'];
-/** Orders whose pickup time passed longer ago than this are left to staff, not searched for. */
-const STALE_ORDER_MS = 60 * 60_000;
 /** Drivers checked against the order's rules in one pass; the rest wait for the next pass. */
 const MAX_CHECKS = 60;
 const TICK_BATCH = 100;
@@ -172,7 +170,7 @@ export class DispatchService {
       // An online booking is looked for a vehicle only once it is paid (task L16).
       // An order on a route goes with the route's driver (PRD RTS-6), never to the gig search.
       status: 'OPEN', paymentStatus: { not: 'AWAITING' }, routeId: null, serviceType: { in: types }, pickupLat: { not: null }, pickupLng: { not: null },
-      reportingAt: { gte: new Date(now.getTime() - STALE_ORDER_MS), lte: new Date(now.getTime() + s.leadMinutes * 60_000) },
+      reportingAt: { gte: new Date(now.getTime() - s.staleOrderMinutes * 60_000), lte: new Date(now.getTime() + s.leadMinutes * 60_000) },
     };
     const orders = await this.prisma.order.findMany({ where: { ...due, dispatch: { is: null } }, select: { id: true }, take: TICK_BATCH });
     if (orders.length) await this.prisma.dispatch.createMany({ data: orders.map((o) => ({ orderId: o.id, startedAt: now, nextRunAt: now })), skipDuplicates: true });

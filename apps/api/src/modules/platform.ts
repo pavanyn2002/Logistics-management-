@@ -78,8 +78,8 @@ class QuoteRequestDto extends ServiceabilityQuery {
   /** Leave empty to get the smallest vehicle type that can carry the weight and has a price. */
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(6000) distanceKm?: number;
-  /** Loading or unloading helpers, priced by the fare rule. */
-  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(6) helpers?: number;
+  /** Loading or unloading helpers, priced by the fare rule; at most `fares.maxHelpers` (20 is only the field's sanity cap). */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(20) helpers?: number;
   /** When the trip starts; defaults to now. Decides the night surcharge and which rates apply. */
   @IsOptional() @IsDateString() pickupAt?: string;
 }

@@ -1,8 +1,11 @@
 import {
-  DEACTIVATION_GROUNDS, DEACTIVATION_NOTICE_DAYS, EXPLAINER_VERSION, MAX_PAYOUT_DAYS, TERMS_NOTICE_DAYS, automatedDecisions, csvCell,
+  DEACTIVATION_GROUNDS, EXPLAINER_VERSION, automatedDecisions, csvCell,
   deactivationEffectiveAt, deductionLine, deductionNeedsNote, payoutLate, termsEffectiveProblem, termsInForce,
 } from './gig';
-import { settingValueProblem } from './settings';
+import { DEFAULT_SETTINGS, settingValueProblem } from './settings';
+
+// The Act's periods, as the settings default them (L46).
+const { termsNoticeDays: TERMS_NOTICE_DAYS, noticeDays: DEACTIVATION_NOTICE_DAYS, payoutDays: MAX_PAYOUT_DAYS } = DEFAULT_SETTINGS.gig;
 
 const DAY = 86_400_000;
 const at = (iso: string) => new Date(iso);
@@ -12,14 +15,16 @@ describe('gig-worker duties (L24)', () => {
     const published = at('2026-12-01T00:00:00Z');
 
     it('lets the first version start at once but not in the past', () => {
-      expect(termsEffectiveProblem(published, published, true)).toBeNull();
-      expect(termsEffectiveProblem(published, new Date(published.getTime() - 30_000), true)).toBeNull();
-      expect(termsEffectiveProblem(published, new Date(published.getTime() - 61_000), true)).toMatch(/past/);
+      expect(termsEffectiveProblem(published, published, true, TERMS_NOTICE_DAYS)).toBeNull();
+      expect(termsEffectiveProblem(published, new Date(published.getTime() - 30_000), true, TERMS_NOTICE_DAYS)).toBeNull();
+      expect(termsEffectiveProblem(published, new Date(published.getTime() - 61_000), true, TERMS_NOTICE_DAYS)).toMatch(/past/);
     });
 
     it('starts a change no sooner than the notice period after publishing', () => {
-      expect(termsEffectiveProblem(published, new Date(published.getTime() + TERMS_NOTICE_DAYS * DAY), false)).toBeNull();
-      expect(termsEffectiveProblem(published, new Date(published.getTime() + TERMS_NOTICE_DAYS * DAY - 1), false)).toMatch(/14 days/);
+      expect(termsEffectiveProblem(published, new Date(published.getTime() + TERMS_NOTICE_DAYS * DAY), false, TERMS_NOTICE_DAYS)).toBeNull();
+      expect(termsEffectiveProblem(published, new Date(published.getTime() + TERMS_NOTICE_DAYS * DAY - 1), false, TERMS_NOTICE_DAYS)).toMatch(/14 days/);
+      // The period is the setting's: a changed law needs no code (L46).
+      expect(termsEffectiveProblem(published, new Date(published.getTime() + 21 * DAY - 1), false, 21)).toMatch(/21 days/);
     });
 
     it('finds the version in force and the next one', () => {
@@ -39,14 +44,14 @@ describe('gig-worker duties (L24)', () => {
     const notice = at('2026-12-01T10:00:00Z');
 
     it('takes effect at once only for harm to people', () => {
-      expect(deactivationEffectiveAt('HARM_TO_PEOPLE', notice)).toEqual(notice);
-      expect(deactivationEffectiveAt('FRAUD', notice)).toEqual(new Date(notice.getTime() + DEACTIVATION_NOTICE_DAYS * DAY));
+      expect(deactivationEffectiveAt('HARM_TO_PEOPLE', notice, DEACTIVATION_NOTICE_DAYS)).toEqual(notice);
+      expect(deactivationEffectiveAt('FRAUD', notice, DEACTIVATION_NOTICE_DAYS)).toEqual(new Date(notice.getTime() + DEACTIVATION_NOTICE_DAYS * DAY));
       const immediate = Object.entries(DEACTIVATION_GROUNDS).filter(([, g]) => g.immediate).map(([k]) => k);
       expect(immediate).toEqual(['HARM_TO_PEOPLE']);
     });
 
     it('never gives less notice than the law, but more if the install chooses', () => {
-      expect(deactivationEffectiveAt('FRAUD', notice, 3)).toEqual(new Date(notice.getTime() + DEACTIVATION_NOTICE_DAYS * DAY));
+      expect(deactivationEffectiveAt('FRAUD', notice, 3)).toEqual(new Date(notice.getTime() + 3 * DAY));
       expect(deactivationEffectiveAt('FRAUD', notice, 21)).toEqual(new Date(notice.getTime() + 21 * DAY));
     });
 
@@ -67,7 +72,8 @@ describe('gig-worker duties (L24)', () => {
       expect(payoutLate(delivered, null, new Date(delivered.getTime() + 3 * DAY), 3)).toBe(false);
       expect(payoutLate(delivered, null, new Date(delivered.getTime() + 3 * DAY + 1), 3)).toBe(true);
       expect(payoutLate(delivered, delivered, new Date(delivered.getTime() + 30 * DAY), 3)).toBe(false);
-      expect(payoutLate(delivered, null, new Date(delivered.getTime() + MAX_PAYOUT_DAYS * DAY + 1), 30)).toBe(true);
+      expect(payoutLate(delivered, null, new Date(delivered.getTime() + MAX_PAYOUT_DAYS * DAY + 1), MAX_PAYOUT_DAYS)).toBe(true);
+      expect(payoutLate(delivered, null, new Date(delivered.getTime() + 30 * DAY), 30)).toBe(false);
     });
 
     it('gives each deduction its reason', () => {

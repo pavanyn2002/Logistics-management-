@@ -39,7 +39,7 @@ export function HelpDesk() {
     <>
       <PageHeader
         title="Help desk"
-        sub="Complaints are acknowledged within 48 hours and resolved within a month of receipt (Consumer Protection (E-Commerce) Rules 2020); drivers' grievances go to the dispute committee. Soonest due first."
+        sub="Complaints are acknowledged and resolved within the help desk settings (by default 48 hours and a month, as the Consumer Protection (E-Commerce) Rules 2020 require); drivers' grievances go to the dispute committee. Soonest due first."
         actions={
           <button type="button" className="btn btn-primary" onClick={() => setOpening(true)}>
             Take a complaint

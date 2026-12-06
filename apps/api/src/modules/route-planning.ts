@@ -10,7 +10,7 @@ import { lockOrder } from '../common/order-lock';
 import { PrismaService } from '../common/prisma.service';
 import { MAX_PAISE } from '../common/dto';
 import { blocksAt, entryClass, rulesOn } from '../domain/entry';
-import { RouteProfile, STALE_SIGNAL_MIN, routeProfile } from '../domain/maps';
+import { RouteProfile, routeProfile } from '../domain/maps';
 import {
   Blocks, LatLng, Matrix, PlanOrder, PlanProblem, PlanVehicle, SeqStop, UnplannedReason, estimateMatrix, etasFrom, planStopsProblem, replanRoute, timeline,
 } from '../domain/route-plan';
@@ -254,6 +254,9 @@ export class RoutePlanningService {
     const s = await this.settings.get();
     return {
       speedKmph: s.fares.citySpeedKmph, roadFactorBp: s.routing.roadFactorBp, serviceMinutes: s.routing.serviceMinutes, lateGraceMinutes: s.routing.lateGraceMinutes,
+      // Payload bands for how each vehicle is routed, the live signal's freshness and the arrival move platforms hear of (L46).
+      bands: { twoWheelerMaxPayloadKg: s.routing.twoWheelerMaxPayloadKg, truckMinPayloadKg: s.routing.truckMinPayloadKg },
+      staleSignalMs: s.tracking.staleSignalMinutes * 60_000, etaChangeMinutes: s.webhooks.etaChangeMinutes,
       // The map tiles the operator set (Settings → maps), for the plan on a map; none means a list only.
       tiles: s.maps.tileUrl ? { url: s.maps.tileUrl, attribution: s.maps.tileAttribution } : null,
     };
@@ -270,6 +273,7 @@ export class RoutePlanningService {
 
   /** Each kind of vehicle as the planner sees it: a vehicle type's values, any given value over them. */
   private async specsOf(fields: readonly VehicleFieldsDto[]): Promise<VehicleSpec[]> {
+    const { bands } = await this.routing();
     const codes = [...new Set(fields.map((f) => f.vehicleType).filter((c): c is string => !!c))];
     const types = codes.length
       ? await this.prisma.vehicleType.findMany({ where: { code: { in: codes } }, select: { code: true, payloadKg: true, gvwKg: true, bodyLengthMm: true, bodyWidthMm: true, bodyHeightMm: true } })
@@ -282,7 +286,7 @@ export class RoutePlanningService {
       if (payloadKg == null) throw new DomainError('BAD_REQUEST', 'Give each kind of vehicle a vehicle type or a payload', 400);
       return {
         vehicleType: t?.code ?? null, payloadKg, maxParcels: f.maxParcels ?? null, volumeL: f.volumeL ?? bodyVolumeL(t), gvwKg: f.gvwKg ?? t?.gvwKg ?? null,
-        profile: routeProfile({ code: t?.code ?? '', payloadKg }),
+        profile: routeProfile({ code: t?.code ?? '', payloadKg }, bands),
       };
     });
   }
@@ -291,7 +295,7 @@ export class RoutePlanningService {
   private async routeSpec(tx: Tx, vehicleId: string | null): Promise<VehicleSpec> {
     if (!vehicleId) return NO_VEHICLE;
     const cap = await this.routes.capacityOf(tx, vehicleId);
-    return { vehicleType: cap.vehicleType, payloadKg: cap.payloadKg, maxParcels: null, volumeL: cap.volumeL, gvwKg: cap.gvwKg, profile: routeProfile({ code: cap.vehicleType, payloadKg: cap.payloadKg }) };
+    return { vehicleType: cap.vehicleType, payloadKg: cap.payloadKg, maxParcels: null, volumeL: cap.volumeL, gvwKg: cap.gvwKg, profile: routeProfile({ code: cap.vehicleType, payloadKg: cap.payloadKg }, (await this.routing()).bands) };
   }
 
   /**
@@ -513,13 +517,14 @@ export class RoutePlanningService {
   }
 
   /**
-   * Tells each platform whose order's arrival a re-plan of an assigned route moved by ETA_CHANGE_MIN or more (task L40),
+   * Tells each platform whose order's arrival a re-plan of an assigned route moved by the `webhooks.etaChangeMinutes` setting or more (task L40),
    * at the order's drop stop: the stop its trip events report (`route.plannedArrivalAt`), so both speak of the same
    * time; for a reverse pickup that is the arrival back at the hub. Written in the re-plan's transaction.
    */
   private async tellEtaChanges(
     tx: Tx, route: { routeNo: string; date: string }, stops: readonly { id: string; orderId: string; kind: StopKind; plannedAt: Date | null; toldPlannedAt: Date | null }[],
     written: Map<string, { seq: number; plannedAt: Date | undefined }>,
+    etaChangeMinutes: number,
   ) {
     const settled: { id: string; at: string }[] = [];
     for (const s of stops) {
@@ -530,7 +535,7 @@ export class RoutePlanningService {
       // so re-plans that each move it a little still tell once they add up; an order added on the road, which heard no
       // time yet, is told its first one (review of L40).
       const known = s.toldPlannedAt ?? s.plannedAt;
-      if (known && !etaChanged(known, now.plannedAt)) {
+      if (known && !etaChanged(known, now.plannedAt, etaChangeMinutes)) {
         if (!s.toldPlannedAt) settled.push({ id: s.id, at: known.toISOString() });
         continue;
       }
@@ -550,7 +555,7 @@ export class RoutePlanningService {
 
   /** Where a route's driver is now: the freshest position its trips sent in the last minutes, or null. */
   private async livePosition(routeId: string, now: Date): Promise<LatLng | null> {
-    const since = new Date(now.getTime() - STALE_SIGNAL_MIN * 60_000);
+    const since = new Date(now.getTime() - (await this.routing()).staleSignalMs);
     const trip = await this.prisma.trip.findFirst({
       where: { routeId, status: { not: 'CANCELLED' }, lastLocationAt: { gte: since, lte: now }, lastLat: { not: null }, lastLng: { not: null } },
       orderBy: { lastLocationAt: 'desc' }, select: { lastLat: true, lastLng: true },
@@ -609,7 +614,7 @@ export class RoutePlanningService {
       if (route.vehicleId) await this.routes.checkLoad(tx, id, spec);
       // Only a route given to a driver has arrivals a receiver waits on; a planned route changes freely.
       if (route.status === 'ASSIGNED') {
-        await this.tellEtaChanges(tx, route, stops, written);
+        await this.tellEtaChanges(tx, route, stops, written, routing.etaChangeMinutes);
         // Its receivers' windows are worked out again by the next receiver tick (task L41); a window being told at this
         // moment is then claimed against a stale mark and worked out again (review of L41).
         await tx.trip.updateMany({ where: { routeId: id, status: { in: ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'] } }, data: { windowRecheckAt: new Date() } });
@@ -658,7 +663,7 @@ export class RoutePlanningService {
    */
   async board(q: BoardQuery, now = new Date()) {
     const routing = await this.routing();
-    const since = now.getTime() - STALE_SIGNAL_MIN * 60_000;
+    const since = now.getTime() - routing.staleSignalMs;
     const routes = await this.prisma.route.findMany({
       where: { date: q.date, status: { not: 'CANCELLED' }, ...(q.hubId ? { hubId: q.hubId } : {}) },
       include: BOARD_INCLUDE,
@@ -717,7 +722,8 @@ export class RoutePlanningService {
   async progress(routeId: string, now = new Date()) {
     const r = await this.prisma.route.findUnique({ where: { id: routeId }, include: BOARD_INCLUDE });
     if (!r || r.status === 'CANCELLED') return null;
-    return boardRow(r, now, now.getTime() - STALE_SIGNAL_MIN * 60_000, await this.routing());
+    const routing = await this.routing();
+    return boardRow(r, now, now.getTime() - routing.staleSignalMs, routing);
   }
 }
 

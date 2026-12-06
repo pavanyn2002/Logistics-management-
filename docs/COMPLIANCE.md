@@ -15,6 +15,13 @@ from a primary source.
 
 Each section lists the rule, what it means for us, and what the product must do.
 
+**Every number here is a setting or a rule row (6 Dec 2026, task L46).** Tax rates and thresholds, e-way bill
+validity, cash caps, the gig-worker periods (payout, deactivation and terms notice, the dispute report) and the help
+desk's acknowledgement and resolution periods default to the values below and are changed in Admin → Settings (a second
+person approves changes to the tax, gig-worker and help desk groups); dispatch compliance checks and city entry rules
+are rows. When a law or its reading changes, change the setting; no code change is needed. The application no longer
+holds a legal limit of its own: confirm each default with the lawyer or CA before go-live.
+
 ## 0. Status check for release 1 — 2 Dec 2026
 
 Checked on the web on 2 Dec 2026 for PRD 0.2 (Bengaluru same-city goods, own drivers, customer and

@@ -166,7 +166,7 @@ export const bookEn = {
   liveOn: 'Live',
   // help
   helpTitle: 'Help',
-  helpSub: 'We acknowledge within 48 hours and resolve within 30 days.',
+  helpSub: 'Each complaint shows when we will reply and when it will be resolved.',
   newTicket: 'Raise a request',
   noTickets: 'No requests yet.',
   category: 'What is it about?',
@@ -219,7 +219,7 @@ export const bookEn = {
   errSamePlace: 'Pickup and drop are the same place',
   errPincode: 'A PIN code is six digits',
   errWeight: 'Enter the weight in whole kg, from 1 to 80,000',
-  errHelpers: 'From 0 to 6 helpers',
+  errHelpers: 'Enter a whole number of helpers (0 for none)',
   errWhen: 'Choose the pickup date and time',
   errWhenPast: 'The pickup time has passed',
   errDeclared: 'Enter the value in whole rupees, up to ₹2 crore',

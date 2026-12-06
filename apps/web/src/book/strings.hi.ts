@@ -168,7 +168,7 @@ export const bookHi: Record<BookKey, string> = {
   liveOn: 'लाइव',
   // help
   helpTitle: 'मदद',
-  helpSub: 'हम 48 घंटे में जवाब देते हैं और 30 दिन में समाधान करते हैं।',
+  helpSub: 'हर शिकायत पर लिखा है कि हम कब जवाब देंगे और कब समाधान करेंगे।',
   newTicket: 'नया अनुरोध दर्ज करें',
   noTickets: 'अभी कोई अनुरोध नहीं।',
   category: 'किस बारे में है?',
@@ -221,7 +221,7 @@ export const bookHi: Record<BookKey, string> = {
   errSamePlace: 'पिकअप और ड्रॉप एक ही जगह हैं',
   errPincode: 'PIN कोड छह अंकों का होता है',
   errWeight: 'वज़न पूरे किलो में डालें, 1 से 80,000 तक',
-  errHelpers: '0 से 6 हेल्पर',
+  errHelpers: 'हेल्पर की पूरी संख्या लिखें (कोई नहीं तो 0)',
   errWhen: 'पिकअप की तारीख़ और समय चुनें',
   errWhenPast: 'पिकअप का समय निकल चुका है',
   errDeclared: 'क़ीमत पूरे रुपये में डालें, ₹2 करोड़ तक',

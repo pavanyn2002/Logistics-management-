@@ -106,7 +106,8 @@ export class GigService {
     const now = new Date();
     const effectiveFrom = new Date(dto.effectiveFrom);
     const isFirst = (await this.prisma.driverTerms.count()) === 0;
-    const problem = termsEffectiveProblem(now, effectiveFrom, isFirst);
+    const { gig } = await this.settings.get();
+    const problem = termsEffectiveProblem(now, effectiveFrom, isFirst, gig.termsNoticeDays);
     if (problem) throw new DomainError('NOTICE_TOO_SHORT', problem, 422);
     if (await this.prisma.driverTerms.count({ where: { effectiveFrom: { gte: effectiveFrom } } })) {
       throw conflict('TERMS_ORDER', 'A version starting on or after that date is already published');

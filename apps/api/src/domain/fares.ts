@@ -8,8 +8,6 @@ import { haversineKm } from './eway';
 
 /** India has one time zone; city rules in other countries would carry their own offset. */
 export const IST_OFFSET_MIN = 330;
-/** Straight-line distance times this, until a routing provider gives road distance (TRD 16.6). */
-export const ROAD_FACTOR = 1.3;
 
 export interface FareTerms {
   baseFarePaise: number;
@@ -127,9 +125,9 @@ export function driverEarning(rule: EarningTerms, farePaise: number, distanceKm:
   return (rule.fixedPaise ?? 0) + Math.round((rule.perKmPaise ?? 0) * distanceKm);
 }
 
-/** Road distance in metres from straight-line distance, while no routing provider is connected. */
-export const estimateRoadMetres = (lat1: number, lng1: number, lat2: number, lng2: number): number =>
-  Math.round(haversineKm(lat1, lng1, lat2, lng2) * ROAD_FACTOR * 1000);
+/** Road distance in metres from straight-line distance, while no routing provider is connected (`routing.roadFactorBp`). */
+export const estimateRoadMetres = (roadFactorBp: number, lat1: number, lng1: number, lat2: number, lng2: number): number =>
+  Math.round((haversineKm(lat1, lng1, lat2, lng2) * roadFactorBp) / 10);
 
 /** Trip minutes at an average city speed; at least one minute. */
 export function estimateMinutes(distanceM: number, speedKmph: number): number {

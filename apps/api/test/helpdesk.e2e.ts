@@ -315,9 +315,11 @@ describe('help desk', () => {
     });
   });
 
-  it('refuses clocks longer than the law allows', async () => {
-    await A().put('/settings/helpdesk', { value: { ackHours: 49 } }).expect(422);
-    await A().put('/settings/helpdesk', { value: { resolveDays: 31 } }).expect(422);
+  it('sets the clocks from the settings, defaulting to the law and kept to sane ranges (L46)', async () => {
+    // The rule's limits are the defaults, not a ceiling in code: a changed rule needs no code (a second person approves).
+    await A().put('/settings/helpdesk', { value: { ackHours: 721 } }).expect(422);
+    await A().put('/settings/helpdesk', { value: { resolveDays: 366 } }).expect(422);
+    await A().put('/settings/helpdesk', { value: { ackHours: 72 } }).expect(200);
     await A().put('/settings/helpdesk', { value: { ackHours: 24, resolveDays: 15 } }).expect(200);
     const c = await signUp();
     const t = (await C(c.token).post('/booking/tickets', { category: 'OTHER', description: 'Shorter clocks for this one.' }).expect(201)).body;

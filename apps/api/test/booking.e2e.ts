@@ -442,4 +442,19 @@ describe('booking app and cash orders', () => {
       await A().post('/orders', { paymentMode: 'CHEQUE' }).expect(400);
     });
   });
+
+  describe('limits from the settings (L46)', () => {
+    it('allows as many helpers as the settings say', async () => {
+      const { token } = await signUp();
+      await A().put('/settings/fares', { value: { maxHelpers: 2 } }).expect(200);
+      try {
+        expect((await C(token).post('/booking/quotes', quoteBody({ helpers: 3 })).expect(422)).body.code).toBe('TOO_MANY_HELPERS');
+        await C(token).post('/booking/quotes', quoteBody({ helpers: 2 })).expect(200);
+        await A().put('/settings/fares', { value: { maxHelpers: 8 } }).expect(200);
+        await C(token).post('/booking/quotes', quoteBody({ helpers: 8 })).expect(200);
+      } finally {
+        await A().put('/settings/fares', { value: { maxHelpers: 6 } }).expect(200);
+      }
+    });
+  });
 });

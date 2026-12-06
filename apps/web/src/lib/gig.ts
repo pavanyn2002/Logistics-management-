@@ -3,6 +3,7 @@
  * deactivation offers, and the checks the API makes on notices, appeals, terms and the State report.
  */
 
+/** The notice for a change to the terms when the settings cannot be read (the API's `gig.termsNoticeDays` decides). */
 export const TERMS_NOTICE_DAYS = 14;
 export const MAX_REPORT_DAYS = 366;
 const DAY = 86_400_000;
@@ -111,21 +112,21 @@ export interface DriverTermsVersion {
 
 export const TERMS_VERSION = /^v[0-9]{1,3}(\.[0-9]{1,3})?$/;
 
-/** The first moment a new version may start: now for the first one, otherwise 14 days from now. */
-export function earliestTermsStart(now: Date, isFirst: boolean): Date {
-  return isFirst ? now : new Date(now.getTime() + TERMS_NOTICE_DAYS * DAY);
+/** The first moment a new version may start: now for the first one, otherwise `noticeDays` (a setting) from now. */
+export function earliestTermsStart(now: Date, isFirst: boolean, noticeDays = TERMS_NOTICE_DAYS): Date {
+  return isFirst ? now : new Date(now.getTime() + noticeDays * DAY);
 }
 
 /**
  * Why a version cannot take effect then, or null: the API's NOTICE_TOO_SHORT (14 days' notice after the first) and
  * TERMS_ORDER (it must start after every version already published).
  */
-export function termsStartError(effectiveFrom: Date | null, now: Date, published: readonly { effectiveFrom: string }[]): string | null {
+export function termsStartError(effectiveFrom: Date | null, now: Date, published: readonly { effectiveFrom: string }[], noticeDays = TERMS_NOTICE_DAYS): string | null {
   if (!effectiveFrom || Number.isNaN(effectiveFrom.getTime())) return 'Enter the date the terms take effect';
   const isFirst = published.length === 0;
   if (isFirst && effectiveFrom.getTime() < now.getTime() - 60_000) return 'The terms cannot start in the past';
-  if (!isFirst && effectiveFrom.getTime() < earliestTermsStart(now, false).getTime()) {
-    return `A change to the terms takes effect at least ${TERMS_NOTICE_DAYS} days after it is published`;
+  if (!isFirst && effectiveFrom.getTime() < earliestTermsStart(now, false, noticeDays).getTime()) {
+    return `A change to the terms takes effect at least ${noticeDays} days after it is published`;
   }
   const latest = Math.max(...published.map((p) => new Date(p.effectiveFrom).getTime()));
   if (!isFirst && effectiveFrom.getTime() <= latest) return 'A version starting on or after that date is already published';

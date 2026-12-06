@@ -14,6 +14,7 @@ import { DomainError, notFound } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
+import { SettingsService } from './settings';
 import {
   ROTATION_OVERLAP_DEFAULT_HOURS, ROTATION_OVERLAP_MAX_HOURS, WEBHOOK_EVENTS, type WebhookEventType, delivered, endpointUrlProblem, isPrivateAddress,
   newWebhookSecret, nextAttemptAt, overlapUntil, signWebhookAll, subscribes,
@@ -29,8 +30,6 @@ const TIMEOUT_MS = 10_000;
 const DEADLINE_MS = 15_000;
 const PURGE_EVERY_MS = 60 * 60_000;
 const STUCK_SENDING_MS = 2 * 60_000;
-/** Events and their delivery log are kept this long, then dropped. */
-const RETENTION_DAYS = 30;
 const PURGE_BATCH = 1000;
 /** Kept from the receiver's answer for the delivery log. */
 const ANSWER_CHARS = 500;
@@ -171,6 +170,7 @@ export class WebhooksService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly settings: SettingsService,
   ) {}
 
   private get production() {
@@ -238,7 +238,9 @@ export class WebhooksService {
   private async purge(now: Date): Promise<number> {
     if (now.getTime() - this.purgedAt < PURGE_EVERY_MS) return 0;
     this.purgedAt = now.getTime();
-    const old = await this.prisma.webhookEvent.findMany({ where: { createdAt: { lt: new Date(now.getTime() - RETENTION_DAYS * 86_400_000) } }, take: PURGE_BATCH, select: { id: true } });
+    // Events and their delivery log are kept `webhooks.retentionDays`, then dropped (L46).
+    const { webhooks } = await this.settings.get();
+    const old = await this.prisma.webhookEvent.findMany({ where: { createdAt: { lt: new Date(now.getTime() - webhooks.retentionDays * 86_400_000) } }, take: PURGE_BATCH, select: { id: true } });
     if (old.length) await this.prisma.webhookEvent.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
     return old.length;
   }

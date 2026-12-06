@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { LANGUAGE_LABELS, fmtDate, fmtDateTime, toDateInput } from '../lib/format';
 import { type DriverTermsVersion, TERMS_NOTICE_DAYS, TERMS_VERSION, earliestTermsStart, lengthError, termsPhase, termsStartError } from '../lib/gig';
 import { can } from '../lib/perm';
+import type { AppSettings } from '../lib/types';
 import { Badge, Button, Card, Notice, PageHeader, QueryView, Table, TextAreaField, TextField, errs, useAction, useForm } from '../ui';
 import { ReviewDialog } from './ReviewDialog';
 
@@ -29,22 +30,22 @@ function startFor(value: string, isFirst: boolean, now: Date): Date | null {
 }
 
 /** The first day whose midnight is late enough; a first version may start today. */
-function earliestDay(now: Date, isFirst: boolean): string {
+function earliestDay(now: Date, isFirst: boolean, noticeDays: number): string {
   if (isFirst) return toDateInput(now);
-  const earliest = earliestTermsStart(now, isFirst);
+  const earliest = earliestTermsStart(now, isFirst, noticeDays);
   const day = new Date(earliest.getFullYear(), earliest.getMonth(), earliest.getDate());
   return toDateInput(day < earliest ? new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1) : day);
 }
 
-function PublishTerms({ published }: { published: DriverTermsVersion[] }) {
+function PublishTerms({ published, noticeDays }: { published: DriverTermsVersion[]; noticeDays: number }) {
   const now = new Date();
   const isFirst = published.length === 0;
-  const blank: TermsForm = { version: '', effectiveFrom: earliestDay(now, isFirst), changeSummary: '', en: '', hi: '', kn: '' };
+  const blank: TermsForm = { version: '', effectiveFrom: earliestDay(now, isFirst, noticeDays), changeSummary: '', en: '', hi: '', kn: '' };
   const [review, setReview] = useState<TermsForm | null>(null);
   const form = useForm<TermsForm>(blank, (v) =>
     errs<TermsForm>({
       version: !TERMS_VERSION.test(v.version.trim()) ? 'A version is like v2 or v2.1' : published.some((p) => p.version === v.version.trim()) && 'This version is already published',
-      effectiveFrom: termsStartError(startFor(v.effectiveFrom, isFirst, new Date()), new Date(), published),
+      effectiveFrom: termsStartError(startFor(v.effectiveFrom, isFirst, new Date()), new Date(), published, noticeDays),
       changeSummary: lengthError(v.changeSummary, 5, 500, 'The summary'),
       en: lengthError(v.en, 50, 20_000, 'The English text'),
       hi: lengthError(v.hi, 50, 20_000, 'The Hindi text'),
@@ -66,11 +67,11 @@ function PublishTerms({ published }: { published: DriverTermsVersion[] }) {
         <Notice>
           {isFirst
             ? 'This is the first version: it may start today (at once) or on a later day.'
-            : `A change takes effect at least ${TERMS_NOTICE_DAYS} days after it is published (the earliest date is ${fmtDate(startOfDay(earliestDay(now, false))?.toISOString())}), so every driver has notice. Drivers are told as soon as it is published.`}
+            : `A change takes effect at least ${noticeDays} days after it is published (the earliest date is ${fmtDate(startOfDay(earliestDay(now, false, noticeDays))?.toISOString())}), so every driver has notice. Drivers are told as soon as it is published.`}
         </Notice>
         <div className="form-grid form-grid-3">
           <TextField label="Version" required value={v.version} onChange={(e) => form.set('version', e.target.value)} error={form.errors.version} maxLength={8} hint="e.g. v2 or v2.1" />
-          <TextField label="Takes effect on" required type="date" min={earliestDay(now, isFirst)} value={v.effectiveFrom} onChange={(e) => form.set('effectiveFrom', e.target.value)} error={form.errors.effectiveFrom} hint="From midnight, local time" />
+          <TextField label="Takes effect on" required type="date" min={earliestDay(now, isFirst, noticeDays)} value={v.effectiveFrom} onChange={(e) => form.set('effectiveFrom', e.target.value)} error={form.errors.effectiveFrom} hint="From midnight, local time" />
           <TextField label="What changed" required value={v.changeSummary} onChange={(e) => form.set('changeSummary', e.target.value)} error={form.errors.changeSummary} maxLength={500} hint="Shown to drivers above the text" />
         </div>
         {LANGS.map((l) => (
@@ -155,6 +156,9 @@ function TermsTable({ versions }: { versions: DriverTermsVersion[] }) {
 export function DriverTerms() {
   const user = useUser();
   const query = useQuery({ queryKey: ['driver-terms'], queryFn: () => api.get<DriverTermsVersion[]>('/driver-terms') });
+  // The notice period is a setting (`gig.termsNoticeDays`, L46); the API checks it again on publishing.
+  const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<AppSettings>('/settings') });
+  const noticeDays = typeof settings.data?.gig?.termsNoticeDays === 'number' ? settings.data.gig.termsNoticeDays : TERMS_NOTICE_DAYS;
   return (
     <>
       <PageHeader title="Driver terms" sub="The terms platform drivers work under, in each screen language, and how many drivers have accepted each version." />
@@ -164,7 +168,7 @@ export function DriverTerms() {
             {(versions) => <TermsTable versions={versions} />}
           </QueryView>
         </Card>
-        {can(user.role, 'driverTerms.publish') && query.isSuccess && <PublishTerms published={query.data} />}
+        {can(user.role, 'driverTerms.publish') && query.isSuccess && !settings.isPending && <PublishTerms key={noticeDays} published={query.data} noticeDays={noticeDays} />}
       </div>
     </>
   );

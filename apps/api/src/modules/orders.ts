@@ -17,7 +17,7 @@ import { withSlotFee } from '../domain/slots';
 import { CitiesService } from './cities';
 import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
 import { CURRENT_SLOT, SLOT_ID, SLOT_ID_MESSAGE, SlotsService, bookedSlotView } from './slots';
-import { FaresService, quoteTerms } from './fares';
+import { FaresService, checkHelpers, quoteTerms } from './fares';
 import { SettingsService } from './settings';
 import { BookingRulesService, StaffCancelDto } from './booking-rules';
 import { lockOrder } from '../common/order-lock';
@@ -91,8 +91,8 @@ export class OrderFieldsDto {
   @IsOptional() @IsString() @MaxLength(500) notes?: string;
   /** Defaults to intercity full truck load, the only type release 0 sold. */
   @IsOptional() @IsEnum(ServiceType) serviceType?: ServiceType;
-  /** Loading or unloading helpers; priced by the fare rule. */
-  @IsOptional() @IsInt() @Min(0) @Max(6) helpers?: number;
+  /** Loading or unloading helpers; priced by the fare rule, at most `fares.maxHelpers` (20 is only the field's sanity cap). */
+  @IsOptional() @IsInt() @Min(0) @Max(20) helpers?: number;
   /** A quote to book on: the order keeps its price if it is unused, unexpired and for the same trip (PRD FARE-2). */
   @IsOptional() @IsUUID() quoteId?: string;
   /** Cash on delivery: the goods' value the driver takes from the receiver for the sender, in paise (PRD BKG-13). */
@@ -207,9 +207,10 @@ export class OrdersService {
       throw new DomainError('HUB_DOES_NOT_SERVE', `The hub "${dto.hubCode}" does not serve this address: choose a hub that serves it (GET hubs/lookup)`);
     }
     const hasCoords = [dto.pickupLat, dto.pickupLng, dto.dropLat, dto.dropLng].every((v) => typeof v === 'number');
-    const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
+    const distanceKm = dto.distanceKm ?? (hasCoords ? estimateRoadKm(settings.routing.roadFactorBp, dto.pickupLat!, dto.pickupLng!, dto.dropLat!, dto.dropLng!) : null);
 
     const helpers = dto.helpers ?? 0;
+    checkHelpers(helpers, settings.fares.maxHelpers);
     const pickup = { pincode: dto.pickupPincode, lat: dto.pickupLat, lng: dto.pickupLng };
     const drop = { pincode: dto.dropPincode, lat: dto.dropLat, lng: dto.dropLng };
     const trip = { serviceType, cityId: place.cityId, pickupCity: place.pickupCity, dropCity: place.dropCity, pickup, drop, weightKg: dto.weightKg, helpers, distanceKm: dto.distanceKm ?? null };

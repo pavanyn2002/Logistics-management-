@@ -140,7 +140,7 @@ const GROUP_TITLE: Record<string, string> = {
   company: 'Company', gst: 'GST', tds: 'TDS on supplier payments', eway: 'E-way bill', cash: 'Cash', alerts: 'Alerts',
   tracking: 'Tracking', detention: 'Detention', notifications: 'Notifications',
   channels: 'Order channels', gig: 'Platform drivers (gig workers)', branding: 'Booking app branding',
-  approvals: 'Approvals (maker-checker)',
+  approvals: 'Approvals (maker-checker)', webhooks: 'Webhooks to platforms', helpdesk: 'Help desk',
 };
 const FIELD_LABEL: Record<string, string> = {
   bankDetails: 'Bank details need approval', rateCards: 'Rate cards need approval', complianceRules: 'Compliance rule changes need approval', approverRoles: 'Roles that approve (ADMIN, FINANCE, OPS, COMPLIANCE, SUPPLY)',
@@ -154,8 +154,12 @@ const FIELD_LABEL: Record<string, string> = {
   consoleEnabled: 'Console: staff create orders', apiEnabled: 'API: booking platforms create orders with a key', bookingEnabled: 'Booking app: customers book themselves',
   uploadEnabled: 'Upload: orders from a spreadsheet',
   supportName: 'Named contact for drivers', supportPhone: 'Contact phone', supportEmail: 'Contact email', disputeCommittee: 'Dispute resolution committee',
-  boardContact: 'Welfare Board contact (if the committee does not settle it)', payoutDays: 'Pay drivers within (days of delivery, at most 7)',
-  noticeDays: 'Deactivation notice (days, at least 14)',
+  boardContact: 'Welfare Board contact (if the committee does not settle it)', payoutDays: 'Pay drivers within (days of delivery; the Act: at most 7)',
+  noticeDays: 'Deactivation notice (days; the Act: at least 14)', termsNoticeDays: 'Notice of a change to driver terms (days; the Act: 14)',
+  disputeReportDays: 'Dispute committee reports within (days; the Act: 14)',
+  ackHours: 'Acknowledge complaints within (hours; the rule: at most 48)', resolveDays: 'Resolve complaints within (days; the rule: at most 30)',
+  pickupGraceMinutes: 'Late to pickup after reporting time plus (minutes)', staleSignalMinutes: 'Signal stale after no position for (minutes)',
+  etaChangeMinutes: 'Tell platforms when an arrival moves by (minutes)',
   appName: 'App name shown to customers (blank: the company name)', primaryColor: 'Main colour (#RRGGBB)',
 };
 

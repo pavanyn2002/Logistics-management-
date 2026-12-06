@@ -22,9 +22,6 @@ type Db = Prisma.TransactionClient | PrismaService;
 type Tx = Prisma.TransactionClient;
 
 const SAME_CITY: ServiceType[] = [ServiceType.CITY_ON_DEMAND, ServiceType.CITY_SCHEDULED];
-const MAX_HELPERS = 6;
-/** A quote's pickup time may be this far in the past (a slow client), no further: old rules must not price new trips. */
-const PICKUP_PAST_GRACE_MS = 15 * 60_000;
 const MINUTES_IN_DAY = 1440;
 
 // ---------- DTOs ----------
@@ -83,7 +80,8 @@ export class QuoteFieldsDto {
   /** Leave empty to get the smallest vehicle type that can carry the weight and has a price. */
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
   @IsOptional() @IsInt() @Min(1) @Max(6000) distanceKm?: number;
-  @IsOptional() @IsInt() @Min(0) @Max(MAX_HELPERS) helpers?: number;
+  /** The most a booking may take is a setting (`fares.maxHelpers`); this is only the field's sanity cap. */
+  @IsOptional() @IsInt() @Min(0) @Max(20) helpers?: number;
   /** When the trip starts; defaults to now. Decides the night surcharge and which rules apply. */
   @IsOptional() @IsDateString() pickupAt?: string;
 }
@@ -167,6 +165,14 @@ const BASIS_LABEL: Record<RateBasis, string> = { PER_TRIP: 'per trip', PER_TONNE
 /** Rules apply from validFrom up to, not including, validTo. */
 const currentAt = (at: Date) => ({ validFrom: { lte: at }, OR: [{ validTo: null }, { validTo: { gt: at } }] });
 
+/**
+ * How many helpers a new booking may take (`fares.maxHelpers`, L46). Checked where an order or a quote is made, not when
+ * an existing order is priced again (a drop change), so lowering the setting never strands orders already booked.
+ */
+export function checkHelpers(helpers: number, maxHelpers: number): void {
+  if (helpers > maxHelpers) throw new DomainError('TOO_MANY_HELPERS', `At most ${maxHelpers} helpers can be booked`, 422);
+}
+
 @Injectable()
 export class FaresService {
   constructor(
@@ -204,20 +210,20 @@ export class FaresService {
     const settings = await this.settings.get();
     let needsDistance = false;
     for (const source of pricingSources(settings, req.channel, req.serviceType)) {
-      const result = source === 'RATE_CARD' ? await this.fromRateCard(req) : await this.fromFareRule(req, settings.fares.citySpeedKmph);
+      const result = source === 'RATE_CARD' ? await this.fromRateCard(req, settings.routing.roadFactorBp) : await this.fromFareRule(req, settings.fares.citySpeedKmph, settings.routing.roadFactorBp);
       if (result === 'DISTANCE_REQUIRED') needsDistance = true;
       else if (result) return { ok: true, priced: result };
     }
     return { ok: false, code: needsDistance ? 'DISTANCE_REQUIRED' : 'NO_RATE' };
   }
 
-  private async fromRateCard(req: PriceRequest): Promise<Priced | 'DISTANCE_REQUIRED' | null> {
+  private async fromRateCard(req: PriceRequest, roadFactorBp: number): Promise<Priced | 'DISTANCE_REQUIRED' | null> {
     const rate = await this.findRate(req.customerId, req.pickupCity, req.dropCity, req.vehicle.code, req.at);
     if (!rate) return null;
     const coords = this.coords(req);
     // Per km: the provider's road when there is one (RTE-1), else the estimate.
     const road = rate.basis === RateBasis.PER_KM && req.distanceKm == null ? await this.road(req) : null;
-    const distanceKm = req.distanceKm ?? (road ? kmOf(road.distanceM) : coords ? estimateRoadKm(...coords) : null);
+    const distanceKm = req.distanceKm ?? (road ? kmOf(road.distanceM) : coords ? estimateRoadKm(roadFactorBp, ...coords) : null);
     const total = lanePricePaise(rate.basis, rate.ratePaise, req.weightKg, distanceKm);
     if (total == null) return 'DISTANCE_REQUIRED';
     const rupees = (rate.ratePaise / 100).toLocaleString('en-IN');
@@ -228,7 +234,7 @@ export class FaresService {
     };
   }
 
-  private async fromFareRule(req: PriceRequest, speedKmph: number): Promise<Priced | 'DISTANCE_REQUIRED' | null> {
+  private async fromFareRule(req: PriceRequest, speedKmph: number, roadFactorBp: number): Promise<Priced | 'DISTANCE_REQUIRED' | null> {
     if (!req.cityId || !SAME_CITY.includes(req.serviceType)) return null;
     const rule = await this.findFareRule(req.cityId, req.vehicle.code, req.serviceType, req.at);
     if (!rule) return null;
@@ -236,7 +242,7 @@ export class FaresService {
     // The provider's road distance and time when there is one (RTE-1, task L17); otherwise, or when it fails, the
     // estimate from the straight line and the city speed (TRD 16.6).
     const road = req.distanceKm == null ? await this.road(req) : null;
-    const distanceM = req.distanceKm != null ? req.distanceKm * 1000 : road ? road.distanceM : coords ? estimateRoadMetres(...coords) : null;
+    const distanceM = req.distanceKm != null ? req.distanceKm * 1000 : road ? road.distanceM : coords ? estimateRoadMetres(roadFactorBp, ...coords) : null;
     if (distanceM == null) return 'DISTANCE_REQUIRED';
     const durationMin = road ? minutesOf(road.durationS) : estimateMinutes(distanceM, speedKmph);
     const fare = quoteFare(rule, { distanceM, durationMin, helpers: req.helpers, at: req.at });
@@ -291,7 +297,9 @@ export class FaresService {
    * `base` is the request without a vehicle; each candidate type is tried in turn.
    */
   async quote(base: Omit<PriceRequest, 'vehicle'>, vehicleType: string | undefined, apiClientId: string | null) {
-    if (base.at.getTime() < Date.now() - PICKUP_PAST_GRACE_MS) throw new DomainError('PICKUP_IN_PAST', 'pickupAt is in the past; quotes are for trips still to come');
+    const { fares } = await this.settings.get();
+    if (base.at.getTime() < Date.now() - fares.pastPickupGraceMinutes * 60_000) throw new DomainError('PICKUP_IN_PAST', 'pickupAt is in the past; quotes are for trips still to come');
+    checkHelpers(base.helpers, fares.maxHelpers);
     this.checkDistance(base.distanceKm, base.pickup, base.drop);
     const types = await this.candidateTypes(base.weightKg, base.serviceType, vehicleType);
     let needsDistance = false;

@@ -118,7 +118,7 @@ describe('driverEarning', () => {
 describe('estimates without a routing provider', () => {
   it('scales straight-line distance up for roads', () => {
     // About 10 km apart in Bengaluru.
-    const m = estimateRoadMetres(12.9716, 77.5946, 12.9716, 77.6868);
+    const m = estimateRoadMetres(13_000, 12.9716, 77.5946, 12.9716, 77.6868);
     expect(m).toBeGreaterThan(12_500);
     expect(m).toBeLessThan(13_500);
   });

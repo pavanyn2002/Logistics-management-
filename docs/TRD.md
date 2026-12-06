@@ -606,8 +606,8 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   `DELIVERY_NEXT` to the next drop's receiver once `RoutePlanningService.progress` estimates it; `Trip.windowNoticeAt`
   and `nextNoticeAt` are claimed by a guarded update so each goes once. Since L41 the window told is kept
   (`Trip.windowFrom`, `windowTo`); a re-plan of an `ASSIGNED` route stamps `windowRecheckAt` on its trips not yet at the
-  drop, and the next tick sends `DELIVERY_WINDOW_CHANGED` when `windowMoved` (either end 15 minutes or more,
-  `ETA_CHANGE_MIN`), or `DELIVERY_WINDOW` to a receiver whose window was unknown at the day's message. Both the day's
+  drop, and the next tick sends `DELIVERY_WINDOW_CHANGED` when `windowMoved` (either end `receiver.windowMoveMinutes` or more,
+  15 by default), or `DELIVERY_WINDOW` to a receiver whose window was unknown at the day's message. Both the day's
   message and a correction claim the trip against the stamp read and the window told, so a re-plan during a check
   fails the claim and is checked again by the next tick. A slot the route is now planned to miss (planned arrival after its end)
   is not told as the window: `deliveryWindow` gives the window around the planned arrival. The tracking link adds
@@ -667,8 +667,8 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   the hub's slot page.
 - **Arrival changes pushed (task L40).** `RoutePlanningService.replan` keeps what `writeStops` wrote (each stop's new
   place and time); on an `ASSIGNED` route `tellEtaChanges` compares each drop stop (the stop trip events report; for a
-  `toHub` order the hub) with `RouteStop.toldPlannedAt` (else its time before the re-plan) and, when `etaChanged` (15
-  minutes or more, `ETA_CHANGE_MIN`) or no time was known (an order added on the road), records `order.eta_changed` in
+  `toHub` order the hub) with `RouteStop.toldPlannedAt` (else its time before the re-plan) and, when `etaChanged`
+  (`webhooks.etaChangeMinutes` or more, 15 by default) or no time was known (an order added on the road), records `order.eta_changed` in
   the same transaction and moves `toldPlannedAt`; otherwise it fixes `toldPlannedAt` at the time already known, in one
   statement, so small moves that add up are told. `TripsService.recordTripEvent` also sets `toldPlannedAt` to the
   arrival it sends.
@@ -1075,7 +1075,7 @@ service and routes in `src/modules/booking-rules.ts`.
 ### 16.18 Platform drivers' rights (L24)
 
 - **Terms (s.12).** `DriverTerms` versions with the text in three languages; after the first, a version takes effect
-  at least 14 days after it is published, and versions are published in date order. Acceptance is a `Consent` with
+  at least `gig.termsNoticeDays` (14 by default) after it is published, and versions are published in date order. Acceptance is a `Consent` with
   purpose `DRIVER_TERMS`, one per driver and version under an advisory lock.
 - **Automated decisions (s.13).** `automatedDecisions` builds the explanation from the dispatch settings, the earning
   rules in force and `gig.payoutDays`, so it cannot drift from what the system does; it names the one dispatch
@@ -1091,7 +1091,7 @@ service and routes in `src/modules/booking-rules.ts`.
 - **Payouts (s.15).** The statement lists each delivered trip's due date and every supplier-side charge with its
   reason (the note, or the standard reason of its kind); a deduction without either is refused. `PAYOUT_LATE` alerts.
 - **Grievances (ss.17, 18, 22).** Driver tickets are help-desk tickets with `forDriver`, their own categories, the
-  resolve clock capped at 14 days, pushes to the driver's logins, and the support contact, committee and Board.
+  resolve clock from `gig.disputeReportDays` (14 by default), pushes to the driver's logins, and the support contact, committee and Board.
 - **State report (s.21).** Paid settlements of drivers in a range, with the worker IDs, as JSON or CSV (text cells
   that start with a formula character are neutralised; numbers are not).
 
@@ -1395,4 +1395,24 @@ As built (4 Dec 2026). PRD ADM-5; operator's guide `docs/DEMO.md`.
   settings group on Admin → Settings.
 - Tests: `domain/approvals.spec.ts`, `test/approvals.e2e.ts`, web `lib/approvals.test.ts`. Other suites start with the
   checks off (`test/helpers.ts`), as with the trip safeguards.
+
+### 16.28 Laws and thresholds as settings (L46)
+
+- Rule: a number that comes from a law or a business decision lives in a settings group or a rule row, never in code
+  (owner, 6 Dec 2026: "any of the govt laws or rates or anything else can be customised without need of changing the
+  code"). What stays in code: technical limits (cache sizes, batch sizes, page and upload caps, a field's sanity cap),
+  physical constants and the signature replay window.
+- Legal periods: `gig.payoutDays`, `noticeDays`, `termsNoticeDays`, `disputeReportDays` (Karnataka gig-worker Act ss.12,
+  14, 15, 22) and `helpdesk.ackHours`, `resolveDays` (Consumer Protection (E-Commerce) Rules r.4(5)) default to the law
+  as it reads today; the code no longer clamps them to it. Their ranges are sanity ranges, and `gig` and `helpdesk` are
+  in the default `approvals.settingKeys`, so a change needs a second person.
+- Thresholds moved out of code: `fares.maxHelpers` (checked when priced, `TOO_MANY_HELPERS`), `fares.pastPickupGraceMinutes`,
+  `receiver.windowMoveMinutes`, `routing.twoWheelerMaxPayloadKg` and `truckMinPayloadKg` (how a vehicle is routed),
+  `dispatch.staleOrderMinutes`, `tracking.pickupGraceMinutes` and `staleSignalMinutes` (the live view and the route
+  board), `bookingRules.duplicateRadiusM` and `staffFeeWindowMinutes`, the new `webhooks.etaChangeMinutes` and
+  `retentionDays`. The straight-line estimate of road distance uses `routing.roadFactorBp` (it was a separate 1.3).
+- Already rows or settings: tax rates and thresholds (`gst`, `tds`, `eway`, `cash`), compliance checks
+  (`ComplianceRule`), city entry rules, fare, earning and lane rates, and vehicle types.
+- Tests: `domain/settings.spec.ts`; `gig.e2e` "takes the notice for a change to the terms from the settings";
+  `booking.e2e` "allows as many helpers as the settings say"; `helpdesk.e2e` "sets the clocks from the settings".
 

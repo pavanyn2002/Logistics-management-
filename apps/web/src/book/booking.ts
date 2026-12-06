@@ -9,7 +9,8 @@ import type { BookKey } from './strings.en';
 import type { BookingOrder, BookingQuote, BookingServiceType, Cancellation, OrderStatus } from './types';
 
 export const MAX_WEIGHT_KG = 80_000;
-export const MAX_HELPERS = 6;
+/** Only the form's sanity cap: how many helpers may be booked is a setting the API checks (`fares.maxHelpers`, L46). */
+export const MAX_HELPERS = 20;
 export const MAX_DECLARED_RUPEES = 20_000_000;
 /** Pickup and drop closer than this are almost certainly the same point pasted twice. */
 export const MIN_TRIP_KM = 0.2;

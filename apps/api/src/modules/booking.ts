@@ -68,7 +68,8 @@ class BookingQuoteDto {
   @IsOptional() @Matches(PINCODE, { message: 'dropPincode must be a six-digit PIN code' }) dropPincode?: string;
   @IsInt() @Min(1) @Max(80000) weightKg: number;
   @IsOptional() @IsString() @MaxLength(40) vehicleType?: string;
-  @IsOptional() @IsInt() @Min(0) @Max(6) helpers?: number;
+  /** At most `fares.maxHelpers` (checked when priced); 20 is only the field's sanity cap. */
+  @IsOptional() @IsInt() @Min(0) @Max(20) helpers?: number;
   /** When the vehicle should arrive; defaults to now. */
   @IsOptional() @IsDateString() pickupAt?: string;
   /** The goods' value, to see the liability cap and the carrier's risk charge (PRD BKG-12). */

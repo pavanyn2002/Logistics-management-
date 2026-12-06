@@ -71,9 +71,10 @@ describe('gig-worker duties', () => {
       const kn = (await ctx.api().get('/public/partner-explainer?lang=kn').expect(200)).body;
       expect(kn.language).toBe('kn');
       expect(kn.sections[0].text).toContain('45 ಸೆಕೆಂಡು');
-      await A().put('/settings/gig', { value: { payoutDays: 8 } }).expect(422);
+      // The periods default to the Act's and are kept to sane ranges; their legal reading is the client's (L46).
+      await A().put('/settings/gig', { value: { payoutDays: 91 } }).expect(422);
       expect((await A().put('/settings/gig', { value: { payoutDays: 6.5 } }).expect(422)).body.code).toBe('BAD_SETTING');
-      await A().put('/settings/gig', { value: { noticeDays: 7 } }).expect(422);
+      await A().put('/settings/gig', { value: { noticeDays: 181 } }).expect(422);
       await A().put('/settings/gig', { value: { supportPhone: 'call the office' } }).expect(422);
       await A().put('/settings/gig', { value: { supportEmail: 'desk-at-example' } }).expect(422);
       await A().put('/settings/gig', { value: { supportEmail: 'desk@example.in' } }).expect(200);
@@ -359,6 +360,21 @@ describe('gig-worker duties', () => {
       const cust = (await ctx.api().post('/booking/auth/otp/verify', { phone: '9123456780', code: c.devCode, name: 'Asha', termsVersion: 'v1' }).expect(200)).body;
       await ctx.api(cust.accessToken).post('/partner/tickets', { category: 'PAYMENT', description: 'A customer at the driver desk.' }).expect(403);
       expect((await ctx.api(cust.accessToken).post('/booking/tickets', { category: 'PAYMENT', description: 'A driver category at the customer desk.' }).expect(422)).body.code).toBe('WRONG_CATEGORY');
+    });
+  });
+
+  describe('periods from the settings (L46)', () => {
+    it('takes the notice for a change to the terms from the settings, so a changed law needs no code', async () => {
+      await A().put('/settings/gig', { value: { termsNoticeDays: 30 } }).expect(200);
+      try {
+        const refused = (await A().post('/driver-terms', terms('v90', inDays(20))).expect(422)).body;
+        expect(refused).toMatchObject({ code: 'NOTICE_TOO_SHORT', message: expect.stringContaining('30 days') });
+        // A period beyond the Act's old ceiling is accepted: the reading of the law is the client's (a second person approves).
+        await A().put('/settings/gig', { value: { payoutDays: 10 } }).expect(200);
+        expect((await A().put('/settings/gig', { value: { payoutDays: 0 } }).expect(422)).body.code).toBe('BAD_SETTING');
+      } finally {
+        await A().put('/settings/gig', { value: { termsNoticeDays: 14, payoutDays: 7 } }).expect(200);
+      }
     });
   });
 });

@@ -13,7 +13,6 @@ import { financialYear, seriesNumber } from '../domain/eway';
 import {
   CLAIM_CATEGORIES, CUSTOMER_TICKET_CATEGORIES, DRIVER_TICKET_CATEGORIES, ORDER_CATEGORIES, canReopen, claimCap, claimDecisionProblem, claimOutcome, claimWindowOpen, overdueClock, ticketClocks,
 } from '../domain/helpdesk';
-import { DISPUTE_REPORT_DAYS } from '../domain/gig';
 import { bookingAccount } from './booking-account';
 import { sendStoredFile } from './documents';
 import { FinanceService } from './finance';
@@ -128,7 +127,8 @@ export class HelpdeskService {
     return this.open(party.id, dto, user, TicketChannel.APP);
   }
 
-  /** A driver's grievance for the dispute committee (s.22): its action report is due within 14 days. */
+  /** A driver's grievance for the dispute committee (s.22): its action report is due within the gig
+   * `disputeReportDays` setting (14 days by default, as the Act requires). */
   async openByDriver(user: AuthUser, dto: NewTicketDto) {
     if (!(DRIVER_TICKET_CATEGORIES as readonly string[]).includes(dto.category)) throw new DomainError('WRONG_CATEGORY', 'Choose what the grievance is about from the list', 422);
     if (dto.orderId || dto.claimedRupees) throw new DomainError('NOT_FOR_DRIVERS', 'A grievance names no booking or claim amount; describe it in the text', 422);
@@ -150,7 +150,7 @@ export class HelpdeskService {
   }
 
   private async open(partyId: string, dto: NewTicketDto, user: AuthUser, channel: TicketChannel, forDriver = false) {
-    const { helpdesk, bookingRules } = await this.settings.get();
+    const { helpdesk, bookingRules, gig } = await this.settings.get();
     const needsOrder = (ORDER_CATEGORIES as readonly string[]).includes(dto.category);
     if (needsOrder && !dto.orderId) throw new DomainError('ORDER_REQUIRED', 'Choose the booking this is about', 422);
     const order = dto.orderId
@@ -170,7 +170,7 @@ export class HelpdeskService {
     const staffEntered = channel !== TicketChannel.APP;
     const files = await this.ownFiles(dto.fileIds ?? [], user, staffEntered ? { partyId, orderId: order?.id ?? null } : null);
     const now = new Date();
-    const clocks = ticketClocks(now, forDriver ? { ...helpdesk, resolveDays: Math.min(helpdesk.resolveDays, DISPUTE_REPORT_DAYS) } : helpdesk);
+    const clocks = ticketClocks(now, forDriver ? { ...helpdesk, resolveDays: Math.min(helpdesk.resolveDays, gig.disputeReportDays) } : helpdesk);
     const subject = (dto.subject?.trim() || dto.description.trim().split('\n')[0]).slice(0, 120);
     const ticket = await this.prisma.$transaction(async (tx) => {
       // One open claim per booking, checked under a lock on the booking so a double submit cannot make two.
@@ -197,7 +197,7 @@ export class HelpdeskService {
       }
       return created;
     });
-    await this.tellCustomer(partyId, 'TICKET_RECEIVED', { ticketNo: ticket.ticketNo, days: String(helpdesk.resolveDays) }, ticket.id);
+    await this.tellCustomer(partyId, 'TICKET_RECEIVED', { ticketNo: ticket.ticketNo, hours: String(helpdesk.ackHours), days: String(helpdesk.resolveDays) }, ticket.id);
     return this.view(ticket.id, staffEntered);
   }
 

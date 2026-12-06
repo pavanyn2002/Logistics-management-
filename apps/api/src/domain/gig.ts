@@ -6,20 +6,14 @@
  */
 import type { Language } from './languages';
 
-/** s.12: drivers are told of a change to their terms this many days before it takes effect. */
-export const TERMS_NOTICE_DAYS = 14;
-/** s.14: a deactivation takes effect this many days after the written notice, unless it is for harm to people. */
-export const DEACTIVATION_NOTICE_DAYS = 14;
-/** s.22: the dispute committee gives its written action report within this many days. */
-export const DISPUTE_REPORT_DAYS = 14;
-/** s.15: payouts at least weekly. */
-export const MAX_PAYOUT_DAYS = 7;
+// The periods (terms notice s.12, deactivation notice s.14, payouts s.15, the dispute report s.22) are settings
+// (`gig`), defaulting to the Act's, so a change in the law or its reading needs no code (task L46).
 const DAY = 86_400_000;
 
 /** Why a new version of the driver terms cannot take effect then, or null. The first version may start at once. */
-export function termsEffectiveProblem(publishedAt: Date, effectiveFrom: Date, isFirst: boolean): string | null {
+export function termsEffectiveProblem(publishedAt: Date, effectiveFrom: Date, isFirst: boolean, noticeDays: number): string | null {
   if (isFirst) return effectiveFrom.getTime() < publishedAt.getTime() - 60_000 ? 'The terms cannot start in the past' : null;
-  if (effectiveFrom.getTime() < publishedAt.getTime() + TERMS_NOTICE_DAYS * DAY) return `A change to the terms takes effect at least ${TERMS_NOTICE_DAYS} days after it is published`;
+  if (effectiveFrom.getTime() < publishedAt.getTime() + noticeDays * DAY) return `A change to the terms takes effect at least ${noticeDays} days after it is published`;
   return null;
 }
 
@@ -46,8 +40,8 @@ export type DeactivationGround = keyof typeof DEACTIVATION_GROUNDS;
 export const DEACTIVATION_GROUND_CODES = Object.keys(DEACTIVATION_GROUNDS) as DeactivationGround[];
 
 /** When a deactivation takes effect: at once for harm to people, otherwise after the notice period. */
-export function deactivationEffectiveAt(ground: DeactivationGround, noticeAt: Date, noticeDays = DEACTIVATION_NOTICE_DAYS): Date {
-  return DEACTIVATION_GROUNDS[ground].immediate ? noticeAt : new Date(noticeAt.getTime() + Math.max(noticeDays, DEACTIVATION_NOTICE_DAYS) * DAY);
+export function deactivationEffectiveAt(ground: DeactivationGround, noticeAt: Date, noticeDays: number): Date {
+  return DEACTIVATION_GROUNDS[ground].immediate ? noticeAt : new Date(noticeAt.getTime() + noticeDays * DAY);
 }
 
 /**
@@ -62,7 +56,7 @@ export function csvCell(v: unknown): string {
 
 /** s.15: a payout not made within `payoutDays` of the trip's delivery is late. */
 export function payoutLate(deliveredAt: Date, paidAt: Date | null, now: Date, payoutDays: number): boolean {
-  return !paidAt && now.getTime() - deliveredAt.getTime() > Math.min(payoutDays, MAX_PAYOUT_DAYS) * DAY;
+  return !paidAt && now.getTime() - deliveredAt.getTime() > payoutDays * DAY;
 }
 
 /** The line each deduction carries on a driver's statement: what it is and why (s.15). */

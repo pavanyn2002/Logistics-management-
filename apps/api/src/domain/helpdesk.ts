@@ -2,7 +2,8 @@
  * Customer help desk rules (PRD CTL-6, SAF-6). Pure: the service reads the ticket and the settings, these decide.
  *
  * Consumer Protection (E-Commerce) Rules 2020, r.4(5): a complaint is acknowledged within 48 hours and redressed
- * within one month of receipt. The settings may shorten these clocks, never lengthen them.
+ * within one month of receipt. These are the defaults of the help desk settings; an operator may change them (with a
+ * second approver) when the law changes, within sane ranges (task L46).
  */
 
 export const TICKET_CATEGORIES = ['FARE_DISPUTE', 'DAMAGE', 'LOSS', 'DRIVER_CONDUCT', 'LOST_ITEM', 'DELAY', 'OTHER'] as const;
@@ -17,9 +18,8 @@ export const ORDER_CATEGORIES: readonly TicketCategory[] = ['FARE_DISPUTE', 'DAM
 /** Categories that carry a money claim against the carrier's liability (SAF-6). */
 export const CLAIM_CATEGORIES: readonly TicketCategory[] = ['DAMAGE', 'LOSS'];
 
-/** The legal ceilings; the settings must stay within them. */
-export const MAX_ACK_HOURS = 48;
-export const MAX_RESOLVE_DAYS = 30;
+// The acknowledgement and resolution periods are settings (`helpdesk`), defaulting to the rule's limits (48 hours,
+// one month), so a change in the rule needs no code (task L46).
 /** The largest amount a money column holds (₹2 crore); a cap above it is held at it. */
 export const MAX_CAP_PAISE = 2_000_000_000;
 
@@ -32,8 +32,8 @@ export interface HelpdeskRules {
 
 export function ticketClocks(receivedAt: Date, rules: Pick<HelpdeskRules, 'ackHours' | 'resolveDays'>): { ackDueAt: Date; resolveDueAt: Date } {
   return {
-    ackDueAt: new Date(receivedAt.getTime() + Math.min(rules.ackHours, MAX_ACK_HOURS) * 3_600_000),
-    resolveDueAt: new Date(receivedAt.getTime() + Math.min(rules.resolveDays, MAX_RESOLVE_DAYS) * 86_400_000),
+    ackDueAt: new Date(receivedAt.getTime() + rules.ackHours * 3_600_000),
+    resolveDueAt: new Date(receivedAt.getTime() + rules.resolveDays * 86_400_000),
   };
 }
 

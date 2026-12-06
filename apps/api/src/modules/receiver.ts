@@ -96,7 +96,7 @@ export class ReceiverService {
     // Every message carries the tracking link; without a public address there is nothing to send.
     if (!receiver.notices || !this.config.publicBaseUrl) return { window: 0, changed: 0, next: 0 };
     const window = minuteOfDay(now) >= receiver.noticeFromMinute ? await this.windowNotices(now, receiver.windowMinutes) : 0;
-    const changed = await this.windowChanges(now, receiver.windowMinutes);
+    const changed = await this.windowChanges(now, receiver.windowMinutes, receiver.windowMoveMinutes);
     return { window, changed, next: await this.nextNotices(now) };
   }
 
@@ -155,11 +155,11 @@ export class ReceiverService {
 
   /**
    * A corrected window for each receiver told one whose route a re-plan may have moved (task L41): sent when either end
-   * now moved 15 minutes or more from the one told, or a slot is now planned to be missed. A receiver whose window was
+   * now moved `receiver.windowMoveMinutes` or more from the one told, or a slot is now planned to be missed. A receiver whose window was
    * not known when the day's message went is sent it now, as the day's message (review of L41). Claimed against the
    * re-plan's mark and the window told, so two ticks never send twice and a re-plan during the check is checked again.
    */
-  private async windowChanges(now: Date, windowMinutes: number): Promise<number> {
+  private async windowChanges(now: Date, windowMinutes: number, moveMinutes: number): Promise<number> {
     const due = await this.prisma.trip.findMany({
       where: { ...this.noticeWhere(now, BEFORE_DROP, BEFORE_PICKUP), windowNoticeAt: { not: null }, windowRecheckAt: { not: null } },
       select: {
@@ -172,7 +172,7 @@ export class ReceiverService {
     for (const t of due) {
       const w = await this.windowOf(t, windowMinutes);
       const told = t.windowFrom && t.windowTo ? { from: t.windowFrom, to: t.windowTo } : null;
-      const tell = w && (!told || windowMoved(told, w)) ? w : null;
+      const tell = w && (!told || windowMoved(told, w, moveMinutes)) ? w : null;
       const claimed = await this.prisma.trip.updateMany({
         where: { id: t.id, windowRecheckAt: t.windowRecheckAt, windowFrom: t.windowFrom, windowTo: t.windowTo },
         data: { windowRecheckAt: null, ...(tell ? { windowFrom: tell.from, windowTo: tell.to } : {}) },

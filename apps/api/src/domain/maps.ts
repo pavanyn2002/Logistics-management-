@@ -4,15 +4,19 @@
 
 export type RouteProfile = 'TRUCK' | 'CAR' | 'TWO_WHEELER';
 
-/** Payload up to this is a two-wheeler's. */
-const TWO_WHEELER_MAX_PAYLOAD_KG = 50;
-/** Payload from this up routes as a truck (heavy-vehicle restrictions, where the provider knows them). */
-const TRUCK_MIN_PAYLOAD_KG = 1500;
+/** Where the payload bands split (settings `routing`): up to the first a two-wheeler's, from the second a truck's. */
+export interface ProfileBands {
+  twoWheelerMaxPayloadKg: number;
+  truckMinPayloadKg: number;
+}
 
-/** How a vehicle type is routed: two-wheelers as bikes, small goods vehicles as cars, larger ones as trucks. */
-export function routeProfile(vehicle: { code: string; payloadKg: number }): RouteProfile {
-  if (vehicle.code === 'TWO_WHEELER' || vehicle.payloadKg <= TWO_WHEELER_MAX_PAYLOAD_KG) return 'TWO_WHEELER';
-  return vehicle.payloadKg >= TRUCK_MIN_PAYLOAD_KG ? 'TRUCK' : 'CAR';
+/**
+ * How a vehicle type is routed: two-wheelers as bikes, small goods vehicles as cars, larger ones as trucks (heavy-vehicle
+ * restrictions, where the provider knows them).
+ */
+export function routeProfile(vehicle: { code: string; payloadKg: number }, bands: ProfileBands): RouteProfile {
+  if (vehicle.code === 'TWO_WHEELER' || vehicle.payloadKg <= bands.twoWheelerMaxPayloadKg) return 'TWO_WHEELER';
+  return vehicle.payloadKg >= bands.truckMinPayloadKg ? 'TRUCK' : 'CAR';
 }
 
 /** Minutes from a provider's seconds, rounded up: a trip of 61 seconds is two minutes. */
@@ -35,10 +39,11 @@ export function roadKey(points: { lat: number; lng: number }[], profile: RoutePr
 export const LIVE_STATUSES = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING'] as const;
 export type LiveStatus = (typeof LIVE_STATUSES)[number];
 
-/** Not yet at the pickup this long after the reporting time: late to pickup. */
-export const PICKUP_GRACE_MIN = 15;
-/** No position for this long from a vehicle on the road: the signal is stale. */
-export const STALE_SIGNAL_MIN = 10;
+/** Settings `tracking`: not at the pickup this long after the reporting time is late; no position this long is a stale signal. */
+export interface LiveRules {
+  pickupGraceMinutes: number;
+  staleSignalMinutes: number;
+}
 
 export type RiskReason = 'LATE_TO_PICKUP' | 'PAST_DELIVERY' | 'WILL_BE_LATE' | 'STALE_SIGNAL' | 'NO_SIGNAL';
 export type RiskLevel = 'HIGH' | 'MEDIUM' | 'OK';
@@ -64,10 +69,10 @@ const HIGH: RiskReason[] = ['LATE_TO_PICKUP', 'PAST_DELIVERY'];
  * Why a trip on the road may be late (CTL-1), most serious first, and its level: HIGH when it already is late, MEDIUM
  * when it will be or cannot be seen.
  */
-export function delayRisk(t: LiveTripFacts, now: Date): { level: RiskLevel; reasons: RiskReason[] } {
+export function delayRisk(t: LiveTripFacts, now: Date, rules: LiveRules): { level: RiskLevel; reasons: RiskReason[] } {
   const reasons: RiskReason[] = [];
   const minutesSince = (d: Date) => (now.getTime() - d.getTime()) / 60_000;
-  if (BEFORE_PICKUP.includes(t.status) && minutesSince(t.reportingAt) > PICKUP_GRACE_MIN) reasons.push('LATE_TO_PICKUP');
+  if (BEFORE_PICKUP.includes(t.status) && minutesSince(t.reportingAt) > rules.pickupGraceMinutes) reasons.push('LATE_TO_PICKUP');
   // Unloaded is delivered, waiting only for its proof: not late however long that takes.
   const delivering = !BEFORE_PICKUP.includes(t.status) && t.status !== 'RETURNING' && t.status !== 'UNLOADED';
   if (delivering && t.deliverBy && now > t.deliverBy) reasons.push('PAST_DELIVERY');
@@ -75,8 +80,8 @@ export function delayRisk(t: LiveTripFacts, now: Date): { level: RiskLevel; reas
     reasons.push('WILL_BE_LATE');
   }
   if (t.lastLocationAt == null) {
-    if (minutesSince(t.assignedAt) > STALE_SIGNAL_MIN) reasons.push('NO_SIGNAL');
-  } else if (minutesSince(t.lastLocationAt) > STALE_SIGNAL_MIN) {
+    if (minutesSince(t.assignedAt) > rules.staleSignalMinutes) reasons.push('NO_SIGNAL');
+  } else if (minutesSince(t.lastLocationAt) > rules.staleSignalMinutes) {
     reasons.push('STALE_SIGNAL');
   }
   const level: RiskLevel = reasons.some((r) => HIGH.includes(r)) ? 'HIGH' : reasons.length ? 'MEDIUM' : 'OK';

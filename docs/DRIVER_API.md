@@ -191,11 +191,12 @@ logins (`422 PARTNER_LOGIN`).
 | `POST /deactivations/:id/appeal-decision` | admin, compliance | `{reverse, note}`. Someone other than the person who issued the notice (`409 SAME_PERSON`); once (`409 APPEAL_DECIDED`); only an open notice. Reversing reinstates the driver; upholding lets the notice take effect on its date. |
 | `POST /deactivations/:id/withdraw` | admin, compliance | `{note}`: closes an open notice and reinstates the driver if it was in effect. |
 | `POST /deactivations/run` | admin | Applies the notices that are due (also every 10 minutes) and puts right a driver whose status drifted from their notices. |
-| `GET /driver-terms`, `POST /driver-terms` | admin, compliance (list); admin (publish) | Versions with how many drivers accepted each; publish `{version, effectiveFrom, changeSummary, text: {en, hi, kn}}`, at least 14 days ahead after the first (`422 NOTICE_TOO_SHORT`, `409 TERMS_ORDER`). Active drivers get `TERMS_CHANGED`. |
+| `GET /driver-terms`, `POST /driver-terms` | admin, compliance (list); admin (publish) | Versions with how many drivers accepted each; publish `{version, effectiveFrom, changeSummary, text: {en, hi, kn}}`, at least `termsNoticeDays` (default 14) ahead after the first (`422 NOTICE_TOO_SHORT`, `409 TERMS_ORDER`). Active drivers get `TERMS_CHANGED`. |
 | `GET /gig/transactions?from=&to=&format=csv` | admin, finance, compliance | The State transaction report (s.21): each paid driver payout with the e-Shram UAN and State worker ID, totals per worker and `missingIds`; up to 366 days and 20,000 payouts (`422 REPORT_TOO_LARGE`). |
 
 Settings (`PUT /settings/gig`): `supportName`, `supportPhone`, `supportEmail`, `disputeCommittee`, `boardContact`,
-`payoutDays` (1–7, default 7) and `noticeDays` (14–90). A driver's party takes `eshramUan` (12 digits) and
+`payoutDays` (1–90, default 7, the Act), `noticeDays` (0–180, default 14), `termsNoticeDays` (0–180, default 14) and
+`disputeReportDays` (1–180, default 14); a change waits for a second approver (L46). A driver's party takes `eshramUan` (12 digits) and
 `stateWorkerId`. A deduction from a supplier of a kind with no standard reason needs a note (`422 REASON_REQUIRED`).
 The alert scan raises `PAYOUT_LATE` for a driver not paid within `payoutDays` of delivery.
 

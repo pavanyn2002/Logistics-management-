@@ -1,5 +1,4 @@
 import { Body, Controller, Get, HttpStatus, Injectable, Logger, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
-import { MAX_PAYOUT_DAYS } from '../domain/gig';
 import { Cron } from '@nestjs/schedule';
 import { AlertStatus, Prisma, Role, RuleSeverity } from '@prisma/client';
 import { IsBoolean, IsEnum, IsObject, IsOptional, IsUUID } from 'class-validator';
@@ -165,7 +164,7 @@ export class AlertsService {
     }
 
     // Platform drivers paid later than the payout period after delivery (PRD GIG-2; Karnataka gig-worker Act 2025, s.15).
-    const payoutCutoff = new Date(now.getTime() - Math.min(s.gig.payoutDays, MAX_PAYOUT_DAYS) * 86_400_000);
+    const payoutCutoff = new Date(now.getTime() - s.gig.payoutDays * 86_400_000);
     const unpaid = await this.prisma.trip.findMany({
       where: {
         status: { in: ['POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED'] }, ownFleet: false, supplier: { roles: { has: 'DRIVER' } }, pod: { submittedAt: { lt: payoutCutoff } },
