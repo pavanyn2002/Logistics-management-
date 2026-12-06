@@ -48,6 +48,7 @@ const hi: Record<TranslatedKind, LocalText> = {
   APPEAL_DECIDED: { title: 'आपकी अपील पर फ़ैसला', render: () => 'आपकी अपील पर फ़ैसला हो गया है। फ़ैसला पढ़ने के लिए ऐप खोलें।' },
   DELIVERY_WINDOW: { title: 'आज डिलीवरी', render: (p) => `${p.store} से आपका ऑर्डर ${p.orderNo} आज ${p.window} के बीच पहुंचेगा। ड्राइवर के लिए निर्देश छोड़ें या स्लॉट बदलें: ${p.trackUrl}` },
   DELIVERY_NEXT: { title: 'अगला नंबर आपका है', render: (p) => `अगला नंबर आपका है: ऑर्डर ${p.orderNo} लेकर ड्राइवर लगभग ${p.minutes} मिनट में पहुंचेगा। ट्रैक करें: ${p.trackUrl}` },
+  DELIVERY_WINDOW_CHANGED: { title: 'डिलीवरी का समय बदला', render: (p) => `${p.store} से आपके ऑर्डर ${p.orderNo} की डिलीवरी का नया समय: आज ${p.window} के बीच। ट्रैक करें या ड्राइवर के लिए निर्देश छोड़ें: ${p.trackUrl}` },
   DELIVERY_MISSED: { title: 'हम आप तक नहीं पहुंच सके', render: (p) => `आज ऑर्डर ${p.orderNo} की डिलीवरी नहीं हो सकी। सामान हमारे पास सुरक्षित है: यहां डिलीवरी का दूसरा स्लॉट चुनें: ${p.trackUrl}` },
 };
 
@@ -87,6 +88,7 @@ const kn: Record<TranslatedKind, LocalText> = {
   APPEAL_DECIDED: { title: 'ನಿಮ್ಮ ಮೇಲ್ಮನವಿ ನಿರ್ಧಾರವಾಗಿದೆ', render: () => 'ನಿಮ್ಮ ಮೇಲ್ಮನವಿಯ ಕುರಿತು ನಿರ್ಧಾರವಾಗಿದೆ. ನಿರ್ಧಾರ ಓದಲು ಆ್ಯಪ್ ತೆರೆಯಿರಿ.' },
   DELIVERY_WINDOW: { title: 'ಇಂದು ಡೆಲಿವರಿ', render: (p) => `${p.store} ನಿಂದ ನಿಮ್ಮ ಆರ್ಡರ್ ${p.orderNo} ಇಂದು ${p.window} ನಡುವೆ ತಲುಪುತ್ತದೆ. ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ ಅಥವಾ ಸ್ಲಾಟ್ ಬದಲಾಯಿಸಿ: ${p.trackUrl}` },
   DELIVERY_NEXT: { title: 'ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು', render: (p) => `ಮುಂದಿನ ಸರದಿ ನಿಮ್ಮದು: ಆರ್ಡರ್ ${p.orderNo} ಹೊತ್ತ ಚಾಲಕರು ಸುಮಾರು ${p.minutes} ನಿಮಿಷಗಳಲ್ಲಿ ತಲುಪುತ್ತಾರೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ: ${p.trackUrl}` },
+  DELIVERY_WINDOW_CHANGED: { title: 'ಡೆಲಿವರಿ ಸಮಯ ಬದಲಾಗಿದೆ', render: (p) => `${p.store} ನಿಂದ ನಿಮ್ಮ ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿಗೆ ಹೊಸ ಸಮಯ: ಇಂದು ${p.window} ನಡುವೆ. ಟ್ರ್ಯಾಕ್ ಮಾಡಿ ಅಥವಾ ಚಾಲಕರಿಗೆ ಸೂಚನೆ ನೀಡಿ: ${p.trackUrl}` },
   DELIVERY_MISSED: { title: 'ನಿಮ್ಮನ್ನು ತಲುಪಲಾಗಲಿಲ್ಲ', render: (p) => `ಇಂದು ಆರ್ಡರ್ ${p.orderNo} ಡೆಲಿವರಿ ಆಗಲಿಲ್ಲ. ಸರಕು ನಮ್ಮ ಬಳಿ ಸುರಕ್ಷಿತವಾಗಿದೆ: ಡೆಲಿವರಿಗೆ ಬೇರೆ ಸ್ಲಾಟ್ ಇಲ್ಲಿ ಆಯ್ಕೆಮಾಡಿ: ${p.trackUrl}` },
 };
 

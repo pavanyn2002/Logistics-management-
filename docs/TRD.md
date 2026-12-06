@@ -604,7 +604,13 @@ is cut off. nginx passes `/api/v1/stream` unbuffered with an hour's read timeout
   `receiver.noticeFromMinute` (India time) on a route's day it sends `DELIVERY_WINDOW` (the slot, else
   `receiver.windowMinutes` around the planned arrival) to each delivery from a hub on an assigned route, and
   `DELIVERY_NEXT` to the next drop's receiver once `RoutePlanningService.progress` estimates it; `Trip.windowNoticeAt`
-  and `nextNoticeAt` are claimed by a guarded update so each goes once. The tracking link adds
+  and `nextNoticeAt` are claimed by a guarded update so each goes once. Since L41 the window told is kept
+  (`Trip.windowFrom`, `windowTo`); a re-plan of an `ASSIGNED` route stamps `windowRecheckAt` on its trips not yet at the
+  drop, and the next tick sends `DELIVERY_WINDOW_CHANGED` when `windowMoved` (either end 15 minutes or more,
+  `ETA_CHANGE_MIN`), or `DELIVERY_WINDOW` to a receiver whose window was unknown at the day's message. Both the day's
+  message and a correction claim the trip against the stamp read and the window told, so a re-plan during a check
+  fails the claim and is checked again by the next tick. A slot the route is now planned to miss (planned arrival after its end)
+  is not told as the window: `deliveryWindow` gives the window around the planned arrival. The tracking link adds
   `GET public/track/:token/delivery` (window, drops before, estimate, note, what may change), `POST .../instructions`
   (`Order.receiverNote`, 2 to 300 plain characters), `GET .../slots` and `POST .../slot`: before the route leaves and the
   slot's cut-off the trip is cancelled off the route and the order moved (`SlotsService.rebookIn`); a held delivery is

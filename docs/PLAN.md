@@ -83,6 +83,7 @@ accounts. Each task is one run of the ship-task skill, in this order:
 | L38 | Webhooks as storefront platforms expect them (after Release 2, from the L33 known gaps). Built 6 Dec 2026: a rising `sequence` on every event, an overlap after a secret rotation, platforms managing their own endpoints and delivery log | CHN-4, STF-2 | — |
 | L39 | Gaps from L28 and L35. Built 6 Dec 2026: "the receiver pays at the drop" in the booking app; orders booked in slots that a holiday, an ended slot or a closed hub no longer runs listed for staff | BKG-14, SLT-1 | — |
 | L40 | Gap from L33. Built 6 Dec 2026: `order.eta_changed` webhooks when re-planning an assigned route moves an order's arrival by 15 minutes or more | CHN-4, STF-2 | — |
+| L41 | Gap from L36. Built 6 Dec 2026: the receiver is sent a corrected delivery window when a re-plan on the road moves it 15 minutes or more, or the route will miss their slot | RTS-8 | — |
 
 Release 1's own remaining items (live provider checks, L2 for platforms, L14, publishing L12, L25 after the pilot)
 are unchanged.

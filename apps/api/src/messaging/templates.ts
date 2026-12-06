@@ -68,6 +68,8 @@ export const TEMPLATES = {
     (p) => `Your order ${p.orderNo} from ${p.store} arrives today, ${p.window}. Leave instructions for the driver or change the slot: ${p.trackUrl}`),
   DELIVERY_NEXT: t(['orderNo', 'minutes', 'trackUrl'], 'You are next',
     (p) => `You are next: the driver with order ${p.orderNo} arrives in about ${p.minutes} minutes. Track: ${p.trackUrl}`),
+  DELIVERY_WINDOW_CHANGED: t(['orderNo', 'store', 'window', 'trackUrl'], 'Delivery time changed',
+    (p) => `New delivery time for your order ${p.orderNo} from ${p.store}: today, ${p.window}. Track it or leave instructions for the driver: ${p.trackUrl}`),
   DELIVERY_MISSED: t(['orderNo', 'trackUrl'], 'We missed you',
     (p) => `We could not deliver order ${p.orderNo} today. We are holding it: choose another delivery slot here: ${p.trackUrl}`),
 } as const satisfies Record<string, MessageTemplate>;

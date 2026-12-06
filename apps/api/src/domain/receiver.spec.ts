@@ -1,11 +1,28 @@
-import { cleanNote, clockText, deliveryWindow, dropsBefore, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowNoticeDue, windowText } from './receiver';
+import { cleanNote, clockText, deliveryWindow, dropsBefore, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowMoved, windowNoticeDue, windowText } from './receiver';
 
 describe('the receiver\'s day', () => {
+  it('tells a changed window again when either end moved 15 minutes or more (L41)', () => {
+    const w = { from: new Date('2026-12-08T08:30:00Z'), to: new Date('2026-12-08T09:30:00Z') };
+    const shift = (min: number, end: 'from' | 'to' | 'both') => ({
+      from: end === 'to' ? w.from : new Date(w.from.getTime() + min * 60_000),
+      to: end === 'from' ? w.to : new Date(w.to.getTime() + min * 60_000),
+    });
+    expect(windowMoved(w, w)).toBe(false);
+    expect(windowMoved(w, shift(10, 'both'))).toBe(false);
+    expect(windowMoved(w, shift(15, 'both'))).toBe(true);
+    expect(windowMoved(w, shift(-15, 'from'))).toBe(true);
+    expect(windowMoved(w, shift(15, 'to'))).toBe(true);
+    expect(windowMoved(w, shift(14, 'to'))).toBe(false);
+  });
   it('tells the slot as the window, or a window around the planned arrival rounded out to five minutes', () => {
     const slot = { from: new Date('2026-12-08T08:30:00Z'), to: new Date('2026-12-08T10:30:00Z') };
     expect(deliveryWindow(slot, new Date('2026-12-08T09:00:00Z'), 60)).toEqual(slot);
     expect(deliveryWindow(null, new Date('2026-12-08T09:07:00Z'), 60)).toEqual({ from: new Date('2026-12-08T08:35:00Z'), to: new Date('2026-12-08T09:40:00Z') });
     expect(deliveryWindow(null, null, 60)).toBeNull();
+    // A slot the route will miss is not promised (L41): arriving at its end keeps it, after it the planned window is told.
+    expect(deliveryWindow(slot, slot.to, 60)).toEqual(slot);
+    expect(deliveryWindow(slot, null, 60)).toEqual(slot);
+    expect(deliveryWindow(slot, new Date('2026-12-08T11:07:00Z'), 60)).toEqual({ from: new Date('2026-12-08T10:35:00Z'), to: new Date('2026-12-08T11:40:00Z') });
     // 08:30 UTC is 2:00 pm in India.
     expect(windowText(slot)).toBe('2:00 pm to 4:00 pm');
     expect(clockText(new Date('2026-12-08T18:30:00Z'))).toBe('12:00 am');

@@ -1138,6 +1138,11 @@ model Trip {
   /// When the receiver was told the delivery window on the day, and that they are next (PRD RTS-8): each goes once.
   windowNoticeAt     DateTime?
   nextNoticeAt       DateTime?
+  /// The window the receiver was last told (task L41), and when a re-plan last may have moved it (cleared once checked;
+  /// a time, not a flag, so a re-plan during a check is not lost).
+  windowFrom         DateTime?
+  windowTo           DateTime?
+  windowRecheckAt    DateTime?
   ewayRequired       Boolean     @default(false)
   ewayBillNo         String?
   ewayValidUntil     DateTime?

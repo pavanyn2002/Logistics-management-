@@ -8,7 +8,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import {
-  NOTE_OPEN, cleanNote, deliveryWindow, dropsBefore, minuteOfDay, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowText,
+  NOTE_OPEN, cleanNote, deliveryWindow, dropsBefore, minuteOfDay, minutesUntil, nextDropIndex, rebookProblem, receiverNoteProblem, windowMoved, windowText,
 } from '../domain/receiver';
 import { localDate, paidSlotFee } from '../domain/slots';
 import { Notifier } from './notify';
@@ -73,13 +73,24 @@ export class ReceiverService {
     }
   }
 
-  /** Sends the day's window messages and "you are next" messages that are due. Each goes once per trip. */
-  async tick(now = new Date()): Promise<{ window: number; next: number }> {
+  /**
+   * Sends the day's window messages and "you are next" messages that are due, each once per trip, and a corrected window
+   * when a re-plan moved the one told (task L41).
+   */
+  async tick(now = new Date()): Promise<{ window: number; changed: number; next: number }> {
     const { receiver } = await this.settings.get();
     // Every message carries the tracking link; without a public address there is nothing to send.
-    if (!receiver.notices || !this.config.publicBaseUrl) return { window: 0, next: 0 };
+    if (!receiver.notices || !this.config.publicBaseUrl) return { window: 0, changed: 0, next: 0 };
     const window = minuteOfDay(now) >= receiver.noticeFromMinute ? await this.windowNotices(now, receiver.windowMinutes) : 0;
-    return { window, next: await this.nextNotices(now) };
+    const changed = await this.windowChanges(now, receiver.windowMinutes);
+    return { window, changed, next: await this.nextNotices(now) };
+  }
+
+  /** The window a trip's receiver is told now: its slot, or around its drop's planned arrival. */
+  private async windowOf(t: { routeId: string | null; orderId: string; order: { slotBookings: { startsAt: Date; endsAt: Date }[] } }, windowMinutes: number) {
+    const stop = await this.prisma.routeStop.findFirst({ where: { routeId: t.routeId!, orderId: t.orderId, kind: 'DROP' }, select: { plannedAt: true } });
+    const slot = t.order.slotBookings[0];
+    return deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, windowMinutes);
   }
 
   private trackUrl(token: string) {
@@ -98,22 +109,56 @@ export class ReceiverService {
     const due = await this.prisma.trip.findMany({
       where: { ...this.noticeWhere(now, BEFORE_DROP), windowNoticeAt: null },
       select: {
-        id: true, routeId: true, orderId: true, trackingToken: true,
+        id: true, routeId: true, orderId: true, trackingToken: true, windowRecheckAt: true,
         order: { select: { orderNo: true, consigneePhone: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
       },
       take: BATCH,
     });
     let sent = 0;
     for (const t of due) {
-      // Claimed first, so two ticks never message one receiver twice.
-      const claimed = await this.prisma.trip.updateMany({ where: { id: t.id, windowNoticeAt: null }, data: { windowNoticeAt: now } });
-      if (claimed.count !== 1) continue;
-      const stop = await this.prisma.routeStop.findFirst({ where: { routeId: t.routeId!, orderId: t.orderId, kind: 'DROP' }, select: { plannedAt: true } });
-      const slot = t.order.slotBookings[0];
-      const w = deliveryWindow(slot ? { from: slot.startsAt, to: slot.endsAt } : null, stop?.plannedAt ?? null, windowMinutes);
-      if (!w) continue;
+      // Claimed with the window told, so two ticks never message one receiver twice and a re-plan since the window was
+      // worked out fails the claim (the next tick works it out again; review of L41). Kept, so a later move is told.
+      const w = await this.windowOf(t, windowMinutes);
+      const claimed = await this.prisma.trip.updateMany({
+        where: { id: t.id, windowNoticeAt: null, windowRecheckAt: t.windowRecheckAt },
+        data: { windowNoticeAt: now, windowRecheckAt: null, windowFrom: w?.from ?? null, windowTo: w?.to ?? null },
+      });
+      if (claimed.count !== 1 || !w) continue;
       const ok = await this.notifier.send('DELIVERY_WINDOW', t.order.consigneePhone!, {
         orderNo: t.order.orderNo, store: t.order.customer.name, window: windowText(w), trackUrl: this.trackUrl(t.trackingToken),
+      }, { type: 'TRIP', id: t.id });
+      if (ok) sent++;
+    }
+    return sent;
+  }
+
+  /**
+   * A corrected window for each receiver told one whose route a re-plan may have moved (task L41): sent when either end
+   * now moved 15 minutes or more from the one told, or a slot is now planned to be missed. A receiver whose window was
+   * not known when the day's message went is sent it now, as the day's message (review of L41). Claimed against the
+   * re-plan's mark and the window told, so two ticks never send twice and a re-plan during the check is checked again.
+   */
+  private async windowChanges(now: Date, windowMinutes: number): Promise<number> {
+    const due = await this.prisma.trip.findMany({
+      where: { ...this.noticeWhere(now, BEFORE_DROP), windowNoticeAt: { not: null }, windowRecheckAt: { not: null } },
+      select: {
+        id: true, routeId: true, orderId: true, trackingToken: true, windowFrom: true, windowTo: true, windowRecheckAt: true,
+        order: { select: { orderNo: true, consigneePhone: true, customer: { select: { name: true } }, slotBookings: CURRENT_SLOT } },
+      },
+      take: BATCH,
+    });
+    let sent = 0;
+    for (const t of due) {
+      const w = await this.windowOf(t, windowMinutes);
+      const told = t.windowFrom && t.windowTo ? { from: t.windowFrom, to: t.windowTo } : null;
+      const tell = w && (!told || windowMoved(told, w)) ? w : null;
+      const claimed = await this.prisma.trip.updateMany({
+        where: { id: t.id, windowRecheckAt: t.windowRecheckAt, windowFrom: t.windowFrom, windowTo: t.windowTo },
+        data: { windowRecheckAt: null, ...(tell ? { windowFrom: tell.from, windowTo: tell.to } : {}) },
+      });
+      if (claimed.count !== 1 || !tell) continue;
+      const ok = await this.notifier.send(told ? 'DELIVERY_WINDOW_CHANGED' : 'DELIVERY_WINDOW', t.order.consigneePhone!, {
+        orderNo: t.order.orderNo, store: t.order.customer.name, window: windowText(tell), trackUrl: this.trackUrl(t.trackingToken),
       }, { type: 'TRIP', id: t.id });
       if (ok) sent++;
     }

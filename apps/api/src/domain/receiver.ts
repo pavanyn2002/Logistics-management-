@@ -3,6 +3,7 @@
  * route's progress, instructions, and another slot after a missed delivery. Pure rules; the service applies them.
  */
 import { localDate } from './slots';
+import { ETA_CHANGE_MIN } from './webhooks';
 
 const IST_MS = 330 * 60_000;
 const FIVE_MIN = 5 * 60_000;
@@ -14,10 +15,11 @@ export interface Window {
 
 /**
  * The window the receiver is told: the order's slot when it has one; otherwise `windowMinutes` around the stop's
- * planned arrival, rounded out to five minutes. Null when neither is known.
+ * planned arrival, rounded out to five minutes. A slot the route is now planned to miss is not told as the window: the
+ * window around the planned arrival is (task L41). Null when neither is known.
  */
 export function deliveryWindow(slot: Window | null, plannedAt: Date | null, windowMinutes: number): Window | null {
-  if (slot) return { from: slot.from, to: slot.to };
+  if (slot && (!plannedAt || plannedAt.getTime() <= slot.to.getTime())) return { from: slot.from, to: slot.to };
   if (!plannedAt) return null;
   const half = (windowMinutes * 60_000) / 2;
   return {
@@ -32,6 +34,15 @@ export function clockText(d: Date): string {
   const h = t.getUTCHours();
   const m = String(t.getUTCMinutes()).padStart(2, '0');
   return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/**
+ * Whether a re-planned window differs enough from the one the receiver was told to tell them again (task L41): either
+ * end moved by `minMinutes` or more, the same threshold as a platform's `order.eta_changed`.
+ */
+export function windowMoved(told: Window, next: Window, minMinutes = ETA_CHANGE_MIN): boolean {
+  const apart = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) >= minMinutes * 60_000;
+  return apart(told.from, next.from) || apart(told.to, next.to);
 }
 
 /** "2:00 pm to 3:00 pm". */

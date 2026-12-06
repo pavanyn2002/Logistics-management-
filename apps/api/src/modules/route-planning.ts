@@ -608,7 +608,12 @@ export class RoutePlanningService {
       const written = await this.writeStops(tx, id, seq, prepared.problem, vehicle, route.startsAt, new Map(stops.map((s) => [`${s.orderId}:${s.kind}`, s.id])));
       if (route.vehicleId) await this.routes.checkLoad(tx, id, spec);
       // Only a route given to a driver has arrivals a receiver waits on; a planned route changes freely.
-      if (route.status === 'ASSIGNED') await this.tellEtaChanges(tx, route, stops, written);
+      if (route.status === 'ASSIGNED') {
+        await this.tellEtaChanges(tx, route, stops, written);
+        // Its receivers' windows are worked out again by the next receiver tick (task L41); a window being told at this
+        // moment is then claimed against a stale mark and worked out again (review of L41).
+        await tx.trip.updateMany({ where: { routeId: id, status: { in: ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'] } }, data: { windowRecheckAt: new Date() } });
+      }
     }, { timeout: APPLY_TIMEOUT_MS });
     return this.routes.get(id, user);
   }

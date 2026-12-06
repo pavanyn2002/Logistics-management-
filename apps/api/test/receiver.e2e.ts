@@ -1,5 +1,8 @@
+import { AuthUser } from '../src/common/auth';
+import { deliveryWindow, windowText } from '../src/domain/receiver';
 import { localDate, weekdayOf } from '../src/domain/slots';
 import { ReceiverService } from '../src/modules/receiver';
+import { RoutePlanningService } from '../src/modules/route-planning';
 import { Ctx, World, inDays, phone, start, uniq } from './helpers';
 
 /**
@@ -22,6 +25,7 @@ describe('the receiver\'s day', () => {
   const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+05:30`);
   const A = () => ctx.api(admin.token);
   const receiver = () => ctx.app.get(ReceiverService);
+  const adminUser = (): AuthUser => ({ id: admin.id, role: 'ADMIN', partyId: null, name: 'Admin' });
   const sentTo = (to: string) => ctx.notifier.sent.filter((m) => m.to === to).map((m) => m.message);
 
   /** A merchant with a hub and a 10:00 to 12:00 slot on each of the days given (days ahead of today). */
@@ -99,8 +103,8 @@ describe('the receiver\'s day', () => {
     const { routeId, trips: [t1, t2], tokens: [k1, k2], D } = await route(m, 2, [o1.id, o2.id]);
 
     // Before seven in the morning, and on another day, nothing goes.
-    expect(await receiver().tick(at(day(2), '06:59'))).toEqual({ window: 0, next: 0 });
-    expect(await receiver().tick(at(day(1), '09:00'))).toEqual({ window: 0, next: 0 });
+    expect(await receiver().tick(at(day(2), '06:59'))).toEqual({ window: 0, changed: 0, next: 0 });
+    expect(await receiver().tick(at(day(1), '09:00'))).toEqual({ window: 0, changed: 0, next: 0 });
     // Two ticks at once (two API processes) still message each receiver once.
     const first = await Promise.all([receiver().tick(at(day(2), '07:05')), receiver().tick(at(day(2), '07:05'))]);
     expect(first.reduce((n, r) => n + r.window, 0)).toBeGreaterThanOrEqual(2);
@@ -140,6 +144,80 @@ describe('the receiver\'s day', () => {
     // Once delivered, a note no longer reaches anyone; an unknown link is not found.
     expect((await link(k1).note('Ring the bell').expect(409)).body.code).toBe('NOTE_CLOSED');
     await link('no-such-token').get().expect(404);
+  });
+
+  it('tells the receiver a corrected window when a re-plan on the road moves it, once, and not for a small move (L41)', async () => {
+    const m = await merchant([2]);
+    const loose = (await hubOrder(m, 2, { slotId: undefined }).expect(201)).body;
+    const slotted = (await hubOrder(m, 2).expect(201)).body;
+    const { routeId, trips: [tl, ts], tokens: [kl, ks] } = await route(m, 2, [loose.id, slotted.id]);
+    const plan = (hhmm: string) => ctx.app.get(RoutePlanningService).replan(routeId, adminUser(), at(day(2), hhmm));
+    const windowNow = async (orderId: string, slot: { from: Date; to: Date } | null) =>
+      deliveryWindow(slot, (await ctx.prisma.routeStop.findFirstOrThrow({ where: { routeId, orderId, kind: 'DROP' } })).plannedAt, 60)!;
+    const changedTo = (o: { consigneePhone: string }) => sentTo(o.consigneePhone).filter((t) => t.startsWith('New delivery time'));
+    const trip = (id: string) => ctx.prisma.trip.findUniqueOrThrow({ where: { id } });
+
+    // Re-planned before anyone was told: the day's message carries the new times, and the mark is cleared with it.
+    await plan('07:00');
+    expect((await trip(tl)).windowRecheckAt).not.toBeNull();
+    expect((await receiver().tick(at(day(2), '07:05'))).changed).toBe(0);
+    expect(sentTo(loose.consigneePhone)).toEqual([expect.stringContaining(`arrives today, ${windowText(await windowNow(loose.id, null))}.`)]);
+    expect(await trip(tl)).toMatchObject({ windowRecheckAt: null, windowFrom: (await windowNow(loose.id, null)).from });
+    // An order added on the road after that had no time to tell: it hears nothing yet.
+    const added = (await hubOrder(m, 2, { slotId: undefined }).expect(201)).body;
+    await A().post(`/routes/${routeId}/orders`, { orderIds: [added.id], hirePricePaise: 100_00 }).expect(200);
+    expect((await receiver().tick(at(day(2), '07:06'))).changed).toBe(0);
+    expect(sentTo(added.consigneePhone)).toHaveLength(0);
+
+    // Re-planned on the road two hours later: the order with no slot gets a new window, once, though two ticks run;
+    // the added order is sent its first window as the day's message (review of L41).
+    await plan('09:00');
+    const both = await Promise.all([receiver().tick(at(day(2), '09:01')), receiver().tick(at(day(2), '09:01'))]);
+    expect(both.reduce((n, r) => n + r.changed, 0)).toBe(2);
+    expect(changedTo(loose)).toEqual([
+      `New delivery time for your order ${loose.orderNo} from ${m.customer.name}: today, ${windowText(await windowNow(loose.id, null))}. Track it or leave instructions for the driver: https://app.test.local/track/${kl}`,
+    ]);
+    expect(sentTo(added.consigneePhone)).toEqual([expect.stringContaining(`arrives today, ${windowText(await windowNow(added.id, null))}.`)]);
+    // The slotted order is still planned inside its slot: its window stands.
+    expect(changedTo(slotted)).toHaveLength(0);
+
+    // A move under 15 minutes is checked and not told.
+    const told = await trip(tl);
+    await plan('09:10');
+    const small = Math.abs((await windowNow(loose.id, null)).from.getTime() - told.windowFrom!.getTime()) / 60_000;
+    expect(small).toBeGreaterThan(0);
+    expect(small).toBeLessThan(15);
+    expect((await trip(tl)).windowRecheckAt).not.toBeNull();
+    expect((await receiver().tick(at(day(2), '09:11'))).changed).toBe(0);
+    expect(await trip(tl)).toMatchObject({ windowRecheckAt: null, windowFrom: told.windowFrom });
+    expect(changedTo(loose)).toHaveLength(1);
+
+    // Re-planned so late the slot will be missed: its receiver is told the window it will really get, not the slot.
+    await plan('11:55');
+    await receiver().tick(at(day(2), '11:56'));
+    const slot = { from: at(day(2), '10:00'), to: at(day(2), '12:00') };
+    const late = await windowNow(slotted.id, slot);
+    expect(late.from.getTime()).toBeGreaterThan(slot.from.getTime());
+    expect(changedTo(slotted)).toEqual([expect.stringContaining(`today, ${windowText(late)}. Track it or leave instructions for the driver: https://app.test.local/track/${ks}`)]);
+    expect((await link(ks).get().expect(200)).body.window).toMatchObject({ text: windowText(late) });
+    expect((await trip(ts)).windowRecheckAt).toBeNull();
+  });
+
+  it('checks a window again when a re-plan lands while the tick is checking it (review of L41)', async () => {
+    const m = await merchant([2]);
+    const loose = (await hubOrder(m, 2, { slotId: undefined }).expect(201)).body;
+    const { routeId, trips: [tl] } = await route(m, 2, [loose.id]);
+    const plan = (hhmm: string) => ctx.app.get(RoutePlanningService).replan(routeId, adminUser(), at(day(2), hhmm));
+    await plan('07:00');
+    await receiver().tick(at(day(2), '07:05'));
+    // The tick read the trip after one re-plan; a second re-plan marks it again before the tick claims it.
+    await plan('07:10');
+    const read = await ctx.prisma.trip.findUniqueOrThrow({ where: { id: tl } });
+    await plan('09:00');
+    const stale = await ctx.prisma.trip.updateMany({ where: { id: tl, windowRecheckAt: read.windowRecheckAt, windowFrom: read.windowFrom }, data: { windowRecheckAt: null } });
+    expect(stale.count).toBe(0);
+    // So the next tick still sees the move.
+    expect((await receiver().tick(at(day(2), '09:01'))).changed).toBe(1);
   });
 
   it('moves the delivery to another slot before the route leaves and before the cut-off, and not after', async () => {
