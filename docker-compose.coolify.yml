@@ -1,0 +1,112 @@
+# The stack as Coolify runs it (build pack "Docker Compose", this file, base directory "/").
+#
+# It differs from deploy/docker-compose.yml in three ways:
+#   - nothing publishes a host port: Coolify's Traefik holds the certificate and routes the domain to `web` on port 80;
+#   - there is no certbot, and no backup container (it bind-mounts files that a Coolify checkout does not keep);
+#   - secrets come from the application's environment variables in Coolify, not from deploy/.env.
+#
+# Required variables: POSTGRES_PASSWORD, REDIS_PASSWORD, JWT_SECRET, DATA_ENCRYPTION_KEY, CORS_ORIGINS,
+# PUBLIC_BASE_URL. ADMIN_EMAIL and ADMIN_PASSWORD are read once, on the first start of an empty database.
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: lms
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lms -d lms"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+    shm_size: 256mb
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Holds only short-lived rate-limit counters, so nothing is written to disk.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-ttl", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    logging: *logging
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      args:
+        # Coolify sets SOURCE_COMMIT to the commit it is deploying; /api/v1/health reports it.
+        GIT_COMMIT: ${SOURCE_COMMIT:-unknown}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://lms:${POSTGRES_PASSWORD}@postgres:5432/lms
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # nginx (below) is the one hop the API trusts; nginx itself takes the visitor's address from Traefik.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      RATE_LIMIT_GLOBAL_PER_MIN: ${RATE_LIMIT_GLOBAL_PER_MIN:-600}
+      RATE_LIMIT_PLATFORM_PER_MIN: ${RATE_LIMIT_PLATFORM_PER_MIN:-300}
+      RATE_LIMIT_OTP_PER_IP: ${RATE_LIMIT_OTP_PER_IP:-30}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+      NOTIFY_WEBHOOK_TOKEN: ${NOTIFY_WEBHOOK_TOKEN:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      NATIVE_PUSH: ${NATIVE_PUSH:-}
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      ROUTE_PLANNER_URL: ${ROUTE_PLANNER_URL:-}
+      NO_COLOR: "1"
+      TZ: Asia/Kolkata
+    volumes:
+      - storage:/data/storage
+    init: true
+    read_only: true
+    tmpfs: ["/tmp", "/home/node/.npm", "/home/node/.cache"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    logging: *logging
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/nginx/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      # Blank: nginx serves plain HTTP on port 80 and leaves certificates to Traefik.
+      DOMAIN: ""
+      TLS_TERMINATED_UPSTREAM: "true"
+      # Requests reach nginx from Traefik over a private Docker network.
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      MAP_TILE_ORIGIN: ${MAP_TILE_ORIGIN:-}
+    logging: *logging
+
+volumes:
+  pgdata:
+  storage:

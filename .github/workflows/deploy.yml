@@ -1,0 +1,107 @@
+# Checks the code, then asks Coolify to build and deploy it.
+#
+# Runs on every push to deploy/coolify (the branch Coolify deploys) and on demand.
+# Repository settings it reads:
+#   secret   COOLIFY_TOKEN     a Coolify API token that may only deploy
+#   variable COOLIFY_URL       e.g. https://coolify.example.com
+#   variable COOLIFY_APP_UUID  the application's UUID in Coolify
+#   variable APP_URL           the public address, e.g. https://logistics.example.com
+name: deploy
+
+on:
+  push:
+    branches: [deploy/coolify]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-coolify
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: API - typecheck, unit tests, build
+        run: |
+          npx prisma generate
+          npm run typecheck
+          npm test
+          npm run build
+        working-directory: apps/api
+      - name: Web - typecheck, unit tests, build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+        working-directory: apps/web
+      - name: Compose file is valid
+        run: docker compose -f docker-compose.coolify.yml config -q
+        env:
+          POSTGRES_PASSWORD: check
+          REDIS_PASSWORD: check
+          JWT_SECRET: check
+          DATA_ENCRYPTION_KEY: check
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Ask Coolify to deploy
+        id: start
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+        run: |
+          set -euo pipefail
+          response=$(curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" \
+            "$COOLIFY_URL/api/v1/deploy?uuid=$COOLIFY_APP_UUID")
+          deployment=$(echo "$response" | jq -r '.deployments[0].deployment_uuid')
+          test -n "$deployment" && test "$deployment" != null
+          echo "deployment=$deployment" >> "$GITHUB_OUTPUT"
+          echo "Coolify deployment $deployment queued"
+      - name: Wait for Coolify to finish
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+          DEPLOYMENT: ${{ steps.start.outputs.deployment }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 150); do
+            status=$(curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" \
+              "$COOLIFY_URL/api/v1/deployments/$DEPLOYMENT" | jq -r '.status')
+            echo "[$attempt] $status"
+            case "$status" in
+              finished) exit 0 ;;
+              failed | cancelled-by-user) echo "::error::Coolify deployment $status"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Coolify did not finish within 25 minutes"
+          exit 1
+      - name: The deployed site answers and runs this commit
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if body=$(curl -fsS "$APP_URL/api/v1/health"); then
+              echo "$body"
+              if echo "$body" | grep -q "${GITHUB_SHA}"; then exit 0; fi
+            fi
+            sleep 5
+          done
+          echo "::error::$APP_URL/api/v1/health did not report commit $GITHUB_SHA"
+          exit 1
