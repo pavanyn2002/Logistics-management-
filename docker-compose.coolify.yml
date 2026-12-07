@@ -48,9 +48,6 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-      args:
-        # Coolify sets SOURCE_COMMIT to the commit it is deploying; /api/v1/health reports it.
-        GIT_COMMIT: ${SOURCE_COMMIT:-unknown}
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

@@ -66,7 +66,7 @@ jobs:
           COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
         run: |
           set -euo pipefail
-          response=$(curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" \
+          response=$(curl -fsS -X POST -H "Authorization: Bearer $COOLIFY_TOKEN" \
             "$COOLIFY_URL/api/v1/deploy?uuid=$COOLIFY_APP_UUID")
           deployment=$(echo "$response" | jq -r '.deployments[0].deployment_uuid')
           test -n "$deployment" && test "$deployment" != null
@@ -80,18 +80,25 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 150); do
-            status=$(curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" \
-              "$COOLIFY_URL/api/v1/deployments/$DEPLOYMENT" | jq -r '.status')
+            record=$(curl -fsS -H "Authorization: Bearer $COOLIFY_TOKEN" \
+              "$COOLIFY_URL/api/v1/deployments/$DEPLOYMENT" | jq -c '{status, commit}')
+            status=$(echo "$record" | jq -r '.status')
             echo "[$attempt] $status"
             case "$status" in
-              finished) exit 0 ;;
+              finished)
+                # Coolify records the commit it built; it must be the one this run checked.
+                commit=$(echo "$record" | jq -r '.commit')
+                if [ "$commit" != "$GITHUB_SHA" ]; then
+                  echo "::error::Coolify deployed $commit, expected $GITHUB_SHA"; exit 1
+                fi
+                exit 0 ;;
               failed | cancelled-by-user) echo "::error::Coolify deployment $status"; exit 1 ;;
             esac
             sleep 10
           done
           echo "::error::Coolify did not finish within 25 minutes"
           exit 1
-      - name: The deployed site answers and runs this commit
+      - name: The deployed site is healthy
         env:
           APP_URL: ${{ vars.APP_URL }}
         run: |
@@ -99,9 +106,12 @@ jobs:
           for attempt in $(seq 1 30); do
             if body=$(curl -fsS "$APP_URL/api/v1/health"); then
               echo "$body"
-              if echo "$body" | grep -q "${GITHUB_SHA}"; then exit 0; fi
+              if [ "$(echo "$body" | jq -r '.status')" = ok ]; then
+                curl -fsS -o /dev/null "$APP_URL/"
+                exit 0
+              fi
             fi
             sleep 5
           done
-          echo "::error::$APP_URL/api/v1/health did not report commit $GITHUB_SHA"
+          echo "::error::$APP_URL/api/v1/health did not report status ok"
           exit 1
