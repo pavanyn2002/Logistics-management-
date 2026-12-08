@@ -11,6 +11,7 @@ import { estimateRoadKm, haversineKm } from '../domain/eway';
 import { FareLine, driverEarning, estimateMinutes, estimateRoadMetres, freightLine, inWindow, localMinuteOfDay, quoteFare, waitingCharge } from '../domain/fares';
 import { lanePricePaise } from '../domain/money';
 import { PINCODE } from '../domain/service-area';
+import { localDate } from '../domain/slots';
 import { kmOf, minutesOf } from '../domain/maps';
 import { CitiesService } from './cities';
 import { FinanceService } from './finance';
@@ -437,7 +438,8 @@ export class FaresService {
 
   /** How a rule is named in a change summary. */
   async ruleLabel(kind: 'fareRule' | 'earningRule', id: string): Promise<string> {
-    const from = (d: Date) => d.toISOString().slice(0, 10);
+    // The India day the rule starts on, as staff entered it.
+    const from = (d: Date) => localDate(d);
     if (kind === 'fareRule') {
       const r = await this.prisma.fareRule.findUnique({ where: { id }, select: { vehicleType: true, serviceType: true, validFrom: true, city: { select: { name: true } } } });
       if (!r) throw notFound('Fare rule');

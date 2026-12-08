@@ -11,6 +11,7 @@ import { SkipRateLimit } from '../common/rate-limit';
 import { APP_COMMIT, APP_VERSION } from '../common/version';
 import { RedisService } from '../common/redis.service';
 import { CHECKS } from '../domain/compliance';
+import { indiaMonthStart } from '../domain/eway';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, ENDED_TRIP_STATUSES } from '../domain/trip-state';
 import { ApprovalsService, answer } from './approvals';
 import { Notifier } from './notify';
@@ -252,7 +253,8 @@ export class ReportsController {
   @Get('reports/dashboard')
   async dashboard() {
     const now = new Date();
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    // The month as the business counts it: from the 1st at midnight India time, not UTC.
+    const monthStart = indiaMonthStart(now);
     const [tripsByStatus, openOrders, openAlerts, expiringDocs, pendingVerification, monthTrips, receivable, payable, overrides] = await Promise.all([
       this.prisma.trip.groupBy({ by: ['status'], _count: { _all: true } }),
       this.prisma.order.count({ where: { status: 'OPEN' } }),
