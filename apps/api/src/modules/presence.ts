@@ -9,6 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { RealtimeService } from '../common/realtime.service';
 import { RedisService } from '../common/redis.service';
+import { mockAlertKey } from '../domain/safeguards';
 import { ACTIVE_TRIP_STATUSES } from '../domain/trip-state';
 import { cityAt } from '../domain/zones';
 import { CitiesService } from './cities';
@@ -195,7 +196,7 @@ export class PresenceService {
   /** A fake position is never used to offer orders or track a trip (PRD TRP-12). */
   private async refuseMock(driver: { id: string; name: string }) {
     await this.prisma.alert.createMany({
-      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'PARTY', subjectId: driver.id, message: `${driver.name}'s phone reported a fake (mock) location`, dedupeKey: `mock-driver:${driver.id}:${new Date().toISOString().slice(0, 10)}` }],
+      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'PARTY', subjectId: driver.id, message: `${driver.name}'s phone reported a fake (mock) location`, dedupeKey: mockAlertKey('DRIVER', driver.id, new Date()) }],
       skipDuplicates: true,
     });
     throw new DomainError('MOCK_LOCATION', 'Your phone reports a fake (mock) location. Turn off any location app to go online.', 422);

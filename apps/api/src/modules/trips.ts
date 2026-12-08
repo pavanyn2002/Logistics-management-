@@ -10,7 +10,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
-import { arrivalProblem } from '../domain/safeguards';
+import { arrivalProblem, mockAlertKey } from '../domain/safeguards';
 import { ScanStage, missingAt } from '../domain/parcels';
 import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, ENDED_TRIP_STATUSES, nextStatuses } from '../domain/trip-state';
 import { renderMessage } from '../messaging/templates';
@@ -402,7 +402,7 @@ export class TripsService {
   async flagMock(trip: Pick<Trip, 'id' | 'tripNo'>, actorId: string, at: { lat?: number; lng?: number }) {
     await this.prisma.tripEvent.create({ data: { tripId: trip.id, type: 'MOCK_LOCATION', lat: at.lat, lng: at.lng, actorId, note: 'The phone reported a mock location' } });
     await this.prisma.alert.createMany({
-      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: the driver's phone reported a fake (mock) location`, dedupeKey: `mock:${trip.id}:${new Date().toISOString().slice(0, 10)}` }],
+      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: the driver's phone reported a fake (mock) location`, dedupeKey: mockAlertKey('TRIP', trip.id, new Date()) }],
       skipDuplicates: true,
     });
   }

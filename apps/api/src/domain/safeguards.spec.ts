@@ -1,9 +1,20 @@
 import { LANGUAGES } from './languages';
-import { arrivalProblem, newPickupCode, proofFileIds, returnChargePaise, supplierReturnPaise } from './safeguards';
+import { arrivalProblem, mockAlertKey, newPickupCode, proofFileIds, returnChargePaise, supplierReturnPaise } from './safeguards';
 import { MESSAGE_SIDES, PRESETS, PRESET_TEXTS, SIDE_NAMES, canSend, driverAudience, messagingOpen } from './trip-messages';
 import { TripStatus } from '@prisma/client';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, canTransition, detentionSummary, nextStatuses } from './trip-state';
 import { localParams, renderMessage } from '../messaging/templates';
+
+describe('mock-location alert key', () => {
+  it('is one key through an India day, across 05:30 when the UTC day turns', () => {
+    const before = mockAlertKey('TRIP', 't1', new Date('2026-12-09T23:00:00Z')); // 04:30 on the 10th in India
+    const after = mockAlertKey('TRIP', 't1', new Date('2026-12-10T01:00:00Z')); // 06:30 on the 10th
+    expect(before).toBe('mock:t1:2026-12-10');
+    expect(after).toBe(before);
+    expect(mockAlertKey('TRIP', 't1', new Date('2026-12-10T19:00:00Z'))).toBe('mock:t1:2026-12-11');
+    expect(mockAlertKey('DRIVER', 'd1', new Date('2026-12-10T01:00:00Z'))).toBe('mock-driver:d1:2026-12-10');
+  });
+});
 
 describe('proof of delivery files', () => {
   it('counts the receiver signature as a file of the proof, alone or with photos, once', () => {

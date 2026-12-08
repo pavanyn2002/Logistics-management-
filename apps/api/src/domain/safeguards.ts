@@ -4,6 +4,14 @@
  */
 import { randomInt } from 'node:crypto';
 import { haversineKm } from './eway';
+import { localDate } from './slots';
+
+/**
+ * One mock-location alert for a trip or a driver each India day: the key the alert is deduplicated on. The UTC day
+ * turns at 05:30 in India, which raised a second alert in the middle of a morning shift.
+ */
+export const mockAlertKey = (subject: 'TRIP' | 'DRIVER', id: string, at: Date): string =>
+  `${subject === 'TRIP' ? 'mock' : 'mock-driver'}:${id}:${localDate(at)}`;
 
 /** A four-digit code the sender gives the driver when the goods are handed over. */
 export const newPickupCode = (): string => String(randomInt(0, 10_000)).padStart(4, '0');
