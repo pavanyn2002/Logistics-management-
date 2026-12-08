@@ -201,7 +201,8 @@ to another slot of its hub, or books one for an order from a hub that has none; 
 `in_transit`, `at_drop`, `delivered`, `held` (receiver not available, goods kept for another attempt), `returning`,
 `returned` (back with the sender; the proof steps that follow are `info`, never `delivered`), `cancelled`, or `info`
 for internal steps (settlement, closing). If a trip is
-cancelled and the order reassigned, the events of both trips appear, each with its trip number.
+cancelled and the order reassigned, the events of both trips appear, each with its trip number. At most 500 trip
+events are returned, oldest first; if the order has more, the answer carries the header `X-List-Cut: 500`.
 
 `GET …/pod` returns `{tripNo, status, receiverName, otpVerified, shortageNote, submittedAt, verifiedAt, files}`, where
 `status` is `SUBMITTED`, `VERIFIED` (checked by the operator's staff) or `REJECTED` (the driver must resubmit), and

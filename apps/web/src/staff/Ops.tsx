@@ -6,14 +6,14 @@ import { api } from '../lib/api';
 import { daysUntil, fmtAgo, fmtDate, fmtDateTime, label } from '../lib/format';
 import { can } from '../lib/perm';
 import type { Alert, ExpiringDoc, Page } from '../lib/types';
-import { ActionButton, Badge, Button, PageHeader, Pagination, QueryView, Table, useAction, useListParams } from '../ui';
+import { ActionButton, Badge, Button, ListCut, PageHeader, Pagination, QueryView, Table, useAction, useListParams } from '../ui';
 
 // ---------- documents expiring ----------
 
 export function DocsExpiring() {
   const p = useListParams();
   const days = ['7', '15', '30', '60', '90'].includes(p.get('days')) ? p.get('days') : '30';
-  const query = useQuery({ queryKey: ['documents-expiring', days], queryFn: () => api.get<ExpiringDoc[]>('/documents/expiring', { days }) });
+  const query = useQuery({ queryKey: ['documents-expiring', days], queryFn: () => api.list<ExpiringDoc>('/documents/expiring', { days }) });
   return (
     <>
       <PageHeader title="Documents expiring" sub="Vehicle and driver documents that have expired or will expire soon. Expired documents block dispatch." />
@@ -30,7 +30,7 @@ export function DocsExpiring() {
         </label>
       </div>
       <QueryView query={query} empty={`Nothing expires in the next ${days} days.`}>
-        {(docs) => (
+        {({ items: docs }) => (
           <Table>
             <thead>
               <tr>
@@ -75,6 +75,7 @@ export function DocsExpiring() {
           </Table>
         )}
       </QueryView>
+      <ListCut cutAt={query.data?.cutAt} advice="These expire soonest; choose fewer days to shorten the list." />
     </>
   );
 }

@@ -271,6 +271,13 @@ describe('api client', () => {
     await expect(client.post('/auth/otp/request', { phone: '9876543210' })).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED', retryAfterSec: 42, message: 'Too many requests, try again in 42 seconds' });
   });
 
+  it('reads whether a list was cut at the API\'s limit from its header', async () => {
+    const cut = createApiClient({ fetch: (async () => json(200, [{ id: 'a' }], { 'X-List-Cut': '200' })) as unknown as typeof fetch, storage: null });
+    expect(await cut.list<{ id: string }>('/approvals')).toEqual({ items: [{ id: 'a' }], cutAt: 200 });
+    const whole = createApiClient({ fetch: (async () => json(200, [{ id: 'a' }])) as unknown as typeof fetch, storage: null });
+    expect(await whole.list<{ id: string }>('/approvals')).toEqual({ items: [{ id: 'a' }], cutAt: null });
+  });
+
   it('reports a network failure without throwing away the session', async () => {
     const storage = memoryStorage({ [REFRESH_TOKEN_KEY]: 'kept' });
     const client = createApiClient({ fetch: (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch, storage });

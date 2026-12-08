@@ -6,6 +6,7 @@ import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
 import { randomToken } from '../common/crypto';
 import { MAX_PAISE } from '../common/dto';
 import { DomainError, forbidden, notFound } from '../common/errors';
+import { capList, cutAt, markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { CheckResult, ComplianceContext, evaluateRules, gatePasses } from '../domain/compliance';
 import { ewayRequired, financialYear, seriesNumber } from '../domain/eway';
@@ -21,6 +22,8 @@ import { TripsService } from './trips';
 type Tx = Prisma.TransactionClient;
 
 /** A vehicle or driver is "busy" from assignment until the POD is handed over. */
+/** Free vehicles checked and listed for one order. */
+const ELIGIBLE_LIMIT = 200;
 const BUSY = [...ACTIVE_TRIP_STATUSES];
 const DRIVER_ONLY_CHECKS = new Set(['LICENCE_CLASS', 'HAZMAT_ENDORSEMENT']);
 
@@ -125,16 +128,17 @@ export class SourcingService {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw notFound('Order');
     const tripEnd = this.plannedEnd(order);
-    const [vehicles, rules] = await Promise.all([
+    const [found, rules] = await Promise.all([
       this.prisma.vehicle.findMany({
         where: { vehicleType: order.vehicleType, status: 'ACTIVE', trips: { none: busyIn(order.reportingAt, tripEnd) } },
         include: { documents: true, owner: { select: { id: true, name: true, phone: true, roles: true, status: true } } },
         // Stable order, least recently used first, so the same vehicles are not always offered work.
         orderBy: [{ updatedAt: 'asc' }, { regNo: 'asc' }],
-        take: 200,
+        take: ELIGIBLE_LIMIT + 1,
       }),
       this.prisma.complianceRule.findMany(),
     ]);
+    const vehicles = capList(found, ELIGIBLE_LIMIT);
     const vehicleRules = rules.filter((r) => !DRIVER_ONLY_CHECKS.has(r.check) && r.check !== 'SUBJECTS_ACTIVE' && (r.params as { subject?: string })?.subject !== 'DRIVER');
     const ownerIds = [...new Set(vehicles.map((v) => v.ownerId))];
     const drivers = await this.prisma.party.findMany({
@@ -145,7 +149,7 @@ export class SourcingService {
       },
       select: { id: true, name: true, phone: true, parentId: true },
     });
-    return vehicles.map((v) => {
+    const items = vehicles.map((v) => {
       const results = evaluateRules(vehicleRules, {
         vehicle: v, driver: { status: 'ACTIVE' }, vehicleDocs: v.documents, driverDocs: [],
         order: { weightKg: order.weightKg, isHazmat: order.isHazmat, isOdc: order.isOdc, pickupState: order.pickupState, dropState: order.dropState },
@@ -160,6 +164,8 @@ export class SourcingService {
         dispatchable: gatePasses(results),
       };
     });
+    // More free vehicles than the limit: the answer says it was cut (X-List-Cut), so the screen does not look complete.
+    return cutAt(vehicles) === null ? items : markCut(items, ELIGIBLE_LIMIT);
   }
 
   async check(orderId: string, dto: CheckDto) {

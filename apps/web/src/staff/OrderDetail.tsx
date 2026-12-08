@@ -12,7 +12,7 @@ import { OrderPayments } from './Payments';
 import { type HubSlot, slotLabel } from '../lib/slots';
 import type { CheckResult, EligibleVehicle, Offer, OrderDetail as OrderDetailData, TripBase } from '../lib/types';
 import {
-  Badge, Button, Card, ConfirmButton, Empty, ErrorBanner, Info, Notice, PageHeader, PartyPicker, QueryView, SelectField, Table, TextAreaField, TextField,
+  Badge, Button, Card, ConfirmButton, Empty, ErrorBanner, Info, ListCut, Notice, PageHeader, PartyPicker, QueryView, SelectField, Table, TextAreaField, TextField,
   errs, useAction, useForm, type PickedParty,
 } from '../ui';
 
@@ -206,7 +206,7 @@ function FindVehicles({ order }: { order: OrderDetailData }) {
   const [show, setShow] = useState(false);
   const query = useQuery({
     queryKey: ['eligible-vehicles', order.id],
-    queryFn: () => api.get<EligibleVehicle[]>(`/orders/${order.id}/eligible-vehicles`),
+    queryFn: () => api.list<EligibleVehicle>(`/orders/${order.id}/eligible-vehicles`),
     enabled: show,
   });
   return (
@@ -220,9 +220,10 @@ function FindVehicles({ order }: { order: OrderDetailData }) {
       }
     >
       {!show && <p className="muted">Lists free, active {order.vehicleType} vehicles with the compliance problems that would stop each one.</p>}
+      {show && <ListCut cutAt={query.data?.cutAt} advice="These are the ones used least recently." />}
       {show && (
         <QueryView query={query} empty={`No free, active ${order.vehicleType} vehicles. Onboard one, or send an offer to an agency below.`} loadingText="Checking vehicles…">
-          {(items) => (
+          {({ items }) => (
             <div className="vehicle-list">
               {[...items].sort((a, b) => Number(b.dispatchable) - Number(a.dispatchable)).map((item) => (
                 <VehicleCard key={item.vehicle.id} item={item} orderId={order.id} pricePaise={order.pricePaise ?? 0} />

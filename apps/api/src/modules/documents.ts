@@ -9,6 +9,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { AnyUser, AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
 import { DomainError, conflict, forbidden, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { LOGO_KEY } from './branding';
 import { RateLimit } from '../common/rate-limit';
@@ -27,6 +28,8 @@ class UploadQuery {
   @IsOptional() @IsUUID() tripId?: string;
 }
 
+/** Expiring documents listed at once. */
+const EXPIRING_LIMIT = 500;
 const MAX_UPLOAD = 8 * 1024 * 1024;
 
 /** Checks and stores an upload; the type comes from the file's own bytes. */
@@ -175,11 +178,13 @@ export class DocumentsController {
   @Get('expiring')
   async expiring(@Query() q: ExpiringQuery) {
     const until = new Date(Date.now() + q.days * 86_400_000);
-    return this.prisma.document.findMany({
+    // Soonest first; an answer cut at the limit says so (X-List-Cut).
+    const rows = await this.prisma.document.findMany({
       where: { expiresOn: { lte: until }, status: { not: 'REJECTED' } },
       include: { party: { select: { id: true, name: true, phone: true } }, vehicle: { select: { id: true, regNo: true } } },
-      orderBy: { expiresOn: 'asc' },
-      take: 500,
+      orderBy: [{ expiresOn: 'asc' }, { id: 'asc' }],
+      take: EXPIRING_LIMIT + 1,
     });
+    return capList(rows, EXPIRING_LIMIT);
   }
 }

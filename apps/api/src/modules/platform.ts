@@ -8,6 +8,7 @@ import { generateApiKey } from '../common/api-keys';
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles } from '../common/auth';
 import { PageQuery, paging } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
+import { capList, markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
@@ -21,6 +22,9 @@ import { NO_HUB, OrderFieldsDto, OrdersService, hubOrPickup } from './orders';
 import { SettingsService } from './settings';
 import { proofFileIds } from '../domain/safeguards';
 
+/** API clients listed at once, and status events returned for one order. */
+const CLIENT_LIST_LIMIT = 200;
+const EVENT_LIMIT = 500;
 /** A client may hold a few live keys at once so it can rotate without downtime. */
 const MAX_ACTIVE_KEYS_PER_CLIENT = 5;
 /** No slash: the reference is used as a path segment (GET /platform/orders/:ref). */
@@ -205,8 +209,9 @@ export class ApiClientsService {
     return this.prisma.apiClient.create({ data: { name: dto.name.trim(), customerId: dto.customerId, createdById: user.id }, select: this.select });
   }
 
-  list() {
-    return this.prisma.apiClient.findMany({ select: this.select, orderBy: { createdAt: 'desc' }, take: 200 });
+  /** The latest clients; an answer cut at the limit says so (X-List-Cut). */
+  async list() {
+    return capList(await this.prisma.apiClient.findMany({ select: this.select, orderBy: { createdAt: 'desc' }, take: CLIENT_LIST_LIMIT + 1 }), CLIENT_LIST_LIMIT);
   }
 
   async update(id: string, dto: UpdateApiClientDto) {
@@ -319,19 +324,22 @@ export class PlatformOrdersService {
   async events(client: ApiClientPrincipal, externalRef: string): Promise<{ items: PlatformEvent[] }> {
     const row = await this.findRow(client.clientId, externalRef);
     if (!row) throw notFound('Order');
-    const tripEvents = await this.prisma.tripEvent.findMany({
+    const found = await this.prisma.tripEvent.findMany({
       where: { type: 'STATE_CHANGE', trip: { orderId: row.id } },
       select: { createdAt: true, toStatus: true, trip: { select: { tripNo: true, returnToSender: true } } },
       orderBy: { createdAt: 'asc' },
-      take: 500,
+      take: EVENT_LIMIT + 1,
     });
+    const cut = found.length > EVENT_LIMIT;
+    const tripEvents = found.slice(0, EVENT_LIMIT);
     const items: PlatformEvent[] = [
       { at: row.createdAt, kind: 'ORDER_CREATED', milestone: 'created', tripNo: null, tripStatus: null },
       ...tripEvents.map((e): PlatformEvent => ({ at: e.createdAt, kind: 'TRIP_STATUS', milestone: milestoneFor(e.toStatus, e.trip.returnToSender), tripNo: e.trip.tripNo, tripStatus: e.toStatus })),
     ];
     // An order is cancelled only while no trip runs, so its last update is the cancellation.
     if (row.status === 'CANCELLED') items.push({ at: row.updatedAt, kind: 'ORDER_CANCELLED', milestone: 'cancelled', tripNo: null, tripStatus: null });
-    return { items };
+    // A history longer than the limit keeps its oldest events and says it was cut (X-List-Cut).
+    return cut ? markCut({ items }, EVENT_LIMIT) : { items };
   }
 
   /** Proof of delivery for the order's latest trip that has one. Remarks and staff notes stay internal. */

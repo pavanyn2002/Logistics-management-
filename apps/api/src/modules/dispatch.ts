@@ -5,6 +5,7 @@ import { Dispatch, DispatchStatus, DriverOffer, Order, Prisma, Role, ServiceType
 import { IsEnum, IsOptional } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { RealtimeService } from '../common/realtime.service';
@@ -31,6 +32,8 @@ const SAME_CITY: ServiceType[] = ['CITY_ON_DEMAND', 'CITY_SCHEDULED'];
 /** Drivers checked against the order's rules in one pass; the rest wait for the next pass. */
 const MAX_CHECKS = 60;
 const TICK_BATCH = 100;
+/** Searches shown on the dispatch board at once. */
+const BOARD_LIMIT = 200;
 const TICK_MS = 2000;
 
 
@@ -423,13 +426,15 @@ export class DispatchService {
 
   // ---------- staff ----------
 
+  /** The latest searches; an answer cut at the limit says so (X-List-Cut). */
   async list(q: DispatchQuery) {
-    return this.prisma.dispatch.findMany({
+    const rows = await this.prisma.dispatch.findMany({
       where: q.status ? { status: q.status } : {},
       include: { order: { select: { id: true, orderNo: true, serviceType: true, vehicleType: true, pickupAddress: true, reportingAt: true, status: true } } },
       orderBy: { createdAt: 'desc' },
-      take: 200,
+      take: BOARD_LIMIT + 1,
     });
+    return capList(rows, BOARD_LIMIT);
   }
 
   async forOrder(orderId: string) {

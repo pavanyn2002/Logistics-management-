@@ -103,6 +103,16 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="state state-empty">{children}</div>;
 }
 
+/** Under a list the API cut at its limit: says so, and how to reach the rest, instead of looking complete. */
+export function ListCut({ cutAt, advice = 'Narrow the filter to find the rest.' }: { cutAt: number | null | undefined; advice?: string }) {
+  if (!cutAt) return null;
+  return (
+    <p className="hint" role="status" data-testid="list-cut">
+      Showing the first {cutAt.toLocaleString('en-IN')}; there are more. {advice}
+    </p>
+  );
+}
+
 function defaultIsEmpty(data: unknown): boolean {
   if (Array.isArray(data)) return data.length === 0;
   if (data && typeof data === 'object' && 'items' in data && Array.isArray((data as Page<unknown>).items)) return (data as Page<unknown>).items.length === 0;

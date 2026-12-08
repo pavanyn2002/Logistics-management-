@@ -2,6 +2,7 @@ import { loadConfig } from '../config';
 import { Prisma } from '@prisma/client';
 import { redact } from './audit.interceptor';
 import { conflict, statusOf } from './errors';
+import { capList, cutAt, markCut } from './list-cut';
 import { keepStoredCredentials, maskCredentials } from './mask';
 import { decryptField, encryptField, hashPassword, randomOtp, safeEqual, verifyPassword } from './crypto';
 import { plainToInstance } from 'class-transformer';
@@ -114,6 +115,28 @@ describe('the status an error is answered and audited with', () => {
     expect(statusOf(Object.assign(new Error('too large'), { status: 413 }))).toBe(413);
     expect(statusOf(new Error('boom'))).toBe(500);
     expect(statusOf(undefined)).toBe(500);
+  });
+});
+
+describe('a list read up to a limit', () => {
+  it('is whole when the extra row was not there', () => {
+    const rows = [1, 2, 3];
+    expect(capList(rows, 3)).toBe(rows);
+    expect(cutAt(capList(rows, 3))).toBeNull();
+    expect(cutAt(capList([], 3))).toBeNull();
+  });
+  it('keeps the first rows and is marked with the limit when there were more', () => {
+    const kept = capList([1, 2, 3, 4], 3);
+    expect(kept).toEqual([1, 2, 3]);
+    expect(cutAt(kept)).toBe(3);
+    // The mark is not part of the answer's JSON.
+    expect(JSON.stringify(kept)).toBe('[1,2,3]');
+  });
+  it('marks an answer that is not an array, and nothing else', () => {
+    expect(cutAt(markCut({ items: [] }, 500))).toBe(500);
+    expect(cutAt({ items: [] })).toBeNull();
+    expect(cutAt(null)).toBeNull();
+    expect(cutAt('text')).toBeNull();
   });
 });
 

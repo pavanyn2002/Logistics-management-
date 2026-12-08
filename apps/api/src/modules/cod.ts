@@ -6,6 +6,7 @@ import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLen
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles, isStaff } from '../common/auth';
 import { MAX_PAISE } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AT_THE_DROP, DOOR_MODES, type DoorMode, allocate, cashUp, nettingOn, pickNetting, remittanceCsv } from '../domain/cod';
@@ -67,6 +68,9 @@ class CodNettingDto {
 /** A statement with hundreds of lines and invoices is still made or paid in one transaction. */
 const STATEMENT_TIMEOUT_MS = 30_000;
 /** How many open invoices a statement looks at to take off (oldest first). */
+/** Rows shown at once on the COD screen: UPI payments to check, and statements. */
+const UPI_LIST_LIMIT = 500;
+const REMITTANCE_LIST_LIMIT = 200;
 const NETTING_READ = 500;
 
 class PayRemittanceDto {
@@ -341,12 +345,13 @@ export class CodService {
   // ---- UPI taken at the door, checked against the bank statement ----
 
   /** UPI payments taken at drops and not yet found on the bank statement, oldest first. */
-  upiToConfirm() {
-    return this.prisma.codCollection.findMany({
+  async upiToConfirm() {
+    const rows = await this.prisma.codCollection.findMany({
       where: { mode: PaymentMode.UPI, upiConfirmedAt: null, remittanceId: null },
       select: { id: true, amountPaise: true, reference: true, collectedAt: true, order: { select: { orderNo: true } }, trip: { select: { tripNo: true } }, customerId: true, driverId: true },
-      orderBy: { collectedAt: 'asc' }, take: 500,
+      orderBy: [{ collectedAt: 'asc' }, { id: 'asc' }], take: UPI_LIST_LIMIT + 1,
     });
+    return capList(rows, UPI_LIST_LIMIT);
   }
 
   async confirmUpi(id: string, user: AuthUser) {
@@ -426,11 +431,13 @@ export class CodService {
     });
   }
 
-  list(q: RemittanceQuery, customerId?: string) {
-    return this.prisma.codRemittance.findMany({
+  /** The latest statements; an answer cut at the limit says so (X-List-Cut). */
+  async list(q: RemittanceQuery, customerId?: string) {
+    const rows = await this.prisma.codRemittance.findMany({
       where: { customerId: customerId ?? q.customerId, status: q.status },
-      select: REMITTANCE_SELECT, orderBy: { createdAt: 'desc' }, take: 200,
+      select: REMITTANCE_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: REMITTANCE_LIST_LIMIT + 1,
     });
+    return capList(rows, REMITTANCE_LIST_LIMIT);
   }
 
   /** A statement with its lines; `customerId` scopes it to one merchant (the platform's view). */
