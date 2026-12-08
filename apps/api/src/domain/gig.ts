@@ -98,7 +98,7 @@ export interface ExplainerFacts {
   earnings: { vehicleType: string; kind: 'SHARE' | 'FIXED_PLUS_KM'; shareBps: number | null; fixedPaise: number | null; perKmPaise: number | null }[];
 }
 
-const rs = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const rs = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const pct = (bps: number) => `${(bps / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
 
 function earningText(e: ExplainerFacts['earnings'][number], lang: Language): string {

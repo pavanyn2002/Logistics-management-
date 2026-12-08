@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { OfferStatus, Order, Prisma, Role } from '@prisma/client';
 import { IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
@@ -216,7 +217,7 @@ export class SourcingService {
         // A driver holding too much of the operator's cash takes no more cash orders until they deposit (PRD PAY-1).
         const held = await driverCashHeld(db, dto.driverId);
         const limit = settings.cash.driverCashLimitPaise;
-        if (held >= limit) throw new DomainError('CASH_LIMIT', `This driver holds ${held} paise in cash, at or over the limit of ${limit}; take a deposit before giving them a cash order`);
+        if (held >= limit) throw new DomainError('CASH_LIMIT', `This driver holds ${rupeesText(held)} in cash, at or over the limit of ${rupeesText(limit)}; take a deposit before giving them a cash order`);
       }
 
       const results = await this.evaluate(db, order, dto.vehicleId, dto.driverId, plannedEndAt);

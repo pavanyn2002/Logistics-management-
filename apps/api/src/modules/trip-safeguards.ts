@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { Order, Prisma, Role, ServiceType, Trip, TripStatus } from '@prisma/client';
 import { IsIn, IsLatitude, IsLongitude, IsOptional, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
 import { AnyUser, AuthUser, CurrentUser, Public, Roles, isStaff } from '../common/auth';
@@ -73,7 +74,7 @@ class AcceptDropChangeDto {
 const SAME_CITY: ServiceType[] = [ServiceType.CITY_ON_DEMAND, ServiceType.CITY_SCHEDULED];
 /** A drop can change until the vehicle reaches the old one. */
 const DROP_CHANGEABLE: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'];
-const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const rupees = rupeesText;
 
 interface NewDrop {
   dropName: string;

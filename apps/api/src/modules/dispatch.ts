@@ -1,4 +1,5 @@
 import { Controller, Get, HttpCode, Injectable, Logger, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { Interval } from '@nestjs/schedule';
 import { Dispatch, DispatchStatus, DriverOffer, Order, Prisma, Role, ServiceType } from '@prisma/client';
 import { IsEnum, IsOptional } from 'class-validator';
@@ -89,7 +90,7 @@ export class DispatchService {
   private async pushOffer(o: OfferNews) {
     const offer = await this.prisma.driverOffer.findUnique({ where: { id: o.id }, include: { order: { select: { pickupCity: true, dropCity: true } } } });
     if (!offer) return;
-    const earning = `Rs ${(offer.earningPaise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+    const earning = rupeesText(offer.earningPaise);
     const users = await this.push.loginsOf(o.driverId, [Role.DRIVER, Role.SUPPLIER]);
     this.push.later(users, 'NEW_OFFER', { from: offer.order.pickupCity, to: offer.order.dropCity, earning }, '/driver');
   }

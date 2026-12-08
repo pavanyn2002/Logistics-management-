@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Logger, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { Cron, Interval } from '@nestjs/schedule';
 import { Payment, PaymentGateway, Prisma, Refund, Role } from '@prisma/client';
 import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
@@ -273,7 +274,7 @@ export class PaymentsService {
     if (payment.status === 'PAID') return;
     await lockOrder(tx, payment.orderId);
     if (n.amountPaise !== payment.amountPaise) {
-      await this.alert(tx, 'PAYMENT_AMOUNT_MISMATCH', payment.orderId, payment.id, `The aggregator reported ${n.amountPaise} paise paid against a payment of ${payment.amountPaise}; check it in the aggregator's dashboard.`);
+      await this.alert(tx, 'PAYMENT_AMOUNT_MISMATCH', payment.orderId, payment.id, `The aggregator reported ${rupeesText(n.amountPaise)} paid against a payment of ${rupeesText(payment.amountPaise)}; check it in the aggregator's dashboard.`);
       return;
     }
     // Two notices of the same payment (a webhook and a reconciliation, or two events for one payment) can both get
@@ -349,7 +350,7 @@ export class PaymentsService {
     const left = refundDue(payment.amountPaise, refundedSoFar(payment.refunds));
     const amount = amountPaise ?? left;
     if (amount <= 0) return null;
-    if (amount > left) throw new DomainError('REFUND_TOO_LARGE', `At most ${left} paise is left to refund on this payment`, 422, { leftPaise: left });
+    if (amount > left) throw new DomainError('REFUND_TOO_LARGE', `At most ${rupeesText(left)} is left to refund on this payment`, 422, { leftPaise: left });
     return tx.refund.create({ data: { paymentId, amountPaise: amount, reason, createdById: userId ?? 'system' } });
   }
 
@@ -392,7 +393,7 @@ export class PaymentsService {
   private async refundFailed(tx: Tx, refund: Refund, orderId: string, reason: string) {
     const done = await tx.refund.updateMany({ where: { id: refund.id, status: 'PENDING' }, data: { status: 'FAILED', error: reason.slice(0, 300) } });
     if (!done.count) return;
-    await this.alert(tx, 'REFUND_FAILED', orderId, refund.id, `A refund of ${refund.amountPaise} paise could not be made (${reason.slice(0, 120)}); refund it again from the order.`);
+    await this.alert(tx, 'REFUND_FAILED', orderId, refund.id, `A refund of ${rupeesText(refund.amountPaise)} could not be made (${reason.slice(0, 120)}); refund it again from the order.`);
   }
 
   /**
@@ -407,7 +408,7 @@ export class PaymentsService {
     await this.sendRefunds(due.map((r) => r.id));
     const stale = await this.prisma.refund.findMany({ where: { status: 'PENDING', providerRefundId: null, createdAt: { lte: new Date(now.getTime() - RESEND_REFUND_FOR_MS) } }, include: { payment: { select: { orderId: true } } }, take: 50 });
     for (const r of stale) {
-      await this.alert(this.prisma, 'REFUND_UNCONFIRMED', r.payment.orderId, r.id, `A refund of ${r.amountPaise} paise was never confirmed by the aggregator; check it in the aggregator's dashboard before refunding again.`);
+      await this.alert(this.prisma, 'REFUND_UNCONFIRMED', r.payment.orderId, r.id, `A refund of ${rupeesText(r.amountPaise)} was never confirmed by the aggregator; check it in the aggregator's dashboard before refunding again.`);
     }
     return due.length;
   }

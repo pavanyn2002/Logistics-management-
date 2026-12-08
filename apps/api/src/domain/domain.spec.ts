@@ -1,6 +1,6 @@
 import { CHECKS, ComplianceContext, DEFAULT_RULES, DocLite, evaluateRules, gatePasses } from './compliance';
 import { ewayRequired, ewayValidUntil, ewayValidityDays, financialYear, haversineKm, indiaMonthStart, seriesNumber } from './eway';
-import { applyBps, computeGst, computeSettlement, computeTds, lanePricePaise } from './money';
+import { applyBps, computeGst, computeSettlement, computeTds, lanePricePaise, rupeesText } from './money';
 import { TRIP_TRANSITIONS, actorFor, canTransition, detentionSummary, nextStatuses } from './trip-state';
 
 const day = 86_400_000;
@@ -168,6 +168,16 @@ describe('trip state machine', () => {
 });
 
 describe('money', () => {
+  it('writes an amount for a person in rupees, with the paise in full when there are any', () => {
+    expect(rupeesText(125000)).toBe('Rs 1,250');
+    expect(rupeesText(125050)).toBe('Rs 1,250.50');
+    expect(rupeesText(1250)).toBe('Rs 12.50');
+    expect(rupeesText(5)).toBe('Rs 0.05');
+    expect(rupeesText(12_500_000_00)).toBe('Rs 1,25,00,000');
+    expect(rupeesText(-9950)).toBe('-Rs 99.50');
+    expect(rupeesText(0)).toBe('Rs 0');
+  });
+
   const rates = { individualBps: 100, otherBps: 200, noPanBps: 2000 };
   const tds = (over = {}) => ({ category: 'INDIVIDUAL_HUF' as const, exempt: false, declarationValidUntil: null, hasPan: true, rates, asOf: now, ...over });
 

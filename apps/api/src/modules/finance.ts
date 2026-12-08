@@ -9,7 +9,7 @@ import { PrismaService } from '../common/prisma.service';
 import { financialYear, financialYearBounds, seriesNumber } from '../domain/eway';
 import { deductionNeedsNote } from '../domain/gig';
 import { transportInvoiceDue } from '../domain/fleet';
-import { TdsReason, computeSettlement } from '../domain/money';
+import { TdsReason, computeSettlement, rupeesText } from '../domain/money';
 import { refundDue, refundedSoFar } from '../domain/payments';
 import type { AppSettings } from '../domain/settings';
 import { invoiceTaxFor } from '../domain/tax';
@@ -148,7 +148,7 @@ export class FinanceService {
       const paid = await tx.advance.aggregate({ where: { tripId }, _sum: { amountPaise: true } });
       const already = paid._sum.amountPaise ?? 0;
       if (already + dto.amountPaise > trip.hirePricePaise) {
-        throw new DomainError('ADVANCE_EXCEEDS_HIRE', `Advances would total more than the hire price. Remaining headroom: ${trip.hirePricePaise - already} paise`);
+        throw new DomainError('ADVANCE_EXCEEDS_HIRE', `Advances would total more than the hire price. Remaining headroom: ${rupeesText(trip.hirePricePaise - already)}`);
       }
       if (dto.mode === 'CASH') {
         const now = Date.now();
@@ -156,7 +156,7 @@ export class FinanceService {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'cash:' + trip.supplierId}))`;
         const cash = await tx.advance.aggregate({ where: { payeeId: trip.supplierId, mode: 'CASH', paidAt: { gte: dayStart } }, _sum: { amountPaise: true } });
         if ((cash._sum.amountPaise ?? 0) + dto.amountPaise > settings.cash.dailyCapPaise) {
-          throw new DomainError('CASH_CAP', `Cash paid to this supplier today would exceed the daily cap of ${settings.cash.dailyCapPaise} paise. Pay by bank or UPI.`);
+          throw new DomainError('CASH_CAP', `Cash paid to this supplier today would exceed the daily cap of ${rupeesText(settings.cash.dailyCapPaise)}. Pay by bank or UPI.`);
         }
       }
       const advance = await tx.advance.create({ data: { tripId, payeeId: trip.supplierId, amountPaise: dto.amountPaise, mode: dto.mode, reference: dto.reference, createdById: user.id } });
@@ -362,7 +362,7 @@ export class FinanceService {
       if (online > 0 && received > gst.totalPaise) {
         // Paid online more than the invoice (the price was lowered after paying): the rest is the customer's.
         await tx.alert.createMany({
-          data: [{ type: 'ORDER_OVERPAID', severity: 'HIGH', subjectType: 'ORDER', subjectId: trip.orderId, dedupeKey: `ORDER_OVERPAID:${trip.orderId}`, message: `Paid ${received - gst.totalPaise} paise more than invoice ${invoiceNo}; refund the difference from the order's online payment.` }],
+          data: [{ type: 'ORDER_OVERPAID', severity: 'HIGH', subjectType: 'ORDER', subjectId: trip.orderId, dedupeKey: `ORDER_OVERPAID:${trip.orderId}`, message: `Paid ${rupeesText(received - gst.totalPaise)} more than invoice ${invoiceNo}; refund the difference from the order's online payment.` }],
           skipDuplicates: true,
         });
       }

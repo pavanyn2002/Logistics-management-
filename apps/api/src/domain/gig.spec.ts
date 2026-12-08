@@ -112,7 +112,7 @@ describe('gig-worker duties (L24)', () => {
       expect(text.DISPATCH).toContain('30 seconds');
       expect(text.DISPATCH).toContain('more cash than the deposit limit');
       expect(text.EARNINGS).toContain('TATA_ACE: 80% of the fare');
-      expect(text.EARNINGS).toContain('EICHER: ₹450 a trip plus ₹22.5 a km');
+      expect(text.EARNINGS).toContain('EICHER: ₹450 a trip plus ₹22.50 a km');
       expect(text.PAYOUTS).toContain('within 3 days');
     });
 

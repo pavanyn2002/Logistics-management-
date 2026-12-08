@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { CodNetting, PaymentMode, Prisma, RemittanceStatus, Role } from '@prisma/client';
 import type { Response } from 'express';
 import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -130,7 +131,7 @@ export class CodService {
         throw new DomainError('ALREADY_COLLECTED', 'The payment for these goods is already recorded', 409);
       }
       if (dto.amountPaise !== trip.order.codPaise) {
-        throw new DomainError('COD_AMOUNT_MISMATCH', `Collect exactly ${trip.order.codPaise} paise for these goods; a part payment is not taken`, 422, { codPaise: trip.order.codPaise });
+        throw new DomainError('COD_AMOUNT_MISMATCH', `Collect exactly ${rupeesText(trip.order.codPaise)} for these goods; a part payment is not taken`, 422, { codPaise: trip.order.codPaise });
       }
       if (dto.mode === 'UPI' && !dto.reference) throw new DomainError('REFERENCE_REQUIRED', 'Enter the UPI reference shown on the receiver\'s app', 400);
       const cash = dto.mode === 'CASH';
@@ -251,7 +252,7 @@ export class CodService {
         const done = line.kind === 'COD' ? await tx.codCollection.updateMany({ where, data }) : await tx.cashCollection.updateMany({ where, data });
         if (done.count !== 1) throw new DomainError('CASH_CHANGED', 'The driver\'s cash changed while it was counted: count again', 409);
       }
-      await this.finance.post(tx, null, `Cash-up of route ${route.routeNo}${counted.shortPaise ? ` (short ${counted.shortPaise} paise, left with the driver)` : ''}`, [
+      await this.finance.post(tx, null, `Cash-up of route ${route.routeNo}${counted.shortPaise ? ` (short ${rupeesText(counted.shortPaise)}, left with the driver)` : ''}`, [
         { account: 'CASH', debit: dto.countedPaise },
         { account: 'DRIVER_CASH', partyId: driverId, credit: dto.countedPaise },
       ]);

@@ -182,3 +182,15 @@ export function perUnitPaise(total: number, units: number): number {
   if (!Number.isInteger(total) || !Number.isInteger(units) || units < 1) throw new RangeError(`Cannot share ${total} over ${units}`);
   return Math.round(total / units);
 }
+
+/**
+ * Paise as rupees in a message to a person: "Rs 1,25,000", or "Rs 1,250.50" with the paise in full when there are any
+ * (Indian grouping, whole-number arithmetic). People never read an amount in paise.
+ */
+export function rupeesText(paise: number): string {
+  const abs = Math.abs(Math.round(paise));
+  const whole = String(Math.floor(abs / 100));
+  const grouped = whole.length <= 3 ? whole : `${whole.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${whole.slice(-3)}`;
+  const rest = abs % 100;
+  return `${paise < 0 ? '-' : ''}Rs ${grouped}${rest ? `.${String(rest).padStart(2, '0')}` : ''}`;
+}
