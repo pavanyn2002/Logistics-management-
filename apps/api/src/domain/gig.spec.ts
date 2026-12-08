@@ -1,6 +1,6 @@
 import {
   DEACTIVATION_GROUNDS, EXPLAINER_VERSION, automatedDecisions, csvCell,
-  deactivationEffectiveAt, deductionLine, deductionNeedsNote, payoutLate, termsEffectiveProblem, termsInForce,
+  deactivationEffectiveAt, deductionLine, deductionNeedsNote, noticeDay, payoutLate, termsEffectiveProblem, termsInForce,
 } from './gig';
 import { DEFAULT_SETTINGS, settingValueProblem } from './settings';
 
@@ -48,6 +48,14 @@ describe('gig-worker duties (L24)', () => {
       expect(deactivationEffectiveAt('FRAUD', notice, DEACTIVATION_NOTICE_DAYS)).toEqual(new Date(notice.getTime() + DEACTIVATION_NOTICE_DAYS * DAY));
       const immediate = Object.entries(DEACTIVATION_GROUNDS).filter(([, g]) => g.immediate).map(([k]) => k);
       expect(immediate).toEqual(['HARM_TO_PEOPLE']);
+    });
+
+    it('names the India day in a notice, not the UTC one', () => {
+      // Terms that start at midnight India time on 25 December are 18:30 UTC on the 24th.
+      expect(noticeDay(at('2026-12-24T18:30:00Z'))).toBe('2026-12-25');
+      // A notice given at 02:00 India time takes effect on that India day, some days on.
+      expect(noticeDay(deactivationEffectiveAt('FRAUD', at('2026-12-01T20:30:00Z'), 14))).toBe('2026-12-16');
+      expect(noticeDay(at('2026-12-01T10:00:00Z'))).toBe('2026-12-01');
     });
 
     it('never gives less notice than the law, but more if the install chooses', () => {

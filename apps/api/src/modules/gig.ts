@@ -11,7 +11,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import {
   DEACTIVATION_GROUNDS, DEACTIVATION_GROUND_CODES, DeactivationGround, automatedDecisions, csvCell, deactivationEffectiveAt, deductionLine,
-  payoutLate, termsEffectiveProblem, termsInForce,
+  noticeDay, payoutLate, termsEffectiveProblem, termsInForce,
 } from '../domain/gig';
 import { LANGUAGES, Language, isLanguage } from '../domain/languages';
 import { Notifier } from './notify';
@@ -117,7 +117,7 @@ export class GigService {
     });
     // Every active driver is told now, so the notice runs from today.
     const drivers = await this.prisma.user.findMany({ where: { role: { in: PARTNER }, active: true }, select: { id: true } });
-    this.push.later(drivers.map((d) => d.id), 'TERMS_CHANGED', { version: terms.version, date: effectiveFrom.toISOString().slice(0, 10) }, '/driver');
+    this.push.later(drivers.map((d) => d.id), 'TERMS_CHANGED', { version: terms.version, date: noticeDay(effectiveFrom) }, '/driver');
     return terms;
   }
 
@@ -206,7 +206,7 @@ export class GigService {
       });
     });
     if (immediate) await this.syncStatus(partyId);
-    await this.tell(partyId, 'DEACTIVATION_NOTICE', { date: d.effectiveAt.toISOString().slice(0, 10), contact: gig.supportPhone });
+    await this.tell(partyId, 'DEACTIVATION_NOTICE', { date: noticeDay(d.effectiveAt), contact: gig.supportPhone });
     return d;
   }
 
