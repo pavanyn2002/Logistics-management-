@@ -258,7 +258,7 @@ export function TicketPage() {
                 {t.reopenedCount > 0 && <Info label="Reopened">{`${t.reopenedCount} time${t.reopenedCount === 1 ? '' : 's'}`}</Info>}
                 {t.resolution && <Info label="Resolution">{t.resolution}</Info>}
               </Card>
-              {t.claim && <ClaimCard ticket={t} claim={t.claim} decide={actions.decide} settle={actions.settle} />}
+              {t.claim && <ClaimCard ticket={t} claim={t.claim} decide={actions.decide} settle={actions.settle} settleBlocked={actions.settleBlocked} />}
             </div>
             <Card title="Conversation">
               <ul className="thread" data-testid="ticket-thread">
@@ -343,7 +343,7 @@ function ReplyForm({ ticketId, status }: { ticketId: string; status: StaffTicket
   );
 }
 
-function ClaimCard({ ticket, claim, decide, settle }: { ticket: StaffTicket; claim: StaffClaim; decide: boolean; settle: boolean }) {
+function ClaimCard({ ticket, claim, decide, settle, settleBlocked }: { ticket: StaffTicket; claim: StaffClaim; decide: boolean; settle: boolean; settleBlocked: string | null }) {
   const certificate = useAction(() => api.get<unknown>(`/tickets/${ticket.id}/claim/certificate`), {
     invalidate: false,
     errorToast: true,
@@ -365,6 +365,7 @@ function ClaimCard({ ticket, claim, decide, settle }: { ticket: StaffTicket; cla
           {!!claim.recoveredPaise && ` · ${formatPaise(claim.recoveredPaise)} taken back from the supplier`}
         </Info>
       )}
+      {settleBlocked && <p className="muted">{settleBlocked}</p>}
       <div className="row-actions">
         {decide && <DecideButton ticketId={ticket.id} claim={claim} />}
         {settle && <SettleButton ticketId={ticket.id} approvedPaise={claim.approvedPaise ?? 0} />}

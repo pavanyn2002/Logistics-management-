@@ -241,7 +241,8 @@ export class HelpdeskService {
     const claim = t.claim && {
       status: t.claim.status, claimedPaise: t.claim.claimedPaise, capPaise: t.claim.capPaise, declaredValueRupees: t.claim.declaredValueRupees, carrierRisk: t.claim.carrierRisk,
       approvedPaise: t.claim.approvedPaise, decisionNote: t.claim.decisionNote, decidedAt: t.claim.decidedAt, settledAt: t.claim.settledAt, paidMode: t.claim.paidMode,
-      ...(staff ? { recoveredPaise: t.claim.recoveredPaise, paidReference: t.claim.paidReference } : {}),
+      // Who decided it: the desk does not offer paying to that person (maker-checker, refused in `settleClaim` too).
+      ...(staff ? { recoveredPaise: t.claim.recoveredPaise, paidReference: t.claim.paidReference, decidedById: t.claim.decidedById } : {}),
     };
     return {
       id: t.id, ticketNo: t.ticketNo, category: t.category, channel: t.channel, subject: t.subject, status: t.status, order: t.order,

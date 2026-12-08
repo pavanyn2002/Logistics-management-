@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decideBody, replyBody, settleBody, staffTicketBody, ticketActions } from './helpdesk';
 
-const ticket = (over: object = {}) => ({ status: 'OPEN' as const, assignedToId: null as string | null, claim: null as { status: 'SUBMITTED' | 'APPROVED' | 'PART_APPROVED' | 'REJECTED' | 'SETTLED' } | null, ...over });
+const ticket = (over: object = {}) => ({ status: 'OPEN' as const, assignedToId: null as string | null, claim: null as { status: 'SUBMITTED' | 'APPROVED' | 'PART_APPROVED' | 'REJECTED' | 'SETTLED'; decidedById?: string | null } | null, ...over });
 
 describe('ticketActions', () => {
   it('offers acknowledging only an open ticket, and nothing but viewing on a closed one', () => {
@@ -23,6 +23,15 @@ describe('ticketActions', () => {
     expect(ticketActions(ticket({ claim: { status: 'PART_APPROVED' } }), 'FINANCE', 'u1')).toMatchObject({ decide: false, settle: true, resolve: true });
     expect(ticketActions(ticket({ claim: { status: 'APPROVED' } }), 'OPS', 'u1').settle).toBe(false);
     expect(ticketActions(ticket({ claim: { status: 'SETTLED' } }), 'ADMIN', 'u1')).toMatchObject({ decide: false, settle: false });
+  });
+
+  it('does not offer paying a claim to the person who approved it', () => {
+    const approved = (decidedById: string | null) => ticket({ claim: { status: 'APPROVED', decidedById } });
+    expect(ticketActions(approved('u1'), 'FINANCE', 'u1')).toMatchObject({ settle: false, settleBlocked: expect.stringMatching(/someone else/) });
+    expect(ticketActions(approved('u2'), 'FINANCE', 'u1')).toMatchObject({ settle: true, settleBlocked: null });
+    // An older answer without the decider still offers it; the API refuses the approver.
+    expect(ticketActions(ticket({ claim: { status: 'PART_APPROVED' } }), 'ADMIN', 'u1')).toMatchObject({ settle: true, settleBlocked: null });
+    expect(ticketActions(approved('u1'), 'OPS', 'u1')).toMatchObject({ settle: false, settleBlocked: null });
   });
 
   it('offers nothing to a role outside the desk', () => {

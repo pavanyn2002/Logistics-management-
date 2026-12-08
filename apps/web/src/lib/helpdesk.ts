@@ -74,6 +74,8 @@ export interface StaffClaim {
   paidMode: string | null;
   recoveredPaise?: number;
   paidReference?: string | null;
+  /** The staff login that decided the claim; someone else pays it. */
+  decidedById?: string | null;
 }
 
 export interface StaffTicket {
@@ -112,14 +114,19 @@ export interface TicketActions {
   resolveBlocked: string | null;
   decide: boolean;
   settle: boolean;
+  /** Why paying is not offered to this person, when that is the only thing in the way. */
+  settleBlocked: string | null;
 }
 
 /** What the signed-in staff member can do with a ticket now; mirrors the API's checks in `helpdesk.ts`. */
-export function ticketActions(t: Pick<StaffTicket, 'status' | 'assignedToId'> & { claim: Pick<StaffClaim, 'status'> | null }, role: Role, userId: string): TicketActions {
+export function ticketActions(t: Pick<StaffTicket, 'status' | 'assignedToId'> & { claim: Pick<StaffClaim, 'status' | 'decidedById'> | null }, role: Role, userId: string): TicketActions {
   const desk = DESK.includes(role);
   const live = t.status === 'OPEN' || t.status === 'ACKNOWLEDGED';
   const undecided = t.claim?.status === 'SUBMITTED';
   const decider = CLAIM_DECIDERS.includes(role);
+  const payable = decider && (t.claim?.status === 'APPROVED' || t.claim?.status === 'PART_APPROVED');
+  // The API refuses the approver's own payment (maker-checker), so it is not offered to them.
+  const ownDecision = !!t.claim?.decidedById && t.claim.decidedById === userId;
   return {
     acknowledge: desk && t.status === 'OPEN',
     reply: desk && t.status !== 'CLOSED',
@@ -127,7 +134,8 @@ export function ticketActions(t: Pick<StaffTicket, 'status' | 'assignedToId'> & 
     resolve: desk && live && !undecided,
     resolveBlocked: desk && live && undecided ? 'Decide the claim before resolving the ticket.' : null,
     decide: decider && undecided,
-    settle: decider && (t.claim?.status === 'APPROVED' || t.claim?.status === 'PART_APPROVED'),
+    settle: payable && !ownDecision,
+    settleBlocked: payable && ownDecision ? 'You approved this claim, so someone else must pay it.' : null,
   };
 }
 
