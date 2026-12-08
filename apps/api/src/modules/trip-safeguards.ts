@@ -115,6 +115,12 @@ export class TripSafeguardsService {
     const actor = actorFor(user.role);
     const trip = await this.trips.load(id, user);
     const staff = actor === 'OPS';
+    // The same report sent again (the phone lost the answer and the driver tapped once more) is taken as made: the
+    // trip is already where the report put it, by this person, for this reason.
+    if (!staff && trip.status === (dto.action === 'RETURN' ? 'RETURNING' : 'HELD') && trip.failReason === (dto.reason ?? 'RECEIVER_ABSENT')) {
+      const last = await this.prisma.tripEvent.findFirst({ where: { tripId: id, type: 'DELIVERY_FAILED' }, orderBy: { createdAt: 'desc' }, select: { actorId: true } });
+      if (last?.actorId === user.id) return { trip, returnCharge: null };
+    }
     if (!staff && trip.status !== 'AT_DROP') throw new DomainError('NOT_AT_DROP', 'A failed delivery is reported at the drop', 409);
     if (staff && trip.status !== 'AT_DROP' && !(trip.status === 'HELD' && dto.action === 'RETURN')) {
       throw new DomainError('NOT_AT_DROP', 'A failed delivery is reported at the drop; held goods can then be returned', 409);

@@ -73,6 +73,9 @@ describe('the receiver\'s day', () => {
   const missDrop = async (D: ReturnType<Ctx['api']>, tripId: string) => {
     await drive(D, tripId, ['AT_PICKUP', 'LOADED', 'IN_TRANSIT', 'AT_DROP']);
     await D.post(`/trips/${tripId}/delivery-failed`, { action: 'HOLD', reason: 'RECEIVER_ABSENT' }).expect(201);
+    // The same report sent again after a lost answer is taken as made, not refused as "not at the drop".
+    expect((await D.post(`/trips/${tripId}/delivery-failed`, { action: 'HOLD', reason: 'RECEIVER_ABSENT' }).expect(201)).body).toMatchObject({ trip: { status: 'HELD' }, returnCharge: null });
+    expect(await ctx.prisma.tripEvent.count({ where: { tripId, type: 'DELIVERY_FAILED' } })).toBe(1);
   };
   const link = (token: string) => ({
     get: () => ctx.api().get(`/public/track/${token}/delivery`),
