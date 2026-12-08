@@ -37,6 +37,9 @@ class HttpError extends Error {
 /** A failure the sender should retry (the platform or the store's API was down): answered 503, and the delivery forgotten. */
 class RetryLater extends Error {}
 
+/** Thrown when a delivery whose signature was good has been handled before. */
+class Repeat extends Error {}
+
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -172,9 +175,10 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
     }
   }
 
-  async function shopifyWebhook(req: IncomingMessage, raw: Buffer) {
+  async function shopifyWebhook(req: IncomingMessage, raw: Buffer, claim: () => void) {
     if (!config.shopify) throw new HttpError(404, 'Shopify is not set up');
     if (!shopifyWebhookOk(raw, header(req, 'x-shopify-hmac-sha256'), config.shopify.clientSecret)) throw new HttpError(401, 'Bad signature');
+    claim();
     const domain = header(req, 'x-shopify-shop-domain') ?? '';
     const topic = header(req, 'x-shopify-topic') ?? '';
     const shop = store.shop(`shopify:${domain}`);
@@ -203,13 +207,14 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
     return { ok: true, ignored: topic };
   }
 
-  async function wooWebhook(req: IncomingMessage, raw: Buffer, shopKey: string) {
+  async function wooWebhook(req: IncomingMessage, raw: Buffer, shopKey: string, claim: () => void) {
     const shop = store.shop(`woo:${shopKey}`);
     if (!shop) throw new HttpError(404, 'Unknown shop');
     // WooCommerce pings a new webhook with a form body and no signature.
     if (!header(req, 'x-wc-webhook-signature') && /^webhook_id=\d+$/.test(raw.toString('utf8'))) return { ok: true };
     const secret = open(shop.wooWebhookSecret);
     if (!secret || !wooWebhookOk(raw, header(req, 'x-wc-webhook-signature'), secret)) throw new HttpError(401, 'Bad signature');
+    claim();
     const body = JSON.parse(raw.toString('utf8')) as WooOrder;
     const flag = async (problem: string) => {
       await storeCall(() => woo(shop).note(String(body.id), `Delivery not booked: ${problem}`, false));
@@ -229,12 +234,13 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
     data: { order?: { externalRef?: string | null; orderNo?: string }; trip?: { tripNo?: string; milestone?: string; trackingUrl?: string | null } };
   }
 
-  async function platformEvent(req: IncomingMessage, raw: Buffer, shopId: string) {
+  async function platformEvent(req: IncomingMessage, raw: Buffer, shopId: string, claim: () => void) {
     const shop = store.shop(shopId);
     if (!shop) throw new HttpError(404, 'Unknown shop');
     const secret = open(shop.platformEventSecret);
     const sig = { id: header(req, 'webhook-id'), timestamp: header(req, 'webhook-timestamp'), signature: header(req, 'webhook-signature') };
     if (!secret || !platformEventOk(sig, raw, secret)) throw new HttpError(401, 'Bad signature');
+    claim();
     const event = JSON.parse(raw.toString('utf8')) as PlatformEvent;
     const ref = event.data.order?.externalRef ?? '';
     const storeId = shop.kind === 'shopify' ? /^shopify-(\d+)$/.exec(ref)?.[1] : new RegExp(`^woo-${shopId.slice(4).replace(/[^A-Za-z0-9-]/g, '')}-(\\d+)$`).exec(ref)?.[1];
@@ -323,13 +329,23 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
 
   // ---- routing ----
 
-  /** Runs a delivery once: a repeat answers as before without redoing it; a failure is forgotten so the retry runs. */
-  async function once<T>(deliveryId: string | undefined, fn: () => Promise<T>): Promise<T | { ok: true; repeat: true }> {
-    if (deliveryId && !store.firstSeen(deliveryId)) return { ok: true, repeat: true };
+  /**
+   * Runs a delivery once: a repeat answers as before without redoing it; a failure is forgotten so the retry runs.
+   * The handler calls `claim` once the signature is good, and only then is the delivery id marked as seen: an unsigned
+   * request carrying a real delivery's id must neither be answered 200 nor make the real one look like a repeat.
+   */
+  async function once<T>(deliveryId: string | undefined, fn: (claim: () => void) => Promise<T>): Promise<T | { ok: true; repeat: true }> {
+    let claimed = false;
+    const claim = () => {
+      if (!deliveryId) return;
+      if (!store.firstSeen(deliveryId)) throw new Repeat();
+      claimed = true;
+    };
     try {
-      return await fn();
+      return await fn(claim);
     } catch (e) {
-      if (deliveryId) store.forget(deliveryId);
+      if (e instanceof Repeat) return { ok: true, repeat: true };
+      if (claimed && deliveryId) store.forget(deliveryId);
       throw e;
     }
   }
@@ -348,17 +364,17 @@ export function createHandler(config: ConnectorConfig, deps: Deps) {
       const raw = await readBody(req);
       if (path === '/shopify/webhooks') {
         const id = header(req, 'x-shopify-event-id') ?? header(req, 'x-shopify-webhook-id');
-        return send(res, 200, await once(id && `shopify:${id}`, () => shopifyWebhook(req, raw)));
+        return send(res, 200, await once(id && `shopify:${id}`, (claim) => shopifyWebhook(req, raw, claim)));
       }
       const wooMatch = /^\/woocommerce\/([A-Za-z0-9-]{1,40})\/webhooks$/.exec(path);
       if (wooMatch) {
         const id = header(req, 'x-wc-webhook-delivery-id');
-        return send(res, 200, await once(id && `woo:${wooMatch[1]}:${id}`, () => wooWebhook(req, raw, wooMatch[1])));
+        return send(res, 200, await once(id && `woo:${wooMatch[1]}:${id}`, (claim) => wooWebhook(req, raw, wooMatch[1], claim)));
       }
       const eventMatch = /^\/events\/((?:shopify|woo):[A-Za-z0-9.-]{1,80})$/.exec(path);
       if (eventMatch) {
         const id = header(req, 'webhook-id');
-        return send(res, 200, await once(id && `event:${eventMatch[1]}:${id}`, () => platformEvent(req, raw, eventMatch[1])));
+        return send(res, 200, await once(id && `event:${eventMatch[1]}:${id}`, (claim) => platformEvent(req, raw, eventMatch[1], claim)));
       }
       throw new HttpError(404, 'Not found');
     } catch (e) {
