@@ -15,6 +15,13 @@ export interface TripFare {
   collection: { amountPaise: number; mode?: DoorMode; collectedAt: string } | null;
 }
 
+/**
+ * The server already holds this payment: an earlier try got through and only its answer was lost on the way back. The
+ * payment is taken, so the screen shows it as taken instead of an error and a button that can only fail again.
+ */
+export const alreadyTaken = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'ALREADY_COLLECTED';
+
 /** Trip states in which the driver is at the drop with the goods. */
 export const AT_DROP: readonly TripStatus[] = ['AT_DROP', 'UNLOADED'];
 /** Trip states in which any door payment can be taken (a cash fare the sender pays, once the goods are loaded). */

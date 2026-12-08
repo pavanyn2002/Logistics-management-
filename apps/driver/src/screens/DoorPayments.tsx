@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { ApiClient } from '../lib/api';
-import { type DoorMode, doorDue, DOOR_LIVE, giveBackPaths, rupees, type TripCod, type TripFare, upiReference } from '../lib/door';
+import { alreadyTaken, type DoorMode, doorDue, DOOR_LIVE, giveBackPaths, rupees, type TripCod, type TripFare, upiReference } from '../lib/door';
 import type { TripStatus } from '../lib/tripFlow';
 import { useApp } from '../state';
 import { Button, Card, Field, Note, s } from '../ui';
@@ -42,7 +42,11 @@ export function DoorPayments({ api, tripId, status, run, busy }: Props) {
   const ref = mode === 'UPI' ? upiReference(reference) : null;
   const ready = mode === 'CASH' || !!ref;
   const take = (path: string, amountPaise: number) => run(async () => {
-    await api.post(path, { amountPaise, mode, ...(ref ? { reference: ref } : {}) });
+    try {
+      await api.post(path, { amountPaise, mode, ...(ref ? { reference: ref } : {}) });
+    } catch (err) {
+      if (!alreadyTaken(err)) throw err;
+    }
     setReference('');
     await load();
   });
