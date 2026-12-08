@@ -331,6 +331,14 @@ export function errorMessage(err: unknown): string {
   return 'Something went wrong';
 }
 
+/**
+ * A write refused because the record changed under the page (409: another person moved the trip, the document was
+ * already verified). What the page shows is out of date, so it is read again.
+ */
+export function isStaleRefusal(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409;
+}
+
 /** Validation failures carry a list of field messages in `details`. */
 export function errorDetails(err: unknown): string[] {
   if (!(err instanceof ApiError) || !Array.isArray(err.details)) return [];

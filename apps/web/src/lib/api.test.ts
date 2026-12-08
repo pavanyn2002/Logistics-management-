@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, REFRESH_TOKEN_KEY, buildQuery, createApiClient, type StorageLike } from './api';
+import { ApiError, REFRESH_TOKEN_KEY, buildQuery, createApiClient, isStaleRefusal, type StorageLike } from './api';
 
 function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Map<string, string> } {
   const data = new Map(Object.entries(initial));
@@ -312,5 +312,14 @@ describe('buildQuery', () => {
     expect(buildQuery({ q: 'MH 12', page: 1, active: true, status: '', role: undefined, x: null })).toBe('?q=MH+12&page=1&active=true');
     expect(buildQuery({})).toBe('');
     expect(buildQuery()).toBe('');
+  });
+});
+
+describe('isStaleRefusal', () => {
+  it('is true only for a 409 from the API', () => {
+    expect(isStaleRefusal(new ApiError(409, 'STALE_TRIP', 'The trip has moved on'))).toBe(true);
+    expect(isStaleRefusal(new ApiError(422, 'VALIDATION', 'x'))).toBe(false);
+    expect(isStaleRefusal(new ApiError(500, 'INTERNAL', 'x'))).toBe(false);
+    expect(isStaleRefusal(new Error('offline'))).toBe(false);
   });
 });

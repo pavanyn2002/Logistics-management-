@@ -5,7 +5,7 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { pendingNote } from './lib/approvals';
-import { api, errorDetails, errorMessage } from './lib/api';
+import { api, errorDetails, errorMessage, isStaleRefusal } from './lib/api';
 import { label as labelFor, toneFor } from './lib/format';
 import type { Page, Party, PartyRole } from './lib/types';
 
@@ -233,6 +233,8 @@ export function useAction<V = void, D = unknown>(fn: (vars: V) => Promise<D>, op
     },
     onError: (err) => {
       if (opts.errorToast) toast.error(errorMessage(err));
+      // The refusal says the page is behind: fetch again, so the buttons shown fit the record as it is now.
+      if (isStaleRefusal(err) && opts.invalidate !== false) void queryClient.invalidateQueries();
     },
     onSettled: () => {
       busy.current = false;
