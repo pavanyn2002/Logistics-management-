@@ -306,6 +306,8 @@ function PassThrough({ api, tripId, run, busy }: { api: ApiClient; tripId: strin
   const [rupeesText, setRupees] = useState('');
   const [kind, setKind] = useState<'PARKING' | 'TOLL'>('PARKING');
   const amount = Math.round(Number(rupeesText) * 100);
+  /** The receipt already uploaded for the charge being sent, kept until the charge is known to be saved. */
+  const [receipt, setReceipt] = useState<{ fileId: string; kind: string; amount: number } | null>(null);
   return (
     <Card>
       <Text style={s.strong}>{t('trip.paidForCustomer')}</Text>
@@ -315,10 +317,22 @@ function PassThrough({ api, tripId, run, busy }: { api: ApiClient; tripId: strin
       </View>
       <Field label="₹" keyboardType="decimal-pad" value={rupeesText} onChangeText={setRupees} />
       <Button label={t('pod.photo')} disabled={busy || !(amount > 0)} onPress={() => run(async () => {
-        const photo = await takePhoto();
-        if (!photo) return;
-        const stored = await api.upload(photo, tripId);
-        await api.post(`/trips/${tripId}/pass-through`, { kind, amountPaise: amount, fileId: stored.id });
+        // A second try of the same charge (the signal went before the answer came) sends the same receipt, which the
+        // server takes once: a new photo each time could charge the customer twice.
+        let fileId = receipt && receipt.kind === kind && receipt.amount === amount ? receipt.fileId : null;
+        if (!fileId) {
+          const photo = await takePhoto();
+          if (!photo) return;
+          fileId = (await api.upload(photo, tripId)).id;
+          setReceipt({ fileId, kind, amount });
+        }
+        try {
+          await api.post(`/trips/${tripId}/pass-through`, { kind, amountPaise: amount, fileId });
+        } catch (e) {
+          // The first try reached the server after all: the charge is there.
+          if (!(e instanceof ApiError && e.code === 'RECEIPT_USED')) throw e;
+        }
+        setReceipt(null);
         setRupees('');
       })} />
     </Card>
