@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { type ChangeRequest, type ChangeStatus, KIND_TEXT, canDecide } from '../lib/approvals';
 import { fmtDateTime, label } from '../lib/format';
 import type { AppSettings } from '../lib/types';
-import { Badge, Card, ConfirmButton, PageHeader, QueryView, SelectField, Table } from '../ui';
+import { Badge, Card, ConfirmButton, ListCut, PageHeader, QueryView, SelectField, Table } from '../ui';
 
 const STATUSES: { value: ChangeStatus | ''; label: string }[] = [
   { value: 'PENDING', label: 'Waiting' },
@@ -23,7 +23,7 @@ export function Approvals() {
   const user = useUser();
   const [status, setStatus] = useState<ChangeStatus | ''>('PENDING');
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<AppSettings>('/settings') });
-  const query = useQuery({ queryKey: ['approvals', status], queryFn: () => api.get<ChangeRequest[]>(`/approvals${status ? `?status=${status}` : ''}`) });
+  const query = useQuery({ queryKey: ['approvals', status], queryFn: () => api.list<ChangeRequest>(`/approvals${status ? `?status=${status}` : ''}`) });
   const roles = (settings.data?.approvals?.approverRoles as string[] | undefined) ?? [];
   return (
     <>
@@ -31,7 +31,7 @@ export function Approvals() {
       <Card title="Changes" testId="approvals">
         <SelectField label="Show" options={STATUSES} value={status} onChange={(e) => setStatus(e.target.value as ChangeStatus | '')} data-testid="approvals-status" />
         <QueryView query={query} empty={status === 'PENDING' ? 'Nothing is waiting for approval.' : 'No changes.'}>
-          {(rows) => (
+          {({ items: rows }) => (
             <Table>
               <thead>
                 <tr>
@@ -74,6 +74,7 @@ export function Approvals() {
             </Table>
           )}
         </QueryView>
+        <ListCut cutAt={query.data?.cutAt} advice="These are the latest; choose a status above to find an older one." />
       </Card>
     </>
   );

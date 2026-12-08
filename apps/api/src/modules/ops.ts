@@ -6,15 +6,20 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { PageQuery, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { SkipRateLimit } from '../common/rate-limit';
 import { APP_COMMIT, APP_VERSION } from '../common/version';
 import { RedisService } from '../common/redis.service';
 import { CHECKS } from '../domain/compliance';
+import { indiaMonthStart } from '../domain/eway';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, ENDED_TRIP_STATUSES } from '../domain/trip-state';
 import { ApprovalsService, answer } from './approvals';
 import { Notifier } from './notify';
 import { SettingsService } from './settings';
+
+/** Trips dispatched on an override, listed at once. */
+const OVERRIDE_LIMIT = 200;
 
 // ---------- compliance rules ----------
 
@@ -62,13 +67,15 @@ export class ComplianceController {
 
   @Get('overrides')
   @Roles(Role.ADMIN, Role.COMPLIANCE)
-  overrides() {
-    return this.prisma.trip.findMany({
+  async overrides() {
+    // Newest first; an answer cut at the limit says so (X-List-Cut).
+    const rows = await this.prisma.trip.findMany({
       where: { complianceOverride: { not: Prisma.AnyNull } },
       select: { id: true, tripNo: true, status: true, complianceOverride: true, createdAt: true, vehicle: { select: { regNo: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: OVERRIDE_LIMIT + 1,
     });
+    return capList(rows, OVERRIDE_LIMIT);
   }
 }
 
@@ -217,7 +224,7 @@ export class AlertsController {
   async list(@Query() q: AlertQuery) {
     const where = q.status ? { status: q.status } : {};
     const [items, total] = await Promise.all([
-      this.prisma.alert.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.alert.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.alert.count({ where }),
     ]);
     return { items, total };
@@ -252,7 +259,8 @@ export class ReportsController {
   @Get('reports/dashboard')
   async dashboard() {
     const now = new Date();
-    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    // The month as the business counts it: from the 1st at midnight India time, not UTC.
+    const monthStart = indiaMonthStart(now);
     const [tripsByStatus, openOrders, openAlerts, expiringDocs, pendingVerification, monthTrips, receivable, payable, overrides] = await Promise.all([
       this.prisma.trip.groupBy({ by: ['status'], _count: { _all: true } }),
       this.prisma.order.count({ where: { status: 'OPEN' } }),
@@ -278,8 +286,15 @@ export class ReportsController {
   @Get('audit-logs')
   @Roles(Role.ADMIN, Role.COMPLIANCE)
   async audit(@Query() q: PageQuery) {
-    const [items, total] = await Promise.all([this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, ...paging(q) }), this.prisma.auditLog.count()]);
-    return { items, total };
+    const [items, total] = await Promise.all([this.prisma.auditLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }), this.prisma.auditLog.count()]);
+    // Who it was by name (a login, or a platform's API client), so the log does not show an id for a person.
+    const actorIds = [...new Set(items.map((i) => i.actorId).filter((id): id is string => !!id))];
+    const [users, clients] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }),
+      this.prisma.apiClient.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }),
+    ]);
+    const names = new Map([...clients, ...users].map((a) => [a.id, a.name]));
+    return { items: items.map((i) => ({ ...i, actorName: (i.actorId && names.get(i.actorId)) || null })), total };
   }
 
   @Public()

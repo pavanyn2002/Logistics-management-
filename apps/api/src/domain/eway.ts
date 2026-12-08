@@ -37,6 +37,12 @@ export function financialYearBounds(date: Date): { start: Date; end: Date } {
   return { start: new Date(Date.UTC(y, 3, 1) - IST_OFFSET_MS), end: new Date(Date.UTC(y + 1, 3, 1) - IST_OFFSET_MS) };
 }
 
+/** The start of the India calendar month a date falls in (1st, 00:00 India time). */
+export function indiaMonthStart(date: Date): Date {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - IST_OFFSET_MS);
+}
+
 export const seriesNumber = (prefix: string, fy: string, n: number): string => `${prefix}/${fy}/${String(n).padStart(6, '0')}`;
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {

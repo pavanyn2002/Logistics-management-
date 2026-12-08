@@ -43,9 +43,15 @@ export async function editableUser(db: Pick<Tx, 'user'>, id: string) {
 /** Edits a staff account; a new role, a deactivation or a new password signs it out everywhere. */
 export async function updateUser(tx: Tx, id: string, e: UserEdit, passwordHash: string | null) {
   await editableUser(tx, id);
+  if (e.active === true) {
+    // A login of a suspended party comes back with the party, never around it.
+    const held = await tx.user.findUnique({ where: { id }, select: { party: { select: { status: true } } } });
+    if (held?.party?.status === 'SUSPENDED') throw new DomainError('PARTY_SUSPENDED', 'This login belongs to a suspended party: activate the party first', 409);
+  }
   const user = await tx.user.update({
     where: { id },
-    data: { name: e.name, role: e.role, active: e.active, ...(passwordHash ? { passwordHash } : {}) },
+    // Switched on or off by hand, the login no longer follows its party's suspension.
+    data: { name: e.name, role: e.role, active: e.active, ...(e.active === undefined ? {} : { suspendedWithParty: false }), ...(passwordHash ? { passwordHash } : {}) },
     select: USER_SELECT,
   });
   if (e.active === false || passwordHash || e.role) {

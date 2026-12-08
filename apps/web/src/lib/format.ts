@@ -1,8 +1,12 @@
 import type { DocType, TripStatus } from './types';
 
-const DATE = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-const DATE_TIME = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
-const TIME = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+/** The business runs on India time; a screen opened elsewhere shows the same day and hour the office and the API use. */
+const INDIA = 'Asia/Kolkata';
+const INDIA_OFFSET = '+05:30';
+const INDIA_OFFSET_MS = 330 * 60_000;
+const DATE = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: INDIA });
+const DATE_TIME = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: INDIA });
+const TIME = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: INDIA });
 
 function parse(value: string | null | undefined): Date | null {
   if (!value) return null;
@@ -27,7 +31,7 @@ export const fmtTime = (value: string | null | undefined): string => {
 export function fmtDateTimeIn(value: string | null | undefined, lang: string): string {
   const d = parse(value);
   // India time on every device, so the hour shown is the hour the driver and the office see.
-  return d ? new Intl.DateTimeFormat(`${lang}-IN`, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).format(d) : '—';
+  return d ? new Intl.DateTimeFormat(`${lang}-IN`, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: INDIA }).format(d) : '—';
 }
 
 /** "3 min ago", "2 h ago", then the date; in another screen language through the browser's own wording. */
@@ -53,18 +57,20 @@ export function daysUntil(value: string | null | undefined, now = Date.now()): n
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** Value for <input type="datetime-local"> in the user's own time zone. */
+/** Value for <input type="datetime-local">, as India time: the same clock the screens show it back on. */
 export function toLocalInput(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const i = new Date(d.getTime() + INDIA_OFFSET_MS);
+  return `${i.getUTCFullYear()}-${pad(i.getUTCMonth() + 1)}-${pad(i.getUTCDate())}T${pad(i.getUTCHours())}:${pad(i.getUTCMinutes())}`;
 }
 /** Value for <input type="date">. */
 export function toDateInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-/** datetime-local value to the ISO string the API expects; null if it is not a date. */
+const WALL_CLOCK = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/;
+/** datetime-local value, read as India time, to the ISO string the API expects; null if it is not a date. */
 export function localInputToIso(value: string): string | null {
   if (!value) return null;
-  const d = new Date(value);
+  const d = new Date(WALL_CLOCK.test(value) ? `${value}${INDIA_OFFSET}` : value);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 

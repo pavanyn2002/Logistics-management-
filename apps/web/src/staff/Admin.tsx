@@ -8,7 +8,7 @@ import { fromInput, kindOf, textMax, toInput } from '../lib/settingsInput';
 import { can } from '../lib/perm';
 import type { AppSettings, AuditLog, Page, Role, SettingValue, StaffUser } from '../lib/types';
 import {
-  ActionButton, Badge, Button, Card, CheckField, ConfirmButton, ErrorBanner, Notice, PageHeader, Pagination, QueryView, SelectField, Table, TextField,
+  ActionButton, Badge, Button, Card, CheckField, ConfirmButton, ErrorBanner, ListCut, Notice, PageHeader, Pagination, QueryView, SelectField, Table, TextField,
   errs, options, useAction, useForm, useListParams,
 } from '../ui';
 
@@ -62,15 +62,16 @@ function CreateUser() {
 
 export function Users() {
   const me = useUser();
-  const query = useQuery({ queryKey: ['users'], queryFn: () => api.get<StaffUser[]>('/users') });
+  const query = useQuery({ queryKey: ['users'], queryFn: () => api.list<StaffUser>('/users') });
   return (
     <>
       <PageHeader title="Users" sub="Staff logins. Drivers and suppliers get their login automatically when their party is created." />
       <div className="stack">
         <CreateUser />
         <Card title="All users">
+          <ListCut cutAt={query.data?.cutAt} advice="These are the oldest logins; newer ones are not listed here." />
           <QueryView query={query} empty="No users.">
-            {(users) => (
+            {({ items: users }) => (
               <Table>
                 <thead>
                   <tr>
@@ -349,8 +350,8 @@ export function AuditLogs() {
                   <tr key={a.id}>
                     <td>{fmtDateTime(a.createdAt)}</td>
                     <td>
-                      {a.actorRole ? label(a.actorRole) : 'Not signed in'}
-                      {a.actorId && <div className="muted small mono">{a.actorId.slice(0, 8)}</div>}
+                      {a.actorName ?? (a.actorRole ? label(a.actorRole) : 'Not signed in')}
+                      {a.actorName && a.actorRole && <div className="muted small">{label(a.actorRole)}</div>}
                     </td>
                     <td className="mono small">
                       {a.method} {a.path.replace(/^\/api\/v1/, '')}

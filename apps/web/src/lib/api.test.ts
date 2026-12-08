@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, REFRESH_TOKEN_KEY, buildQuery, createApiClient, type StorageLike } from './api';
+import { ApiError, REFRESH_TOKEN_KEY, buildQuery, createApiClient, isStaleRefusal, type StorageLike } from './api';
 
 function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Map<string, string> } {
   const data = new Map(Object.entries(initial));
@@ -271,6 +271,13 @@ describe('api client', () => {
     await expect(client.post('/auth/otp/request', { phone: '9876543210' })).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED', retryAfterSec: 42, message: 'Too many requests, try again in 42 seconds' });
   });
 
+  it('reads whether a list was cut at the API\'s limit from its header', async () => {
+    const cut = createApiClient({ fetch: (async () => json(200, [{ id: 'a' }], { 'X-List-Cut': '200' })) as unknown as typeof fetch, storage: null });
+    expect(await cut.list<{ id: string }>('/approvals')).toEqual({ items: [{ id: 'a' }], cutAt: 200 });
+    const whole = createApiClient({ fetch: (async () => json(200, [{ id: 'a' }])) as unknown as typeof fetch, storage: null });
+    expect(await whole.list<{ id: string }>('/approvals')).toEqual({ items: [{ id: 'a' }], cutAt: null });
+  });
+
   it('reports a network failure without throwing away the session', async () => {
     const storage = memoryStorage({ [REFRESH_TOKEN_KEY]: 'kept' });
     const client = createApiClient({ fetch: (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch, storage });
@@ -312,5 +319,14 @@ describe('buildQuery', () => {
     expect(buildQuery({ q: 'MH 12', page: 1, active: true, status: '', role: undefined, x: null })).toBe('?q=MH+12&page=1&active=true');
     expect(buildQuery({})).toBe('');
     expect(buildQuery()).toBe('');
+  });
+});
+
+describe('isStaleRefusal', () => {
+  it('is true only for a 409 from the API', () => {
+    expect(isStaleRefusal(new ApiError(409, 'STALE_TRIP', 'The trip has moved on'))).toBe(true);
+    expect(isStaleRefusal(new ApiError(422, 'VALIDATION', 'x'))).toBe(false);
+    expect(isStaleRefusal(new ApiError(500, 'INTERNAL', 'x'))).toBe(false);
+    expect(isStaleRefusal(new Error('offline'))).toBe(false);
   });
 });

@@ -1,10 +1,12 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { CodNetting, PaymentMode, Prisma, RemittanceStatus, Role } from '@prisma/client';
 import type { Response } from 'express';
 import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles, isStaff } from '../common/auth';
 import { MAX_PAISE } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
+import { capList, cutAt, markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AT_THE_DROP, DOOR_MODES, type DoorMode, allocate, cashUp, nettingOn, pickNetting, remittanceCsv } from '../domain/cod';
@@ -66,6 +68,9 @@ class CodNettingDto {
 /** A statement with hundreds of lines and invoices is still made or paid in one transaction. */
 const STATEMENT_TIMEOUT_MS = 30_000;
 /** How many open invoices a statement looks at to take off (oldest first). */
+/** Rows shown at once on the COD screen: UPI payments to check, and statements. */
+const UPI_LIST_LIMIT = 500;
+const REMITTANCE_LIST_LIMIT = 200;
 const NETTING_READ = 500;
 
 class PayRemittanceDto {
@@ -130,7 +135,7 @@ export class CodService {
         throw new DomainError('ALREADY_COLLECTED', 'The payment for these goods is already recorded', 409);
       }
       if (dto.amountPaise !== trip.order.codPaise) {
-        throw new DomainError('COD_AMOUNT_MISMATCH', `Collect exactly ${trip.order.codPaise} paise for these goods; a part payment is not taken`, 422, { codPaise: trip.order.codPaise });
+        throw new DomainError('COD_AMOUNT_MISMATCH', `Collect exactly ${rupeesText(trip.order.codPaise)} for these goods; a part payment is not taken`, 422, { codPaise: trip.order.codPaise });
       }
       if (dto.mode === 'UPI' && !dto.reference) throw new DomainError('REFERENCE_REQUIRED', 'Enter the UPI reference shown on the receiver\'s app', 400);
       const cash = dto.mode === 'CASH';
@@ -251,7 +256,7 @@ export class CodService {
         const done = line.kind === 'COD' ? await tx.codCollection.updateMany({ where, data }) : await tx.cashCollection.updateMany({ where, data });
         if (done.count !== 1) throw new DomainError('CASH_CHANGED', 'The driver\'s cash changed while it was counted: count again', 409);
       }
-      await this.finance.post(tx, null, `Cash-up of route ${route.routeNo}${counted.shortPaise ? ` (short ${counted.shortPaise} paise, left with the driver)` : ''}`, [
+      await this.finance.post(tx, null, `Cash-up of route ${route.routeNo}${counted.shortPaise ? ` (short ${rupeesText(counted.shortPaise)}, left with the driver)` : ''}`, [
         { account: 'CASH', debit: dto.countedPaise },
         { account: 'DRIVER_CASH', partyId: driverId, credit: dto.countedPaise },
       ]);
@@ -340,12 +345,13 @@ export class CodService {
   // ---- UPI taken at the door, checked against the bank statement ----
 
   /** UPI payments taken at drops and not yet found on the bank statement, oldest first. */
-  upiToConfirm() {
-    return this.prisma.codCollection.findMany({
+  async upiToConfirm() {
+    const rows = await this.prisma.codCollection.findMany({
       where: { mode: PaymentMode.UPI, upiConfirmedAt: null, remittanceId: null },
       select: { id: true, amountPaise: true, reference: true, collectedAt: true, order: { select: { orderNo: true } }, trip: { select: { tripNo: true } }, customerId: true, driverId: true },
-      orderBy: { collectedAt: 'asc' }, take: 500,
+      orderBy: [{ collectedAt: 'asc' }, { id: 'asc' }], take: UPI_LIST_LIMIT + 1,
     });
+    return capList(rows, UPI_LIST_LIMIT);
   }
 
   async confirmUpi(id: string, user: AuthUser) {
@@ -425,11 +431,13 @@ export class CodService {
     });
   }
 
-  list(q: RemittanceQuery, customerId?: string) {
-    return this.prisma.codRemittance.findMany({
+  /** The latest statements; an answer cut at the limit says so (X-List-Cut). */
+  async list(q: RemittanceQuery, customerId?: string) {
+    const rows = await this.prisma.codRemittance.findMany({
       where: { customerId: customerId ?? q.customerId, status: q.status },
-      select: REMITTANCE_SELECT, orderBy: { createdAt: 'desc' }, take: 200,
+      select: REMITTANCE_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: REMITTANCE_LIST_LIMIT + 1,
     });
+    return capList(rows, REMITTANCE_LIST_LIMIT);
   }
 
   /** A statement with its lines; `customerId` scopes it to one merchant (the platform's view). */
@@ -565,7 +573,10 @@ export class PlatformCodController {
 
   @Get()
   async list(@CurrentClient() client: ApiClientPrincipal) {
-    return { items: await this.cod.list({}, client.customerId) };
+    const items = await this.cod.list({}, client.customerId);
+    // The latest statements; more than the limit says so (X-List-Cut).
+    const limit = cutAt(items);
+    return limit === null ? { items } : markCut({ items }, limit);
   }
 
   @Get(':id')

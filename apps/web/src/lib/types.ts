@@ -625,6 +625,8 @@ export interface TrialBalance {
 export interface AuditLog {
   id: string;
   actorId: string | null;
+  /** The login's or API client's name; null when it no longer exists or nobody was signed in. */
+  actorName?: string | null;
   actorRole: string | null;
   method: string;
   path: string;

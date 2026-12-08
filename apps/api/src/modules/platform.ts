@@ -8,6 +8,7 @@ import { generateApiKey } from '../common/api-keys';
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles } from '../common/auth';
 import { PageQuery, paging } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
+import { capList, markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
@@ -19,7 +20,11 @@ import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
 import { CURRENT_SLOT, MoveSlotDto, SlotsService, bookedSlotView } from './slots';
 import { NO_HUB, OrderFieldsDto, OrdersService, hubOrPickup } from './orders';
 import { SettingsService } from './settings';
+import { proofFileIds } from '../domain/safeguards';
 
+/** API clients listed at once, and status events returned for one order. */
+const CLIENT_LIST_LIMIT = 200;
+const EVENT_LIMIT = 500;
 /** A client may hold a few live keys at once so it can rotate without downtime. */
 const MAX_ACTIVE_KEYS_PER_CLIENT = 5;
 /** No slash: the reference is used as a path segment (GET /platform/orders/:ref). */
@@ -204,8 +209,9 @@ export class ApiClientsService {
     return this.prisma.apiClient.create({ data: { name: dto.name.trim(), customerId: dto.customerId, createdById: user.id }, select: this.select });
   }
 
-  list() {
-    return this.prisma.apiClient.findMany({ select: this.select, orderBy: { createdAt: 'desc' }, take: 200 });
+  /** The latest clients; an answer cut at the limit says so (X-List-Cut). */
+  async list() {
+    return capList(await this.prisma.apiClient.findMany({ select: this.select, orderBy: { createdAt: 'desc' }, take: CLIENT_LIST_LIMIT + 1 }), CLIENT_LIST_LIMIT);
   }
 
   async update(id: string, dto: UpdateApiClientDto) {
@@ -318,26 +324,32 @@ export class PlatformOrdersService {
   async events(client: ApiClientPrincipal, externalRef: string): Promise<{ items: PlatformEvent[] }> {
     const row = await this.findRow(client.clientId, externalRef);
     if (!row) throw notFound('Order');
-    const tripEvents = await this.prisma.tripEvent.findMany({
+    const found = await this.prisma.tripEvent.findMany({
       where: { type: 'STATE_CHANGE', trip: { orderId: row.id } },
       select: { createdAt: true, toStatus: true, trip: { select: { tripNo: true, returnToSender: true } } },
       orderBy: { createdAt: 'asc' },
-      take: 500,
+      take: EVENT_LIMIT + 1,
     });
+    const cut = found.length > EVENT_LIMIT;
+    const tripEvents = found.slice(0, EVENT_LIMIT);
     const items: PlatformEvent[] = [
       { at: row.createdAt, kind: 'ORDER_CREATED', milestone: 'created', tripNo: null, tripStatus: null },
       ...tripEvents.map((e): PlatformEvent => ({ at: e.createdAt, kind: 'TRIP_STATUS', milestone: milestoneFor(e.toStatus, e.trip.returnToSender), tripNo: e.trip.tripNo, tripStatus: e.toStatus })),
     ];
     // An order is cancelled only while no trip runs, so its last update is the cancellation.
     if (row.status === 'CANCELLED') items.push({ at: row.updatedAt, kind: 'ORDER_CANCELLED', milestone: 'cancelled', tripNo: null, tripStatus: null });
-    return { items };
+    // A history longer than the limit keeps its oldest events and says it was cut (X-List-Cut).
+    return cut ? markCut({ items }, EVENT_LIMIT) : { items };
   }
 
   /** Proof of delivery for the order's latest trip that has one. Remarks and staff notes stay internal. */
   async pod(client: ApiClientPrincipal, externalRef: string) {
     const pod = await this.findPod(client, externalRef);
-    const files = pod.fileIds.length
-      ? await this.prisma.storedFile.findMany({ where: { id: { in: pod.fileIds } }, select: { id: true, mime: true, size: true } })
+    // The receiver's signature is proof too, and may be the only one: without it a signed delivery reached the
+    // platform as a proof with no code and no file.
+    const fileIds = proofFileIds(pod);
+    const files = fileIds.length
+      ? await this.prisma.storedFile.findMany({ where: { id: { in: fileIds } }, select: { id: true, mime: true, size: true } })
       : [];
     return {
       tripNo: pod.trip.tripNo,
@@ -351,7 +363,7 @@ export class PlatformOrdersService {
   /** A POD photo or scan, only if it belongs to this order's proof of delivery. */
   async podFile(client: ApiClientPrincipal, externalRef: string, fileId: string) {
     const pod = await this.findPod(client, externalRef);
-    if (!pod.fileIds.includes(fileId)) throw notFound('File');
+    if (!proofFileIds(pod).includes(fileId)) throw notFound('File');
     const file = await this.prisma.storedFile.findUnique({ where: { id: fileId } });
     if (!file) throw notFound('File');
     return { id: file.id, mime: file.mime, absolutePath: path.resolve(this.config.storageDir, file.path) };
@@ -434,7 +446,7 @@ export class PlatformOrdersService {
   async list(client: ApiClientPrincipal, q: PlatformOrderQuery) {
     const where: Prisma.OrderWhereInput = { apiClientId: client.clientId, ...(q.status ? { status: q.status } : {}) };
     const [rows, total] = await Promise.all([
-      this.prisma.order.findMany({ where, select: PLATFORM_ORDER_SELECT, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.order.findMany({ where, select: PLATFORM_ORDER_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.order.count({ where }),
     ]);
     return { items: rows.map((r) => this.view(r)), total };

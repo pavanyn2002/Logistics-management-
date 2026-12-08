@@ -164,7 +164,7 @@ export class PartiesService {
       ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }, { gstin: { contains: q.q.toUpperCase() } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      this.prisma.party.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.party.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.party.count({ where }),
     ]);
     return { items: items.map(presentParty), total };
@@ -200,7 +200,10 @@ export class PartiesService {
       const users = await this.prisma.user.findMany({ where: { partyId: id }, select: { id: true } });
       await this.prisma.refreshToken.updateMany({ where: { userId: { in: users.map((u) => u.id) }, revokedAt: null }, data: { revokedAt: new Date() } });
     }
-    await this.prisma.user.updateMany({ where: { partyId: id }, data: { active: status !== 'SUSPENDED' } });
+    // Suspending closes every login still open and marks it; leaving suspension reopens only the marked ones, so a
+    // login staff switched off on its own stays off.
+    if (status === 'SUSPENDED') await this.prisma.user.updateMany({ where: { partyId: id, active: true }, data: { active: false, suspendedWithParty: true } });
+    else await this.prisma.user.updateMany({ where: { partyId: id, suspendedWithParty: true }, data: { active: true, suspendedWithParty: false } });
     // A suspended driver is offered nothing more.
     if (status === 'SUSPENDED') await this.presence.takePartyOffline(id, 'SUSPENDED');
     return presentParty(party);
@@ -283,7 +286,7 @@ export class PartiesService {
       await tx.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
       // Erased: nothing that identifies the person's phones or browsers is kept.
       await PushService.forgetDevices(tx, users.map((u) => u.id));
-      await tx.user.updateMany({ where: { partyId: id }, data: { active: false, phone: null, email: null, name: 'Erased' } });
+      await tx.user.updateMany({ where: { partyId: id }, data: { active: false, suspendedWithParty: false, phone: null, email: null, name: 'Erased' } });
       await tx.consent.updateMany({ where: { partyId: id, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
       // A platform that booked on this customer's account stops working too.
       await tx.apiClient.updateMany({ where: { customerId: id }, data: { active: false } });

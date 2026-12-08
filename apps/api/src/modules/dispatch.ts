@@ -1,9 +1,11 @@
 import { Controller, Get, HttpCode, Injectable, Logger, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { Interval } from '@nestjs/schedule';
 import { Dispatch, DispatchStatus, DriverOffer, Order, Prisma, Role, ServiceType } from '@prisma/client';
 import { IsEnum, IsOptional } from 'class-validator';
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { DomainError, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { RealtimeService } from '../common/realtime.service';
@@ -30,6 +32,8 @@ const SAME_CITY: ServiceType[] = ['CITY_ON_DEMAND', 'CITY_SCHEDULED'];
 /** Drivers checked against the order's rules in one pass; the rest wait for the next pass. */
 const MAX_CHECKS = 60;
 const TICK_BATCH = 100;
+/** Searches shown on the dispatch board at once. */
+const BOARD_LIMIT = 200;
 const TICK_MS = 2000;
 
 
@@ -89,7 +93,7 @@ export class DispatchService {
   private async pushOffer(o: OfferNews) {
     const offer = await this.prisma.driverOffer.findUnique({ where: { id: o.id }, include: { order: { select: { pickupCity: true, dropCity: true } } } });
     if (!offer) return;
-    const earning = `Rs ${(offer.earningPaise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+    const earning = rupeesText(offer.earningPaise);
     const users = await this.push.loginsOf(o.driverId, [Role.DRIVER, Role.SUPPLIER]);
     this.push.later(users, 'NEW_OFFER', { from: offer.order.pickupCity, to: offer.order.dropCity, earning }, '/driver');
   }
@@ -422,13 +426,15 @@ export class DispatchService {
 
   // ---------- staff ----------
 
+  /** The latest searches; an answer cut at the limit says so (X-List-Cut). */
   async list(q: DispatchQuery) {
-    return this.prisma.dispatch.findMany({
+    const rows = await this.prisma.dispatch.findMany({
       where: q.status ? { status: q.status } : {},
       include: { order: { select: { id: true, orderNo: true, serviceType: true, vehicleType: true, pickupAddress: true, reportingAt: true, status: true } } },
       orderBy: { createdAt: 'desc' },
-      take: 200,
+      take: BOARD_LIMIT + 1,
     });
+    return capList(rows, BOARD_LIMIT);
   }
 
   async forOrder(orderId: string) {

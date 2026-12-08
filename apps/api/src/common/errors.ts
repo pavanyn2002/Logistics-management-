@@ -18,6 +18,21 @@ export const notFound = (what: string) => new DomainError('NOT_FOUND', `${what} 
 export const forbidden = (message = 'Not allowed') => new DomainError('FORBIDDEN', message, HttpStatus.FORBIDDEN);
 export const conflict = (code: string, message: string) => new DomainError(code, message, HttpStatus.CONFLICT);
 
+/** The status a database error is answered with by the filter below; any other code is a 500. */
+const PRISMA_STATUS: Record<string, number> = { P2002: 409, P2025: 404, P2003: 422 };
+
+/**
+ * The HTTP status the filter below answers a thrown value with. The audit log records it, so a duplicate (409) or a
+ * missing record (404) is not written down as a server failure.
+ */
+export function statusOf(exception: unknown): number {
+  if (exception instanceof HttpException) return exception.getStatus();
+  if (exception instanceof Prisma.PrismaClientKnownRequestError && PRISMA_STATUS[exception.code]) return PRISMA_STATUS[exception.code];
+  const maybe = exception as { status?: number; statusCode?: number } | null | undefined;
+  const st = maybe?.status ?? maybe?.statusCode;
+  return typeof st === 'number' && st >= 400 && st < 500 ? st : 500;
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('Errors');

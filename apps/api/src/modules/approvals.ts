@@ -3,6 +3,7 @@ import { ChangeKind, ChangeStatus, Prisma, RateBasis, Role, RuleSeverity } from 
 import { IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { DomainError, conflict, forbidden, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { DecisionProblem, decisionProblem, needsApproval } from '../domain/approvals';
 import { FaresService } from './fares';
@@ -50,6 +51,9 @@ const idOf = (result: unknown): string | null =>
   result && typeof result === 'object' && 'id' in result && typeof (result as { id: unknown }).id === 'string' ? (result as { id: string }).id : null;
 
 type RulePayload = Record<string, unknown> & { validFrom: string; validTo?: string };
+
+/** Changes shown on the approvals screen at once. */
+const LIST_LIMIT = 200;
 
 @Injectable()
 export class ApprovalsService {
@@ -163,11 +167,13 @@ export class ApprovalsService {
     }
   }
 
-  list(q: ChangeQuery) {
-    return this.prisma.changeRequest.findMany({
+  /** The latest changes; an answer cut at the limit says so (X-List-Cut). */
+  async list(q: ChangeQuery) {
+    const rows = await this.prisma.changeRequest.findMany({
       where: { status: q.status, kind: q.kind, targetId: q.targetId },
-      select: CHANGE_SELECT, orderBy: { createdAt: 'desc' }, take: 200,
+      select: CHANGE_SELECT, orderBy: { createdAt: 'desc' }, take: LIST_LIMIT + 1,
     });
+    return capList(rows, LIST_LIMIT);
   }
 
   async pendingCount() {

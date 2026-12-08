@@ -262,6 +262,33 @@ describe('booking app and cash orders', () => {
       await ctx.api().post('/booking/auth/otp/verify', { phone: ph, code: later }).expect(400);
     });
 
+    it('reactivating a suspended customer reopens its logins, but not one switched off on its own', async () => {
+      const company = await world.customer({ stateCode: '29', gstin: '29AAACC1206D1ZO' });
+      const [kept, off] = [phone(), phone()];
+      const keptLogin = (await A().post(`/parties/${company.id}/booking-users`, { phone: kept, name: 'Store manager' }).expect(201)).body;
+      const offLogin = (await A().post(`/parties/${company.id}/booking-users`, { phone: off, name: 'Left the company' }).expect(201)).body;
+      await A().patch(`/users/${offLogin.id}`, { active: false }).expect(200);
+      const activeOf = async (id: string) => (await ctx.prisma.user.findUniqueOrThrow({ where: { id } })).active;
+
+      // Suspended: every login is closed, and none can be switched on around the suspension.
+      await A().post(`/parties/${company.id}/status`, { status: 'SUSPENDED' }).expect(201);
+      expect([await activeOf(keptLogin.id), await activeOf(offLogin.id)]).toEqual([false, false]);
+      expect((await A().patch(`/users/${keptLogin.id}`, { active: true }).expect(409)).body.code).toBe('PARTY_SUSPENDED');
+
+      // Active again: the login the suspension closed signs in; the one staff switched off stays off.
+      await A().post(`/parties/${company.id}/status`, { status: 'ACTIVE' }).expect(201);
+      expect([await activeOf(keptLogin.id), await activeOf(offLogin.id)]).toEqual([true, false]);
+      const code = (await ctx.api().post('/booking/auth/otp/request', { phone: kept }).expect(200)).body.devCode;
+      await ctx.api().post('/booking/auth/otp/verify', { phone: kept, code }).expect(200);
+      expect((await ctx.api().post('/booking/auth/otp/request', { phone: off }).expect(200)).body.devCode).toBeUndefined();
+
+      // Switched on by hand afterwards, it is an ordinary login again and follows the next suspension both ways.
+      await A().patch(`/users/${offLogin.id}`, { active: true }).expect(200);
+      await A().post(`/parties/${company.id}/status`, { status: 'SUSPENDED' }).expect(201);
+      await A().post(`/parties/${company.id}/status`, { status: 'ACTIVE' }).expect(201);
+      expect(await activeOf(offLogin.id)).toBe(true);
+    });
+
     it('erases a customer only with no open bookings, and exports what it holds', async () => {
       const c = await signUp();
       const { order } = await book(c.token);

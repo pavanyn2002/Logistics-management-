@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Injectable, Logger, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { Cron, Interval } from '@nestjs/schedule';
 import { Payment, PaymentGateway, Prisma, Refund, Role } from '@prisma/client';
 import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
@@ -130,6 +131,9 @@ export class PaymentsService {
       if (err instanceof PaymentError) throw new DomainError('BAD_GATEWAY_CONFIG', err.message, 400);
       throw err;
     }
+    if (dto.enabled && this.needsPublicUrl(adapter)) {
+      throw new DomainError('PUBLIC_URL_REQUIRED', 'Set PUBLIC_BASE_URL (the address customers open this site at) on the server first: the checkout sends the customer back to their booking there', 400);
+    }
     if (dto.enabled && !dto.webhookSecret && !current?.webhookSecretEnc) {
       throw new DomainError('WEBHOOK_SECRET_REQUIRED', 'Set the webhook secret: without it no payment can be confirmed', 400);
     }
@@ -143,11 +147,19 @@ export class PaymentsService {
     return this.view(saved);
   }
 
+  /**
+   * A real aggregator sends the customer back to an absolute address; without PUBLIC_BASE_URL there is none to give
+   * it. The test aggregator's checkout is a page of this site, so a path is enough for it.
+   */
+  private needsPublicUrl(adapter: { testOnly?: boolean }): boolean {
+    return !adapter.testOnly && !this.config.publicBaseUrl;
+  }
+
   /** The switched-on gateway, or null. */
   private async active() {
     const gw = await this.prisma.paymentGateway.findFirst({ where: { enabled: true } });
     const adapter = gw ? this.adapters.get(gw.code) : undefined;
-    if (!gw || !adapter || (adapter.testOnly && this.config.env === 'production')) return null;
+    if (!gw || !adapter || (adapter.testOnly && this.config.env === 'production') || this.needsPublicUrl(adapter)) return null;
     return { gw, adapter, config: this.configOf(gw) };
   }
 
@@ -273,7 +285,7 @@ export class PaymentsService {
     if (payment.status === 'PAID') return;
     await lockOrder(tx, payment.orderId);
     if (n.amountPaise !== payment.amountPaise) {
-      await this.alert(tx, 'PAYMENT_AMOUNT_MISMATCH', payment.orderId, payment.id, `The aggregator reported ${n.amountPaise} paise paid against a payment of ${payment.amountPaise}; check it in the aggregator's dashboard.`);
+      await this.alert(tx, 'PAYMENT_AMOUNT_MISMATCH', payment.orderId, payment.id, `The aggregator reported ${rupeesText(n.amountPaise)} paid against a payment of ${rupeesText(payment.amountPaise)}; check it in the aggregator's dashboard.`);
       return;
     }
     // Two notices of the same payment (a webhook and a reconciliation, or two events for one payment) can both get
@@ -349,7 +361,7 @@ export class PaymentsService {
     const left = refundDue(payment.amountPaise, refundedSoFar(payment.refunds));
     const amount = amountPaise ?? left;
     if (amount <= 0) return null;
-    if (amount > left) throw new DomainError('REFUND_TOO_LARGE', `At most ${left} paise is left to refund on this payment`, 422, { leftPaise: left });
+    if (amount > left) throw new DomainError('REFUND_TOO_LARGE', `At most ${rupeesText(left)} is left to refund on this payment`, 422, { leftPaise: left });
     return tx.refund.create({ data: { paymentId, amountPaise: amount, reason, createdById: userId ?? 'system' } });
   }
 
@@ -392,7 +404,7 @@ export class PaymentsService {
   private async refundFailed(tx: Tx, refund: Refund, orderId: string, reason: string) {
     const done = await tx.refund.updateMany({ where: { id: refund.id, status: 'PENDING' }, data: { status: 'FAILED', error: reason.slice(0, 300) } });
     if (!done.count) return;
-    await this.alert(tx, 'REFUND_FAILED', orderId, refund.id, `A refund of ${refund.amountPaise} paise could not be made (${reason.slice(0, 120)}); refund it again from the order.`);
+    await this.alert(tx, 'REFUND_FAILED', orderId, refund.id, `A refund of ${rupeesText(refund.amountPaise)} could not be made (${reason.slice(0, 120)}); refund it again from the order.`);
   }
 
   /**
@@ -407,7 +419,7 @@ export class PaymentsService {
     await this.sendRefunds(due.map((r) => r.id));
     const stale = await this.prisma.refund.findMany({ where: { status: 'PENDING', providerRefundId: null, createdAt: { lte: new Date(now.getTime() - RESEND_REFUND_FOR_MS) } }, include: { payment: { select: { orderId: true } } }, take: 50 });
     for (const r of stale) {
-      await this.alert(this.prisma, 'REFUND_UNCONFIRMED', r.payment.orderId, r.id, `A refund of ${r.amountPaise} paise was never confirmed by the aggregator; check it in the aggregator's dashboard before refunding again.`);
+      await this.alert(this.prisma, 'REFUND_UNCONFIRMED', r.payment.orderId, r.id, `A refund of ${rupeesText(r.amountPaise)} was never confirmed by the aggregator; check it in the aggregator's dashboard before refunding again.`);
     }
     return due.length;
   }
@@ -578,7 +590,7 @@ export class PaymentsService {
   async list(q: PaymentListQuery) {
     const where: Prisma.PaymentWhereInput = { ...(q.status ? { status: q.status } : {}), ...(q.refunds ? { refunds: { some: { status: q.refunds } } } : {}) };
     const [items, total] = await Promise.all([
-      this.prisma.payment.findMany({ where, include: { refunds: true, order: { select: { orderNo: true, customer: { select: { name: true } } } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.payment.findMany({ where, include: { refunds: true, order: { select: { orderNo: true, customer: { select: { name: true } } } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.payment.count({ where }),
     ]);
     return { items, total };

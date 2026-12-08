@@ -397,7 +397,7 @@ export class BookingService {
     const party = await this.account(user);
     const where: Prisma.OrderWhereInput = { customerId: party.id, ...(q.status ? { status: q.status } : {}) };
     const [rows, total] = await Promise.all([
-      this.prisma.order.findMany({ where, select: BOOKING_ORDER_SELECT, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.order.findMany({ where, select: BOOKING_ORDER_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.order.count({ where }),
     ]);
     return { items: rows.map((r) => toBookingOrder(r, this.config.publicBaseUrl)), total };

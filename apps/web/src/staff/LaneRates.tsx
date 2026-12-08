@@ -5,7 +5,7 @@ import { fmtDate, label, textError, toDateInput } from '../lib/format';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
 import type { LaneRate } from '../lib/types';
-import { Button, Card, ConfirmButton, ErrorBanner, PageHeader, PartyPicker, QueryView, SelectField, Table, TextField, errs, options, useAction, useForm, type PickedParty } from '../ui';
+import { Button, Card, ConfirmButton, ErrorBanner, ListCut, PageHeader, PartyPicker, QueryView, SelectField, Table, TextField, errs, options, useAction, useForm, type PickedParty } from '../ui';
 import { useVehicleTypes } from './Orders';
 
 interface RateForm {
@@ -69,7 +69,7 @@ function AddRate() {
 
 export function LaneRates() {
   const user = useUser();
-  const query = useQuery({ queryKey: ['lane-rates'], queryFn: () => api.get<LaneRate[]>('/lane-rates') });
+  const query = useQuery({ queryKey: ['lane-rates'], queryFn: () => api.list<LaneRate>('/lane-rates') });
   const canDelete = can(user.role, 'laneRate.delete');
   return (
     <>
@@ -77,8 +77,9 @@ export function LaneRates() {
       <div className="stack">
         {can(user.role, 'laneRate.create') && <AddRate />}
         <Card title="Rate card">
+          <ListCut cutAt={query.data?.cutAt} advice="These are the newest; older rates are not listed here." />
           <QueryView query={query} empty="No lane rates yet.">
-            {(rates) => (
+            {({ items: rates }) => (
               <Table>
                 <thead>
                   <tr>

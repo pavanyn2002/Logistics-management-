@@ -6,7 +6,7 @@ import { fmtAgo, fmtDate, textError } from '../lib/format';
 import { EmbedPickerSection } from './EmbedPicker';
 import { WebhooksSection } from './Webhooks';
 import {
-  ActionButton, Badge, Button, Card, ConfirmButton, CopyField, ErrorBanner, Modal, Notice, PageHeader, PartyPicker, QueryView, Table, TextField,
+  ActionButton, Badge, Button, Card, ConfirmButton, CopyField, ErrorBanner, ListCut, Modal, Notice, PageHeader, PartyPicker, QueryView, Table, TextField,
   errs, useAction, useForm, type PickedParty,
 } from '../ui';
 
@@ -151,7 +151,7 @@ function ClientCard({ client, onIssued }: { client: ApiClientRow; onIssued: (k: 
 }
 
 export function ApiClients() {
-  const query = useQuery({ queryKey: ['api-clients'], queryFn: () => api.get<ApiClientRow[]>('/api-clients') });
+  const query = useQuery({ queryKey: ['api-clients'], queryFn: () => api.list<ApiClientRow>('/api-clients') });
   const [shown, setShown] = useState<{ key: IssuedKey; client: string } | null>(null);
   return (
     <>
@@ -159,7 +159,7 @@ export function ApiClients() {
       <div className="stack">
         <AddClient />
         <QueryView query={query} empty="No API clients yet.">
-          {(clients) => (
+          {({ items: clients }) => (
             <div className="stack">
               {clients.map((c) => (
                 <ClientCard key={c.id} client={c} onIssued={(k, cl) => setShown({ key: k, client: cl.name })} />
@@ -167,6 +167,7 @@ export function ApiClients() {
             </div>
           )}
         </QueryView>
+        <ListCut cutAt={query.data?.cutAt} advice="These are the newest clients; older ones are not listed here." />
       </div>
       {shown && <ShowKey issued={shown.key} client={shown.client} onClose={() => setShown(null)} />}
     </>

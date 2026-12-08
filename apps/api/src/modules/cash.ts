@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { PaymentMode, Prisma, Role, TripStatus } from '@prisma/client';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
@@ -103,10 +104,10 @@ export class CashService {
       if (trip.cashCollection) throw new DomainError('ALREADY_COLLECTED', 'The cash for this trip is already recorded', 409);
       if (trip.invoice) throw new DomainError('INVOICE_ISSUED', 'The invoice is already raised; record the payment against it', 409);
       const { gst } = await this.finance.invoiceFigures(tx, trip);
-      if (dto.amountPaise > gst.totalPaise) throw new DomainError('CASH_OVER_DUE', `The customer owes ${gst.totalPaise} paise; record no more than that`);
+      if (dto.amountPaise > gst.totalPaise) throw new DomainError('CASH_OVER_DUE', `The customer owes ${rupeesText(gst.totalPaise)}; record no more than that`);
       // The receiver pays the whole fare before the goods are handed over: a part would leave the rest on the sender.
       if (trip.order.fareAtDrop && dto.amountPaise !== gst.totalPaise) {
-        throw new DomainError('FARE_AMOUNT_MISMATCH', `Take the whole fare, ${gst.totalPaise} paise, at the drop`, 422, { toCollectPaise: gst.totalPaise });
+        throw new DomainError('FARE_AMOUNT_MISMATCH', `Take the whole fare, ${rupeesText(gst.totalPaise)}, at the drop`, 422, { toCollectPaise: gst.totalPaise });
       }
       if (upi) await assertUpiReferenceFree(tx, dto.reference!);
 
@@ -168,7 +169,7 @@ export class CashService {
     return this.prisma.$transaction(async (tx) => {
       await lockDriverCash(tx, dto.driverId);
       const held = await driverCashHeld(tx, dto.driverId);
-      if (dto.amountPaise > held) throw new DomainError('DEPOSIT_EXCEEDS_HELD', `This driver holds ${held} paise in cash; deposit no more than that`);
+      if (dto.amountPaise > held) throw new DomainError('DEPOSIT_EXCEEDS_HELD', `This driver holds ${rupeesText(held)} in cash; deposit no more than that`);
 
       const deposit = await tx.cashDeposit.create({ data: { driverId: dto.driverId, amountPaise: dto.amountPaise, mode: dto.mode, reference: dto.reference, createdById: user.id } });
       // Fares and the goods' value are one pile of cash in the driver's hands: the deposit clears the oldest first.

@@ -8,7 +8,7 @@ import { fmtDateTime, label } from '../lib/format';
 import { formatPaise, parseRupees, rupeesError } from '../lib/money';
 import { can } from '../lib/perm';
 import type { Party } from '../lib/types';
-import { ActionButton, Badge, Button, Card, ConfirmButton, ErrorBanner, PageHeader, QueryView, SelectField, Table, TextField, useAction } from '../ui';
+import { ActionButton, Badge, Button, Card, ConfirmButton, ErrorBanner, PageHeader, ListCut, QueryView, SelectField, Table, TextField, useAction } from '../ui';
 
 /** Downloads a statement: the CSV needs the bearer header, so it is fetched through the API client. */
 function CsvButton({ r }: { r: Remittance }) {
@@ -60,12 +60,12 @@ function DueTable() {
 
 /** UPI payments taken at drops, checked against the bank statement before they are paid on (review of L35). */
 function UpiToCheck() {
-  const query = useQuery({ queryKey: ['cod-upi'], queryFn: () => api.get<UpiToConfirm[]>('/cod/upi') });
+  const query = useQuery({ queryKey: ['cod-upi'], queryFn: () => api.list<UpiToConfirm>('/cod/upi') });
   return (
     <Card title="UPI to check against the bank statement" testId="cod-upi">
       <p className="hint">A UPI payment is paid on to the merchant once you find its reference on the bank statement. One that never arrived becomes cash the driver owes.</p>
       <QueryView query={query} empty="No UPI payments are waiting to be checked.">
-        {(rows) => (
+        {({ items: rows }) => (
           <Table>
             <thead>
               <tr>
@@ -97,16 +97,17 @@ function UpiToCheck() {
           </Table>
         )}
       </QueryView>
+      <ListCut cutAt={query.data?.cutAt} advice="These are the oldest; the rest appear as these are checked." />
     </Card>
   );
 }
 
 function Remittances() {
-  const query = useQuery({ queryKey: ['cod-remittances'], queryFn: () => api.get<Remittance[]>('/cod/remittances') });
+  const query = useQuery({ queryKey: ['cod-remittances'], queryFn: () => api.list<Remittance>('/cod/remittances') });
   return (
     <Card title="Statements" testId="cod-remittances">
       <QueryView query={query} empty="No statements yet. Draft one from what is ready to pay.">
-        {(rows) => (
+        {({ items: rows }) => (
           <Table>
             <thead>
               <tr>
@@ -156,6 +157,7 @@ function Remittances() {
           </Table>
         )}
       </QueryView>
+      <ListCut cutAt={query.data?.cutAt} advice="These are the latest statements." />
     </Card>
   );
 }

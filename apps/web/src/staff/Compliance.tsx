@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { can } from '../lib/perm';
 import type { ComplianceRule, OverrideRow, RuleSeverity } from '../lib/types';
-import { ActionButton, Badge, ConfirmButton, Notice, PageHeader, QueryView, Table } from '../ui';
+import { ActionButton, Badge, ConfirmButton, ListCut, Notice, PageHeader, QueryView, Table } from '../ui';
 
 function paramsText(params: Record<string, unknown>): string {
   const entries = Object.entries(params ?? {});
@@ -78,12 +78,13 @@ export function ComplianceRules() {
 }
 
 export function ComplianceOverrides() {
-  const query = useQuery({ queryKey: ['compliance-overrides'], queryFn: () => api.get<OverrideRow[]>('/compliance/overrides') });
+  const query = useQuery({ queryKey: ['compliance-overrides'], queryFn: () => api.list<OverrideRow>('/compliance/overrides') });
   return (
     <>
       <PageHeader title="Compliance overrides" sub="Trips dispatched although a blocking rule failed, with who allowed it and why." />
+      <ListCut cutAt={query.data?.cutAt} advice="These are the latest." />
       <QueryView query={query} empty="No trip has been dispatched on an override.">
-        {(rows) => (
+        {({ items: rows }) => (
           <Table>
             <thead>
               <tr>

@@ -264,7 +264,8 @@ function PaidForm({ label: text, action, success }: { label: string; action: (re
 function Advances({ trip }: { trip: TripDetailData }) {
   const user = useUser();
   const total = trip.advances.reduce((s, a) => s + a.amountPaise, 0);
-  const open = !['SETTLED', 'CLOSED', 'CANCELLED'].includes(trip.status) && (!trip.settlement || trip.settlement.status === 'DRAFT');
+  // As the API takes them: not on a trip that is settled, closed, cancelled, or a failed attempt booked again.
+  const open = !['SETTLED', 'CLOSED', 'CANCELLED', 'REBOOKED'].includes(trip.status) && (!trip.settlement || trip.settlement.status === 'DRAFT');
   const form = useForm({ amount: '', mode: 'BANK', reference: '' }, (v) => {
     const paise = parseRupees(v.amount);
     const headroom = (trip.hirePricePaise ?? 0) - total;

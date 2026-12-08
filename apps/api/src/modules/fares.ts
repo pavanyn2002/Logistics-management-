@@ -5,18 +5,23 @@ import { IsBoolean, IsDateString, IsEnum, IsInt, IsLatitude, IsLongitude, IsOpti
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { PricingSourceCode, canonicalJson, orderIntakeRefusal, pricingSources } from '../domain/channels';
 import { estimateRoadKm, haversineKm } from '../domain/eway';
 import { FareLine, driverEarning, estimateMinutes, estimateRoadMetres, freightLine, inWindow, localMinuteOfDay, quoteFare, waitingCharge } from '../domain/fares';
 import { lanePricePaise } from '../domain/money';
 import { PINCODE } from '../domain/service-area';
+import { localDate } from '../domain/slots';
 import { kmOf, minutesOf } from '../domain/maps';
 import { CitiesService } from './cities';
 import { FinanceService } from './finance';
 import { MapsService } from './maps';
 import { SettingsService } from './settings';
 import { fareOnlyPaise } from '../domain/booking-rules';
+
+/** Fare or earning rules listed at once. */
+const RULE_LIST_LIMIT = 500;
 
 type Db = Prisma.TransactionClient | PrismaService;
 type Tx = Prisma.TransactionClient;
@@ -403,14 +408,16 @@ export class FaresService {
     return db.fareRule.create({ data: { ...dto, validFrom, validTo, createdById: userId } });
   }
 
-  listFareRules(q: FareRuleQuery) {
+  /** An answer cut at the limit says so (X-List-Cut). */
+  async listFareRules(q: FareRuleQuery) {
     const now = new Date();
-    return this.prisma.fareRule.findMany({
+    const rows = await this.prisma.fareRule.findMany({
       where: { cityId: q.cityId, vehicleType: q.vehicleType, serviceType: q.serviceType, ...(q.current ? currentAt(now) : {}) },
       include: { city: { select: { code: true, name: true } } },
       orderBy: [{ cityId: 'asc' }, { vehicleType: 'asc' }, { serviceType: 'asc' }, { validFrom: 'desc' }],
-      take: 500,
+      take: RULE_LIST_LIMIT + 1,
     });
+    return capList(rows, RULE_LIST_LIMIT);
   }
 
   async createEarningRule(dto: CreateEarningRuleDto, userId: string, db: Db = this.prisma) {
@@ -426,8 +433,8 @@ export class FaresService {
     return db.earningRule.create({ data: { ...dto, validFrom, validTo, createdById: userId } });
   }
 
-  listEarningRules(q: EarningRuleQuery) {
-    return this.prisma.earningRule.findMany({ where: { vehicleType: q.vehicleType }, orderBy: [{ vehicleType: 'asc' }, { validFrom: 'desc' }], take: 500 });
+  async listEarningRules(q: EarningRuleQuery) {
+    return capList(await this.prisma.earningRule.findMany({ where: { vehicleType: q.vehicleType }, orderBy: [{ vehicleType: 'asc' }, { validFrom: 'desc' }], take: RULE_LIST_LIMIT + 1 }), RULE_LIST_LIMIT);
   }
 
   /** The city's name for a change summary; an unknown city is refused when the change is checked. */
@@ -437,7 +444,8 @@ export class FaresService {
 
   /** How a rule is named in a change summary. */
   async ruleLabel(kind: 'fareRule' | 'earningRule', id: string): Promise<string> {
-    const from = (d: Date) => d.toISOString().slice(0, 10);
+    // The India day the rule starts on, as staff entered it.
+    const from = (d: Date) => localDate(d);
     if (kind === 'fareRule') {
       const r = await this.prisma.fareRule.findUnique({ where: { id }, select: { vehicleType: true, serviceType: true, validFrom: true, city: { select: { name: true } } } });
       if (!r) throw notFound('Fare rule');

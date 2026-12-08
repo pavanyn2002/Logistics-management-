@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { fmtDateTime, label, toLocalInput } from '../lib/format';
 import { EARNING_KINDS, type EarningRule, type EarningRuleForm, earningRuleBody, earningText, ruleState, validateEarningRule } from '../lib/fares';
-import { Badge, Button, Card, ConfirmButton, ErrorBanner, QueryView, SelectField, Table, TextField, options, useAction, useForm } from '../ui';
+import { Badge, Button, Card, ConfirmButton, ErrorBanner, ListCut, QueryView, SelectField, Table, TextField, options, useAction, useForm } from '../ui';
 import { useVehicleTypes } from './Orders';
 
 const STATE_BADGE = { CURRENT: 'ACTIVE', UPCOMING: 'PENDING', ENDED: 'CLOSED' } as const;
@@ -51,12 +51,13 @@ function AddEarningRule() {
 
 /** Driver earning rules: what the vehicle owner is paid per trip when staff leave the hire price empty, and what auto-dispatch offers. */
 export function EarningRules({ canManage }: { canManage: boolean }) {
-  const query = useQuery({ queryKey: ['earning-rules'], queryFn: () => api.get<EarningRule[]>('/earning-rules') });
+  const query = useQuery({ queryKey: ['earning-rules'], queryFn: () => api.list<EarningRule>('/earning-rules') });
   return (
     <Card title="Driver earning rules">
       {canManage && <AddEarningRule />}
+      <ListCut cutAt={query.data?.cutAt} advice="Rules of the later vehicle types are not listed." />
       <QueryView query={query} empty="No earning rules. Auto-dispatch cannot offer an order without one for its vehicle type.">
-        {(rules) => (
+        {({ items: rules }) => (
           <Table>
             <thead>
               <tr>

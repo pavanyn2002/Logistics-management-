@@ -5,6 +5,7 @@ import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, 
 import { AuthUser, CurrentUser, Roles } from '../common/auth';
 import { MAX_PAISE, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { ApprovalsService, answer } from './approvals';
 import { orderIntakeRefusal, taxModeFor } from '../domain/channels';
@@ -23,6 +24,9 @@ import { BookingRulesService, StaffCancelDto } from './booking-rules';
 import { lockOrder } from '../common/order-lock';
 import { closeOpenOrder } from './order-close';
 import { recordOrderEvent } from './webhooks';
+
+/** Lane rates listed at once. */
+const LANE_RATE_LIMIT = 500;
 
 const STATE = /^[0-9]{2}$/;
 
@@ -387,7 +391,7 @@ export class OrdersService {
       ...(q.q ? { OR: [{ orderNo: { contains: q.q, mode: 'insensitive' } }, { pickupCity: { contains: q.q, mode: 'insensitive' } }, { dropCity: { contains: q.q, mode: 'insensitive' } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      this.prisma.order.findMany({ where, include: { customer: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.order.findMany({ where, include: { customer: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.order.count({ where }),
     ]);
     return { items, total };
@@ -446,13 +450,15 @@ export class OrdersController {
   }
 
   @Get('lane-rates')
-  listRates(@Query() q: LaneRateQuery) {
-    return this.prisma.laneRate.findMany({
+  async listRates(@Query() q: LaneRateQuery) {
+    // Newest first; an answer cut at the limit says so (X-List-Cut).
+    const rows = await this.prisma.laneRate.findMany({
       where: q.customerId ? { customerId: q.customerId } : {},
       include: { customer: { select: { id: true, name: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 500,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: LANE_RATE_LIMIT + 1,
     });
+    return capList(rows, LANE_RATE_LIMIT);
   }
 
   @Delete('lane-rates/:id')

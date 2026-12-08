@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { ApiClient, ApiError } from '../lib/api';
 import { ActionQueue } from '../lib/actionQueue';
 import { MemoryStorage } from '../lib/storage';
@@ -314,5 +315,35 @@ describe('a drop that cannot be made', () => {
     await fireEvent.press(await screen.findByText('The receiver refused: gave the cash back'));
     await waitFor(() => expect(posts).toEqual([['/trips/t1/cod/refund', {}]]));
   });
-});
 
+  it('sends the same receipt again when a charge is tried twice, so the customer is charged once', async () => {
+    const camera = ImagePicker.launchCameraAsync as jest.Mock;
+    camera.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///receipt.jpg', fileName: 'receipt.jpg', mimeType: 'image/jpeg' }] });
+    let tries = 0;
+    // The first try reaches the server but its answer is lost; the second is told the receipt is already on a charge.
+    const { api, posts } = fakeApi([trip('IN_TRANSIT')], async (path) => {
+      if (!path.endsWith('/pass-through')) return {};
+      if (tries++ === 0) throw new ApiError(0, 'NETWORK', 'Cannot reach the server');
+      throw new ApiError(409, 'RECEIPT_USED', 'This receipt is already on a charge');
+    });
+    const upload = jest.fn(async () => ({ id: 'file-1', mime: 'image/jpeg' }));
+    (api as unknown as { upload: typeof upload }).upload = upload;
+    const charges = () => posts.filter(([path]) => path.endsWith('/pass-through')).map(([, body]) => body);
+    try {
+      await show(api);
+      await fireEvent.changeText(await screen.findByLabelText('₹'), '40');
+      await fireEvent.press(screen.getByText('Take a photo'));
+      expect(await screen.findByText('Cannot reach the server')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Take a photo'));
+      await waitFor(() => expect(charges()).toHaveLength(2));
+      const charge = { kind: 'PARKING', amountPaise: 40_00, fileId: 'file-1' };
+      expect(charges()).toEqual([charge, charge]);
+      expect(upload).toHaveBeenCalledTimes(1);
+      // Taken as saved: the amount is cleared and no error is left on the screen.
+      await waitFor(() => expect(screen.getByLabelText('₹').props.value).toBe(''));
+      expect(screen.queryByText('This receipt is already on a charge')).toBeNull();
+    } finally {
+      camera.mockResolvedValue({ canceled: true, assets: [] });
+    }
+  });
+});

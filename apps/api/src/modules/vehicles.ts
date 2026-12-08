@@ -67,7 +67,7 @@ export class VehiclesController {
       ...(q.q ? { regNo: { contains: normaliseRegNo(q.q) } } : {}),
     };
     const [items, total] = await Promise.all([
-      this.prisma.vehicle.findMany({ where, include: { owner: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.vehicle.findMany({ where, include: { owner: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.vehicle.count({ where }),
     ]);
     return { items, total };

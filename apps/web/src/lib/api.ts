@@ -1,6 +1,15 @@
 import type { Session, StoredFileInfo, User } from './types';
 
 /** Any failed request, in one shape the UI can show: the API's `{ code, message, details }` plus the HTTP status. */
+/** The API sets it, to the number of rows shown, on a list it cut at its limit. */
+const LIST_CUT_HEADER = 'X-List-Cut';
+
+/** A list read up to a limit: `cutAt` is that limit when there were more rows than it, else null. */
+export interface CutList<T> {
+  items: T[];
+  cutAt: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -218,8 +227,16 @@ export function createApiClient(opts: ApiClientOptions) {
     return (await readJson(res)) as T;
   }
 
+  async function list<T>(path: string, query?: Query, signal?: AbortSignal): Promise<CutList<T>> {
+    const res = await execute('GET', path, { query, signal });
+    const limit = Number(res.headers.get(LIST_CUT_HEADER));
+    return { items: (await readJson(res)) as T[], cutAt: Number.isInteger(limit) && limit > 0 ? limit : null };
+  }
+
   return {
     get: <T>(path: string, query?: Query, signal?: AbortSignal) => request<T>('GET', path, { query, signal }),
+    /** A list the API reads up to a fixed number of rows, with whether rows were left out. */
+    list,
     post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, { body }),
     put: <T>(path: string, body: unknown = {}) => request<T>('PUT', path, { body }),
     patch: <T>(path: string, body: unknown = {}) => request<T>('PATCH', path, { body }),
@@ -329,6 +346,14 @@ export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return 'Something went wrong';
+}
+
+/**
+ * A write refused because the record changed under the page (409: another person moved the trip, the document was
+ * already verified). What the page shows is out of date, so it is read again.
+ */
+export function isStaleRefusal(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409;
 }
 
 /** Validation failures carry a list of field messages in `details`. */

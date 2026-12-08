@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { DISPATCH_REFRESH_MS, DISPATCH_STATUSES, type DispatchDetail, type DispatchRow, dispatchActions, distanceText, isRunning, outcomeText, secondsLeft } from '../lib/dispatch';
 import { fmtAgo, fmtDateTime, fmtTime, label } from '../lib/format';
 import { formatPaise } from '../lib/money';
-import { ActionButton, Badge, ConfirmButton, PageHeader, QueryView, Table, useListParams } from '../ui';
+import { ActionButton, Badge, ConfirmButton, ListCut, PageHeader, QueryView, Table, useListParams } from '../ui';
 
 const STATUS_TONE: Record<string, string> = { SEARCHING: 'IN_PROGRESS', OFFERED: 'PENDING', ASSIGNED: 'ACTIVE', FAILED: 'REJECTED', STOPPED: 'WITHDRAWN' };
 const OFFER_TONE: Record<string, string> = { OFFERED: 'PENDING', ACCEPTED: 'ACTIVE', DECLINED: 'DECLINED', EXPIRED: 'WITHDRAWN', WITHDRAWN: 'WITHDRAWN', FAILED: 'REJECTED' };
@@ -147,13 +147,13 @@ export function Dispatch() {
   const status = p.get('status');
   const query = useQuery({
     queryKey: ['dispatch-board', status],
-    queryFn: () => api.get<DispatchRow[]>('/dispatch', { status }),
+    queryFn: () => api.list<DispatchRow>('/dispatch', { status }),
     refetchInterval: DISPATCH_REFRESH_MS,
     placeholderData: (prev) => prev,
   });
   return (
     <>
-      <PageHeader title="Dispatch board" sub={`Same-city orders being offered to nearby drivers, one at a time. Refreshes every ${DISPATCH_REFRESH_MS / 1000} seconds; the latest 200 searches are shown.`} />
+      <PageHeader title="Dispatch board" sub={`Same-city orders being offered to nearby drivers, one at a time. Refreshes every ${DISPATCH_REFRESH_MS / 1000} seconds.`} />
       <div className="filters">
         <select className="input" aria-label="Search status" value={status} onChange={(e) => p.set('status', e.target.value)}>
           <option value="">All searches</option>
@@ -165,8 +165,9 @@ export function Dispatch() {
         </select>
       </div>
       <QueryView query={query} empty={status ? `No ${label(status).toLowerCase()} searches.` : 'No searches yet. Searches start on their own for open same-city orders when auto-dispatch is switched on in Settings.'}>
-        {(rows) => <DispatchTable rows={rows} />}
+        {({ items }) => <DispatchTable rows={items} />}
       </QueryView>
+      <ListCut cutAt={query.data?.cutAt} advice="These are the latest searches; choose a status above to find an older one." />
     </>
   );
 }

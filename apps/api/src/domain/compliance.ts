@@ -1,4 +1,5 @@
 import type { DocStatus, DocType, RecordStatus, RuleSeverity } from '@prisma/client';
+import { localDate } from './slots';
 
 export interface DocLite {
   type: DocType;
@@ -35,7 +36,8 @@ export interface CheckResult {
 type Params = Record<string, unknown>;
 type CheckFn = (ctx: ComplianceContext, params: Params) => { passed: boolean; message: string };
 
-const fmt = (d: Date) => d.toISOString().slice(0, 10);
+// The India day: a trip ending at 02:00 India time ends on that day, not the UTC day before.
+const fmt = (d: Date) => localDate(d);
 const metaOf = (d: DocLite | undefined): Record<string, unknown> => (d?.meta && typeof d.meta === 'object' ? (d.meta as Record<string, unknown>) : {});
 
 /** Best usable document of a type: verified first, then the one that expires last. */

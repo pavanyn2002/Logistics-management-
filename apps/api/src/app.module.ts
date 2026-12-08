@@ -2,6 +2,7 @@ import { Module, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AuditInterceptor } from './common/audit.interceptor';
+import { ListCutInterceptor } from './common/list-cut';
 import { AuthGuard } from './common/auth';
 import { AllExceptionsFilter } from './common/errors';
 import { PrismaService } from './common/prisma.service';
@@ -112,6 +113,7 @@ import { PaymentsController, PaymentsService } from './modules/payments';
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: ListCutInterceptor },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: false } }) },
   ],

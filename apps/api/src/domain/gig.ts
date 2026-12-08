@@ -5,6 +5,7 @@
  * ⚠ The wording, the grounds and the periods are placeholders for the client's lawyer to confirm.
  */
 import type { Language } from './languages';
+import { localDate } from './slots';
 
 // The periods (terms notice s.12, deactivation notice s.14, payouts s.15, the dispute report s.22) are settings
 // (`gig`), defaulting to the Act's, so a change in the law or its reading needs no code (task L46).
@@ -43,6 +44,12 @@ export const DEACTIVATION_GROUND_CODES = Object.keys(DEACTIVATION_GROUNDS) as De
 export function deactivationEffectiveAt(ground: DeactivationGround, noticeAt: Date, noticeDays: number): Date {
   return DEACTIVATION_GROUNDS[ground].immediate ? noticeAt : new Date(noticeAt.getTime() + noticeDays * DAY);
 }
+
+/**
+ * The day a notice names to a driver (terms starting, a deactivation taking effect): the India date of the moment.
+ * The UTC date is the day before for anything from midnight to 05:30 India time, which is when terms start.
+ */
+export const noticeDay = (at: Date): string => localDate(at);
 
 /**
  * One cell of a CSV file for a spreadsheet: quoted, and text starting with a formula character neutralised so the
@@ -91,7 +98,7 @@ export interface ExplainerFacts {
   earnings: { vehicleType: string; kind: 'SHARE' | 'FIXED_PLUS_KM'; shareBps: number | null; fixedPaise: number | null; perKmPaise: number | null }[];
 }
 
-const rs = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const rs = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const pct = (bps: number) => `${(bps / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
 
 function earningText(e: ExplainerFacts['earnings'][number], lang: Language): string {

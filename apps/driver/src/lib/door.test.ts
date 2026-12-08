@@ -1,7 +1,16 @@
-import { doorDue, giveBackPaths, rupees, upiReference } from './door';
+import { alreadyTaken, doorDue, giveBackPaths, rupees, upiReference } from './door';
 
 const cod = (codPaise: number, taken = false) => ({ codPaise, collection: taken ? { amountPaise: codPaise, mode: 'CASH' as const, collectedAt: '2026-12-06T06:00:00Z' } : null });
 const fare = (atDrop: boolean, taken = false) => ({ paymentMode: 'CASH', toCollectPaise: 120_00, atDrop, collection: taken ? { amountPaise: 120_00, collectedAt: '2026-12-06T06:00:00Z' } : null });
+
+describe('a payment sent again after a lost answer', () => {
+  it('counts as taken when the server already holds it, and as a failure otherwise', () => {
+    expect(alreadyTaken({ status: 409, code: 'ALREADY_COLLECTED' })).toBe(true);
+    expect(alreadyTaken({ status: 409, code: 'NOT_AT_DROP' })).toBe(false);
+    expect(alreadyTaken(new Error('Network request failed'))).toBe(false);
+    expect(alreadyTaken(null)).toBe(false);
+  });
+});
 
 describe('money at the door', () => {
   it('takes the goods\' value and a receiver-paid fare only at the drop, and says what waits for it before', () => {

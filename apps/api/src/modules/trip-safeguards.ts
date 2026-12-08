@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Injectable, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import { Order, Prisma, Role, ServiceType, Trip, TripStatus } from '@prisma/client';
 import { IsIn, IsLatitude, IsLongitude, IsOptional, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
 import { AnyUser, AuthUser, CurrentUser, Public, Roles, isStaff } from '../common/auth';
@@ -24,6 +25,9 @@ import { PushService } from './push';
 import { ReceiverService } from './receiver';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
+
+/** Messages of one trip's thread shown at once: the latest. */
+const THREAD_LIMIT = 200;
 
 /** What each failure reason means, for the trip's history when the driver adds no note. */
 const FAIL_TEXT: Record<FailReasonCode, string> = {
@@ -73,7 +77,7 @@ class AcceptDropChangeDto {
 const SAME_CITY: ServiceType[] = [ServiceType.CITY_ON_DEMAND, ServiceType.CITY_SCHEDULED];
 /** A drop can change until the vehicle reaches the old one. */
 const DROP_CHANGEABLE: TripStatus[] = ['ASSIGNED', 'AT_PICKUP', 'LOADED', 'IN_TRANSIT'];
-const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const rupees = rupeesText;
 
 interface NewDrop {
   dropName: string;
@@ -114,6 +118,12 @@ export class TripSafeguardsService {
     const actor = actorFor(user.role);
     const trip = await this.trips.load(id, user);
     const staff = actor === 'OPS';
+    // The same report sent again (the phone lost the answer and the driver tapped once more) is taken as made: the
+    // trip is already where the report put it, by this person, for this reason.
+    if (!staff && trip.status === (dto.action === 'RETURN' ? 'RETURNING' : 'HELD') && trip.failReason === (dto.reason ?? 'RECEIVER_ABSENT')) {
+      const last = await this.prisma.tripEvent.findFirst({ where: { tripId: id, type: 'DELIVERY_FAILED' }, orderBy: { createdAt: 'desc' }, select: { actorId: true } });
+      if (last?.actorId === user.id) return { trip, returnCharge: null };
+    }
     if (!staff && trip.status !== 'AT_DROP') throw new DomainError('NOT_AT_DROP', 'A failed delivery is reported at the drop', 409);
     if (staff && trip.status !== 'AT_DROP' && !(trip.status === 'HELD' && dto.action === 'RETURN')) {
       throw new DomainError('NOT_AT_DROP', 'A failed delivery is reported at the drop; held goods can then be returned', 409);
@@ -212,7 +222,8 @@ export class TripSafeguardsService {
   }
 
   private async thread(tripId: string, side: MessageSide, lang: Language, userId: string | null) {
-    const rows = await this.prisma.tripMessage.findMany({ where: { tripId }, orderBy: { createdAt: 'asc' }, take: 200 });
+    // The latest messages, oldest first: cutting from the start of a long thread would hide every new message.
+    const rows = (await this.prisma.tripMessage.findMany({ where: { tripId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: THREAD_LIMIT })).reverse();
     return {
       presets: PRESETS[side].map((code) => ({ code, text: PRESET_TEXTS[lang][code] })),
       items: rows.map((m) => ({

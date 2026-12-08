@@ -5,7 +5,7 @@ import { fmtDateTime, label, toLocalInput } from '../lib/format';
 import { FARE_SERVICE_TYPES, type FareRule, type FareRuleForm, nightText, ruleState, validateFareRule, fareRuleBody } from '../lib/fares';
 import { formatPaise } from '../lib/money';
 import { can } from '../lib/perm';
-import { Button, Card, CheckField, ConfirmButton, ErrorBanner, PageHeader, QueryView, SelectField, Table, TextField, options, useAction, useForm, useListParams } from '../ui';
+import { Button, Card, CheckField, ConfirmButton, ErrorBanner, ListCut, PageHeader, QueryView, SelectField, Table, TextField, options, useAction, useForm, useListParams } from '../ui';
 import { useCities } from './Cities';
 import { EarningRules, RuleStateBadge } from './EarningRules';
 import { useVehicleTypes } from './Orders';
@@ -133,7 +133,7 @@ export function Fares() {
   const cities = useCities();
   const types = useVehicleTypes();
   const filters = { cityId: p.get('cityId'), vehicleType: p.get('vehicleType'), serviceType: p.get('serviceType'), current: p.get('current') };
-  const query = useQuery({ queryKey: ['fare-rules', filters], queryFn: () => api.get<FareRule[]>('/fare-rules', filters), placeholderData: (prev) => prev });
+  const query = useQuery({ queryKey: ['fare-rules', filters], queryFn: () => api.list<FareRule>('/fare-rules', filters), placeholderData: (prev) => prev });
   const canManage = can(user.role, 'fareRule.manage');
   return (
     <>
@@ -168,8 +168,9 @@ export function Fares() {
             </select>
             <CheckField label="Only rules in force now" checked={filters.current === 'true'} onChange={(e) => p.set('current', e.target.checked ? 'true' : '')} />
           </div>
+          <ListCut cutAt={query.data?.cutAt} advice="Choose a city or vehicle type to see the rest." />
           <QueryView query={query} empty="No fare rules match. Same-city orders without a fare rule are priced from the rate card, or by hand.">
-            {(rules) => <FareRulesTable rules={rules} canEnd={canManage} />}
+            {({ items }) => <FareRulesTable rules={items} canEnd={canManage} />}
           </QueryView>
         </Card>
         {can(user.role, 'earningRule.list') && <EarningRules canManage={canManage} />}

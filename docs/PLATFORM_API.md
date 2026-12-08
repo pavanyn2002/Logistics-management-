@@ -201,11 +201,13 @@ to another slot of its hub, or books one for an order from a hub that has none; 
 `in_transit`, `at_drop`, `delivered`, `held` (receiver not available, goods kept for another attempt), `returning`,
 `returned` (back with the sender; the proof steps that follow are `info`, never `delivered`), `cancelled`, or `info`
 for internal steps (settlement, closing). If a trip is
-cancelled and the order reassigned, the events of both trips appear, each with its trip number.
+cancelled and the order reassigned, the events of both trips appear, each with its trip number. At most 500 trip
+events are returned, oldest first; if the order has more, the answer carries the header `X-List-Cut: 500`.
 
 `GET …/pod` returns `{tripNo, status, receiverName, otpVerified, shortageNote, submittedAt, verifiedAt, files}`, where
 `status` is `SUBMITTED`, `VERIFIED` (checked by the operator's staff) or `REJECTED` (the driver must resubmit), and
-each file has `{id, mime, size, path}`. Fetch a file with the same key at its `path`.
+each file has `{id, mime, size, path}`: the photos or scans, and the receiver's signature when one was drawn on the
+driver's phone (it may be the only file). Fetch a file with the same key at its `path`.
 
 ## Status webhooks (task L33, 6 Dec 2026)
 
@@ -314,7 +316,7 @@ transfer and marks it paid with the transfer reference.
 
 | Call | What it does |
 |---|---|
-| `GET /platform/cod/remittances` | Your statements, newest first: `{items: [{id, remittanceNo, status, codPaise, nettedPaise, totalPaise, reference, createdAt, paidAt}]}`: `codPaise` collected, `nettedPaise` your unpaid delivery invoices taken off it when that is agreed with you (task L44; 0 otherwise), `totalPaise` paid (when the invoices take the whole COD it is 0 and `reference` stays null). `status` is `DRAFT`, `PAID` or `CANCELLED` (withdrawn; its collections go on the next one). |
+| `GET /platform/cod/remittances` | Your latest 200 statements (the header `X-List-Cut: 200` is set when there are more), newest first: `{items: [{id, remittanceNo, status, codPaise, nettedPaise, totalPaise, reference, createdAt, paidAt}]}`: `codPaise` collected, `nettedPaise` your unpaid delivery invoices taken off it when that is agreed with you (task L44; 0 otherwise), `totalPaise` paid (when the invoices take the whole COD it is 0 and `reference` stays null). `status` is `DRAFT`, `PAID` or `CANCELLED` (withdrawn; its collections go on the next one). |
 | `GET /platform/cod/remittances/:id` | One statement with its lines (order, your reference, when and how it was taken, amount) and `invoices` taken off it (`invoiceNo`, `issuedAt`, `nettedPaise`, `trip.tripNo`); those invoices are paid by the statement. `404` for another account's. |
 | `GET /platform/cod/remittances/:id/csv` | The same as CSV, to reconcile against your orders: a total, then a "Less invoice" row for each invoice taken off and a "Paid" row. |
 

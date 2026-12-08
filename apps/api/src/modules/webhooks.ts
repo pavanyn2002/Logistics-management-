@@ -381,7 +381,7 @@ export class WebhooksService {
     const where: Prisma.WebhookDeliveryWhereInput = { endpointId, ...(q.status ? { status: q.status } : {}) };
     const [items, total] = await Promise.all([
       this.prisma.webhookDelivery.findMany({
-        where, orderBy: { createdAt: 'desc' }, ...paging(q),
+        where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q),
         select: {
           id: true, status: true, attempts: true, nextAttemptAt: true, lastAttemptAt: true, lastStatus: true, lastError: true, deliveredAt: true, createdAt: true,
           event: { select: { id: true, type: true, orderId: true, payload: true, createdAt: true } },

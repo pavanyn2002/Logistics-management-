@@ -1,6 +1,6 @@
 import { CHECKS, ComplianceContext, DEFAULT_RULES, DocLite, evaluateRules, gatePasses } from './compliance';
-import { ewayRequired, ewayValidUntil, ewayValidityDays, financialYear, haversineKm, seriesNumber } from './eway';
-import { applyBps, computeGst, computeSettlement, computeTds, lanePricePaise } from './money';
+import { ewayRequired, ewayValidUntil, ewayValidityDays, financialYear, haversineKm, indiaMonthStart, seriesNumber } from './eway';
+import { applyBps, computeGst, computeSettlement, computeTds, lanePricePaise, rupeesText } from './money';
 import { TRIP_TRANSITIONS, actorFor, canTransition, detentionSummary, nextStatuses } from './trip-state';
 
 const day = 86_400_000;
@@ -168,6 +168,16 @@ describe('trip state machine', () => {
 });
 
 describe('money', () => {
+  it('writes an amount for a person in rupees, with the paise in full when there are any', () => {
+    expect(rupeesText(125000)).toBe('Rs 1,250');
+    expect(rupeesText(125050)).toBe('Rs 1,250.50');
+    expect(rupeesText(1250)).toBe('Rs 12.50');
+    expect(rupeesText(5)).toBe('Rs 0.05');
+    expect(rupeesText(12_500_000_00)).toBe('Rs 1,25,00,000');
+    expect(rupeesText(-9950)).toBe('-Rs 99.50');
+    expect(rupeesText(0)).toBe('Rs 0');
+  });
+
   const rates = { individualBps: 100, otherBps: 200, noPanBps: 2000 };
   const tds = (over = {}) => ({ category: 'INDIVIDUAL_HUF' as const, exempt: false, declarationValidUntil: null, hasPan: true, rates, asOf: now, ...over });
 
@@ -340,6 +350,13 @@ describe('e-way bill and series', () => {
     expect(financialYear(new Date('2027-03-31T18:29:59Z'))).toBe('2026-27');
     expect(financialYear(new Date('2027-03-31T18:30:00Z'))).toBe('2027-28');
     expect(financialYear(new Date('2099-06-01T00:00:00Z'))).toBe('2099-00');
+  });
+
+  it('starts the month at midnight India time on the 1st', () => {
+    // 02:00 India time on 1 January is still 31 December in UTC: it belongs to January.
+    expect(indiaMonthStart(new Date('2026-12-31T20:30:00Z')).toISOString()).toBe('2026-12-31T18:30:00.000Z');
+    expect(indiaMonthStart(new Date('2026-12-31T18:29:59Z')).toISOString()).toBe('2026-11-30T18:30:00.000Z');
+    expect(indiaMonthStart(new Date('2026-12-15T06:00:00Z')).toISOString()).toBe('2026-11-30T18:30:00.000Z');
   });
 
   it('formats series numbers and measures distance', () => {

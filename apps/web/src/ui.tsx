@@ -5,7 +5,7 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { pendingNote } from './lib/approvals';
-import { api, errorDetails, errorMessage } from './lib/api';
+import { api, errorDetails, errorMessage, isStaleRefusal } from './lib/api';
 import { label as labelFor, toneFor } from './lib/format';
 import type { Page, Party, PartyRole } from './lib/types';
 
@@ -101,6 +101,16 @@ export function Loading({ text = 'Loading…' }: { text?: string }) {
 
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="state state-empty">{children}</div>;
+}
+
+/** Under a list the API cut at its limit: says so, and how to reach the rest, instead of looking complete. */
+export function ListCut({ cutAt, advice = 'Narrow the filter to find the rest.' }: { cutAt: number | null | undefined; advice?: string }) {
+  if (!cutAt) return null;
+  return (
+    <p className="hint" role="status" data-testid="list-cut">
+      Showing the first {cutAt.toLocaleString('en-IN')}; there are more. {advice}
+    </p>
+  );
 }
 
 function defaultIsEmpty(data: unknown): boolean {
@@ -233,6 +243,8 @@ export function useAction<V = void, D = unknown>(fn: (vars: V) => Promise<D>, op
     },
     onError: (err) => {
       if (opts.errorToast) toast.error(errorMessage(err));
+      // The refusal says the page is behind: fetch again, so the buttons shown fit the record as it is now.
+      if (isStaleRefusal(err) && opts.invalidate !== false) void queryClient.invalidateQueries();
     },
     onSettled: () => {
       busy.current = false;

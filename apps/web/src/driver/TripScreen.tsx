@@ -297,7 +297,13 @@ function PaidForCustomer({ trip }: { trip: TripDetail }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const paise = parseRupees(amount);
   const add = useAction(
-    () => api.post(`/trips/${trip.id}/pass-through`, { kind, amountPaise: paise, fileId: receipt?.id, ...(note.trim() ? { note: note.trim() } : {}) }),
+    () =>
+      api.post(`/trips/${trip.id}/pass-through`, { kind, amountPaise: paise, fileId: receipt?.id, ...(note.trim() ? { note: note.trim() } : {}) }).catch((err: unknown) => {
+        // The receipt is cleared once a charge is saved, so one the server already holds means an earlier try got
+        // through and only its answer was lost: the charge is there.
+        if (!(err instanceof ApiError && err.code === 'RECEIPT_USED')) throw err;
+        return null;
+      }),
     {
       success: t('paidAdded'),
       onSuccess: () => {

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, Injectable, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import type { Response } from 'express';
 import * as path from 'path';
 import { Order, OrderChannel, Prisma, Role, Trip } from '@prisma/client';
@@ -63,7 +64,7 @@ export interface BookingExtras {
   expectedPricePaise?: number;
 }
 
-const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+const rupees = rupeesText;
 
 /**
  * Booking rules for the customer app (PRD FARE-5, FARE-8, BKG-6, BKG-9 to BKG-12): the terms shown before booking,

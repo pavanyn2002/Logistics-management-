@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api } from '../lib/api';
+import { ApiError, api } from '../lib/api';
 import { type DoorMode, type TripCod, type TripFare, stillToTake, upiRefError } from '../lib/cod';
 import { useLang } from '../lib/i18n';
 import { formatPaise } from '../lib/money';
@@ -55,6 +55,16 @@ function TakePayment({ title, amountPaise, testId, onTake }: { title: string; am
   );
 }
 
+/**
+ * The server already holds this payment: an earlier try got through and only its answer was lost. It is taken, so the
+ * card shows it as taken instead of an error.
+ */
+const orAlreadyTaken = (sent: Promise<unknown>): Promise<unknown> =>
+  sent.catch((err: unknown) => {
+    if (!(err instanceof ApiError && err.code === 'ALREADY_COLLECTED')) throw err;
+    return null;
+  });
+
 /** Hands cash back to a receiver who refused the goods after paying, so the delivery can then be reported as failed. */
 function GiveBack({ path, testId }: { path: string; testId: string }) {
   const { t } = useLang();
@@ -100,13 +110,13 @@ export function DoorPayments({ trip }: { trip: TripDetail }) {
       {atDrop && due.codPaise > 0 && (
         <TakePayment
           title={t('doorGoods')} amountPaise={due.codPaise} testId="door-cod"
-          onTake={(mode, reference) => api.post(`/trips/${trip.id}/cod`, { amountPaise: due.codPaise, mode, ...(reference ? { reference } : {}) })}
+          onTake={(mode, reference) => orAlreadyTaken(api.post(`/trips/${trip.id}/cod`, { amountPaise: due.codPaise, mode, ...(reference ? { reference } : {}) }))}
         />
       )}
       {fareNow > 0 && (
         <TakePayment
           title={t('doorFare')} amountPaise={fareNow} testId="door-fare"
-          onTake={(mode, reference) => api.post(`/trips/${trip.id}/cash`, { amountPaise: fareNow, mode, ...(reference ? { reference } : {}) })}
+          onTake={(mode, reference) => orAlreadyTaken(api.post(`/trips/${trip.id}/cash`, { amountPaise: fareNow, mode, ...(reference ? { reference } : {}) }))}
         />
       )}
       {taken.map((x) => (

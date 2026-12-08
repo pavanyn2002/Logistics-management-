@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, Injectable, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import { rupeesText } from '../domain/money';
 import type { Response } from 'express';
 import { ClaimStatus, PaymentMode, Prisma, Role, TicketCategory, TicketChannel, TicketStatus, TripStatus } from '@prisma/client';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -29,7 +30,7 @@ const MAX_CLAIM_RUPEES = 20_000_000;
 /** Trip statuses once the goods are on board: a damage or loss claim can be made from LOADED on. */
 const CARRIED: TripStatus[] = ['LOADED', 'IN_TRANSIT', 'AT_DROP', 'UNLOADED', 'HELD', 'RETURNING', 'RETURNED', 'POD_SUBMITTED', 'POD_VERIFIED', 'SETTLED', 'CLOSED'];
 const IST_OFFSET_MS = 330 * 60_000;
-const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const rupees = rupeesText;
 
 class NewTicketDto {
   @IsEnum(TicketCategory) category: TicketCategory;
@@ -240,7 +241,8 @@ export class HelpdeskService {
     const claim = t.claim && {
       status: t.claim.status, claimedPaise: t.claim.claimedPaise, capPaise: t.claim.capPaise, declaredValueRupees: t.claim.declaredValueRupees, carrierRisk: t.claim.carrierRisk,
       approvedPaise: t.claim.approvedPaise, decisionNote: t.claim.decisionNote, decidedAt: t.claim.decidedAt, settledAt: t.claim.settledAt, paidMode: t.claim.paidMode,
-      ...(staff ? { recoveredPaise: t.claim.recoveredPaise, paidReference: t.claim.paidReference } : {}),
+      // Who decided it: the desk does not offer paying to that person (maker-checker, refused in `settleClaim` too).
+      ...(staff ? { recoveredPaise: t.claim.recoveredPaise, paidReference: t.claim.paidReference, decidedById: t.claim.decidedById } : {}),
     };
     return {
       id: t.id, ticketNo: t.ticketNo, category: t.category, channel: t.channel, subject: t.subject, status: t.status, order: t.order,
@@ -262,7 +264,7 @@ export class HelpdeskService {
     const forDriver = user.role !== Role.CUSTOMER;
     const where: Prisma.TicketWhereInput = { partyId: await this.partyOf(user), forDriver, ...(q.status ? { status: q.status } : {}) };
     const [rows, total] = await Promise.all([
-      this.prisma.ticket.findMany({ where, include: TICKET_INCLUDE, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.ticket.findMany({ where, include: TICKET_INCLUDE, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.ticket.count({ where }),
     ]);
     const { gig } = await this.settings.get();
@@ -317,7 +319,7 @@ export class HelpdeskService {
       ...(q.forDriver ? { forDriver: q.forDriver === 'true' } : {}),
     };
     const [rows, total] = await Promise.all([
-      this.prisma.ticket.findMany({ where, include: { ...TICKET_INCLUDE, party: { select: { id: true, name: true } } }, orderBy: [{ resolveDueAt: 'asc' }], ...paging(q) }),
+      this.prisma.ticket.findMany({ where, include: { ...TICKET_INCLUDE, party: { select: { id: true, name: true } } }, orderBy: [{ resolveDueAt: 'asc' }, { id: 'asc' }], ...paging(q) }),
       this.prisma.ticket.count({ where }),
     ]);
     return {
@@ -499,7 +501,7 @@ export class HelpdeskService {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'claim-cash:' + partyId}))`;
     const paid = await tx.damageClaim.aggregate({ where: { paidMode: 'CASH', settledAt: { gte: dayStart }, ticket: { partyId } }, _sum: { approvedPaise: true } });
     if ((paid._sum.approvedPaise ?? 0) + amount > cash.dailyCapPaise) {
-      throw new DomainError('CASH_CAP', `Cash paid to this customer today would exceed the daily cap of ${cash.dailyCapPaise} paise. Pay by bank or UPI.`);
+      throw new DomainError('CASH_CAP', `Cash paid to this customer today would exceed the daily cap of ${rupeesText(cash.dailyCapPaise)}. Pay by bank or UPI.`);
     }
   }
 

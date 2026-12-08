@@ -10,7 +10,7 @@ import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AppConfig, CONFIG } from '../config';
 import { ewayValidUntil, financialYear, haversineKm, seriesNumber } from '../domain/eway';
-import { arrivalProblem } from '../domain/safeguards';
+import { arrivalProblem, mockAlertKey } from '../domain/safeguards';
 import { ScanStage, missingAt } from '../domain/parcels';
 import { ACTIVE_TRIP_STATUSES, actorFor, canTransition, detentionSummary, ENDED_TRIP_STATUSES, nextStatuses } from '../domain/trip-state';
 import { renderMessage } from '../messaging/templates';
@@ -224,7 +224,7 @@ export class TripsService {
           supplier: { select: { name: true } },
           carrierBooking: { select: { courierName: true, courierVehicle: true, carrierAccount: { select: { name: true } } } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         ...paging(q),
       }),
       this.prisma.trip.count({ where }),
@@ -402,7 +402,7 @@ export class TripsService {
   async flagMock(trip: Pick<Trip, 'id' | 'tripNo'>, actorId: string, at: { lat?: number; lng?: number }) {
     await this.prisma.tripEvent.create({ data: { tripId: trip.id, type: 'MOCK_LOCATION', lat: at.lat, lng: at.lng, actorId, note: 'The phone reported a mock location' } });
     await this.prisma.alert.createMany({
-      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: the driver's phone reported a fake (mock) location`, dedupeKey: `mock:${trip.id}:${new Date().toISOString().slice(0, 10)}` }],
+      data: [{ type: 'MOCK_LOCATION', severity: 'HIGH', subjectType: 'TRIP', subjectId: trip.id, message: `${trip.tripNo}: the driver's phone reported a fake (mock) location`, dedupeKey: mockAlertKey('TRIP', trip.id, new Date()) }],
       skipDuplicates: true,
     });
   }
@@ -583,6 +583,12 @@ export class TripsService {
 
   async submitPod(id: string, dto: PodDto, user: AuthUser) {
     const trip = await this.load(id, user);
+    if (trip.status === 'POD_SUBMITTED') {
+      // The same proof sent again because its answer was lost (the signal went mid-request): it already stands, so
+      // the driver gets the trip back instead of a refusal that leaves the form open with nothing to do.
+      const standing = await this.prisma.pod.findUnique({ where: { tripId: id }, select: { submittedById: true, receiverName: true } });
+      if (standing?.submittedById === user.id && standing.receiverName === dto.receiverName) return this.prisma.trip.findUnique({ where: { id }, include: { pod: true } });
+    }
     if (trip.status !== 'UNLOADED' && trip.status !== 'RETURNED') throw new DomainError('NOT_UNLOADED', 'Mark the vehicle unloaded before submitting the POD', 409);
     const podPhone = await this.podPhone(trip);
     const fileIds = [...new Set(dto.fileIds ?? [])];
