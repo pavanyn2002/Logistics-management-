@@ -1,5 +1,7 @@
 import { loadConfig } from '../config';
+import { Prisma } from '@prisma/client';
 import { redact } from './audit.interceptor';
+import { conflict, statusOf } from './errors';
 import { keepStoredCredentials, maskCredentials } from './mask';
 import { decryptField, encryptField, hashPassword, randomOtp, safeEqual, verifyPassword } from './crypto';
 import { plainToInstance } from 'class-transformer';
@@ -96,6 +98,22 @@ describe('audit redaction', () => {
   it('removes secrets at any depth and leaves the rest', () => {
     const out = redact({ email: 'a@b.c', password: 'x', nested: { otp: '123456', keep: 1, list: [{ bankAccount: '111' }] } });
     expect(out).toEqual({ email: 'a@b.c', password: '[redacted]', nested: { otp: '[redacted]', keep: 1, list: [{ bankAccount: '[redacted]' }] } });
+  });
+});
+
+describe('the status an error is answered and audited with', () => {
+  const db = (code: string) => new Prisma.PrismaClientKnownRequestError('x', { code, clientVersion: 'test' });
+  it('is the mapped status for database errors the filter maps', () => {
+    expect(statusOf(db('P2002'))).toBe(409);
+    expect(statusOf(db('P2025'))).toBe(404);
+    expect(statusOf(db('P2003'))).toBe(422);
+    expect(statusOf(db('P2010'))).toBe(500);
+  });
+  it('is the status of an HTTP or body-parser error, and 500 for anything else', () => {
+    expect(statusOf(conflict('STALE_TRIP', 'x'))).toBe(409);
+    expect(statusOf(Object.assign(new Error('too large'), { status: 413 }))).toBe(413);
+    expect(statusOf(new Error('boom'))).toBe(500);
+    expect(statusOf(undefined)).toBe(500);
   });
 });
 

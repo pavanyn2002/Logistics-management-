@@ -2,6 +2,7 @@ import { CallHandler, ExecutionContext, Injectable, Logger, NestInterceptor } fr
 import type { Request, Response } from 'express';
 import { Observable, tap } from 'rxjs';
 import type { ApiClientPrincipal, AuthUser } from './auth';
+import { statusOf } from './errors';
 import { PrismaService } from './prisma.service';
 
 const SECRET_FIELDS = new Set(['password', 'newPassword', 'code', 'otp', 'refreshToken', 'accessToken', 'bankAccount', 'aadhaar', 'apiKey', 'key', 'secret', 'authToken', 'webhookSecret', 'token', 'clientSecret', 'p256dh', 'auth', 'endpoint', 'pushEndpoint', 'secretEnc']);
@@ -51,7 +52,8 @@ export class AuditInterceptor implements NestInterceptor {
     return next.handle().pipe(
       tap({
         next: () => write(context.switchToHttp().getResponse<Response>().statusCode),
-        error: (err) => write(typeof err?.getStatus === 'function' ? err.getStatus() : 500),
+        // The status the exception filter will answer with, not 500 for every error that is not an HttpException.
+        error: (err) => write(statusOf(err)),
       }),
     );
   }
