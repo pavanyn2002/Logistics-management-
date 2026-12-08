@@ -92,6 +92,11 @@ describe('order to cash', () => {
     const pod = await D.post(`/trips/${tripId}/pod`, { receiverName: 'Ramesh', otp: otp.body.devCode, shortageNote: '1 carton short' }).expect(201);
     expect(pod.body.status).toBe('POD_SUBMITTED');
     expect(pod.body.pod.otpVerified).toBe(true);
+    // The same proof sent again (its answer was lost on the way) is taken as sent, not refused; another name is not.
+    const resent = await D.post(`/trips/${tripId}/pod`, { receiverName: 'Ramesh', otp: otp.body.devCode, shortageNote: '1 carton short' }).expect(201);
+    expect(resent.body.status).toBe('POD_SUBMITTED');
+    expect(resent.body.pod.otpVerified).toBe(true);
+    expect((await D.post(`/trips/${tripId}/pod`, { receiverName: 'Someone else', otp: otp.body.devCode })).body.code).toBe('NOT_UNLOADED');
 
     // Money cannot move before the POD is checked.
     await A.post(`/trips/${tripId}/settlement`).expect(409);

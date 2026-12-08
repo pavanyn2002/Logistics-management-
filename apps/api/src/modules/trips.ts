@@ -583,6 +583,12 @@ export class TripsService {
 
   async submitPod(id: string, dto: PodDto, user: AuthUser) {
     const trip = await this.load(id, user);
+    if (trip.status === 'POD_SUBMITTED') {
+      // The same proof sent again because its answer was lost (the signal went mid-request): it already stands, so
+      // the driver gets the trip back instead of a refusal that leaves the form open with nothing to do.
+      const standing = await this.prisma.pod.findUnique({ where: { tripId: id }, select: { submittedById: true, receiverName: true } });
+      if (standing?.submittedById === user.id && standing.receiverName === dto.receiverName) return this.prisma.trip.findUnique({ where: { id }, include: { pod: true } });
+    }
     if (trip.status !== 'UNLOADED' && trip.status !== 'RETURNED') throw new DomainError('NOT_UNLOADED', 'Mark the vehicle unloaded before submitting the POD', 409);
     const podPhone = await this.podPhone(trip);
     const fileIds = [...new Set(dto.fileIds ?? [])];
