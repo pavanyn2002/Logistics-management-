@@ -216,7 +216,7 @@ export class GigService {
       ...(q.appealPending === 'true' ? { appealAt: { not: null }, appealDecidedAt: null } : {}),
     };
     const [items, total] = await Promise.all([
-      this.prisma.deactivation.findMany({ where, include: { party: { select: { id: true, name: true, status: true } } }, orderBy: { noticeAt: 'desc' }, ...paging(q) }),
+      this.prisma.deactivation.findMany({ where, include: { party: { select: { id: true, name: true, status: true } } }, orderBy: [{ noticeAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.deactivation.count({ where }),
     ]);
     return { items, total };

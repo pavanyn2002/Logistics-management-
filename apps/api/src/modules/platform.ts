@@ -434,7 +434,7 @@ export class PlatformOrdersService {
   async list(client: ApiClientPrincipal, q: PlatformOrderQuery) {
     const where: Prisma.OrderWhereInput = { apiClientId: client.clientId, ...(q.status ? { status: q.status } : {}) };
     const [rows, total] = await Promise.all([
-      this.prisma.order.findMany({ where, select: PLATFORM_ORDER_SELECT, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.order.findMany({ where, select: PLATFORM_ORDER_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.order.count({ where }),
     ]);
     return { items: rows.map((r) => this.view(r)), total };

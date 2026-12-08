@@ -317,7 +317,7 @@ export class VoiceService {
   async list(q: CallQuery, user: AuthUser) {
     const where = { tripId: q.tripId, status: q.status };
     const [items, total] = await this.prisma.$transaction([
-      this.prisma.call.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.call.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.call.count({ where }),
     ]);
     return {

@@ -262,7 +262,7 @@ export class HelpdeskService {
     const forDriver = user.role !== Role.CUSTOMER;
     const where: Prisma.TicketWhereInput = { partyId: await this.partyOf(user), forDriver, ...(q.status ? { status: q.status } : {}) };
     const [rows, total] = await Promise.all([
-      this.prisma.ticket.findMany({ where, include: TICKET_INCLUDE, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.ticket.findMany({ where, include: TICKET_INCLUDE, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.ticket.count({ where }),
     ]);
     const { gig } = await this.settings.get();
@@ -317,7 +317,7 @@ export class HelpdeskService {
       ...(q.forDriver ? { forDriver: q.forDriver === 'true' } : {}),
     };
     const [rows, total] = await Promise.all([
-      this.prisma.ticket.findMany({ where, include: { ...TICKET_INCLUDE, party: { select: { id: true, name: true } } }, orderBy: [{ resolveDueAt: 'asc' }], ...paging(q) }),
+      this.prisma.ticket.findMany({ where, include: { ...TICKET_INCLUDE, party: { select: { id: true, name: true } } }, orderBy: [{ resolveDueAt: 'asc' }, { id: 'asc' }], ...paging(q) }),
       this.prisma.ticket.count({ where }),
     ]);
     return {

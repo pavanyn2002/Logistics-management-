@@ -218,7 +218,7 @@ export class AlertsController {
   async list(@Query() q: AlertQuery) {
     const where = q.status ? { status: q.status } : {};
     const [items, total] = await Promise.all([
-      this.prisma.alert.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.alert.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.alert.count({ where }),
     ]);
     return { items, total };
@@ -280,7 +280,7 @@ export class ReportsController {
   @Get('audit-logs')
   @Roles(Role.ADMIN, Role.COMPLIANCE)
   async audit(@Query() q: PageQuery) {
-    const [items, total] = await Promise.all([this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, ...paging(q) }), this.prisma.auditLog.count()]);
+    const [items, total] = await Promise.all([this.prisma.auditLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }), this.prisma.auditLog.count()]);
     return { items, total };
   }
 

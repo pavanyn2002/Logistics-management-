@@ -578,7 +578,7 @@ export class PaymentsService {
   async list(q: PaymentListQuery) {
     const where: Prisma.PaymentWhereInput = { ...(q.status ? { status: q.status } : {}), ...(q.refunds ? { refunds: { some: { status: q.refunds } } } : {}) };
     const [items, total] = await Promise.all([
-      this.prisma.payment.findMany({ where, include: { refunds: true, order: { select: { orderNo: true, customer: { select: { name: true } } } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.payment.findMany({ where, include: { refunds: true, order: { select: { orderNo: true, customer: { select: { name: true } } } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.payment.count({ where }),
     ]);
     return { items, total };

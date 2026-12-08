@@ -387,7 +387,7 @@ export class OrdersService {
       ...(q.q ? { OR: [{ orderNo: { contains: q.q, mode: 'insensitive' } }, { pickupCity: { contains: q.q, mode: 'insensitive' } }, { dropCity: { contains: q.q, mode: 'insensitive' } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      this.prisma.order.findMany({ where, include: { customer: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.order.findMany({ where, include: { customer: { select: { id: true, name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.order.count({ where }),
     ]);
     return { items, total };

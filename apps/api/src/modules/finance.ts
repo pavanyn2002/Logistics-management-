@@ -417,7 +417,7 @@ export class FinanceService {
     if (!isStaff(user) && !user.partyId) throw forbidden();
     const where = isStaff(user) ? {} : { supplierId: user.partyId! };
     const [items, total] = await Promise.all([
-      this.prisma.settlement.findMany({ where, include: { trip: { select: { tripNo: true, lrNumber: true } }, supplier: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.settlement.findMany({ where, include: { trip: { select: { tripNo: true, lrNumber: true } }, supplier: { select: { name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.settlement.count({ where }),
     ]);
     return { items, total };
@@ -425,7 +425,7 @@ export class FinanceService {
 
   async listInvoices(q: PageQuery) {
     const [items, total] = await Promise.all([
-      this.prisma.invoice.findMany({ include: { trip: { select: { tripNo: true, lrNumber: true } }, customer: { select: { name: true, gstin: true } } }, orderBy: { issuedAt: 'desc' }, ...paging(q) }),
+      this.prisma.invoice.findMany({ include: { trip: { select: { tripNo: true, lrNumber: true } }, customer: { select: { name: true, gstin: true } } }, orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.invoice.count(),
     ]);
     return { items, total };
@@ -434,7 +434,7 @@ export class FinanceService {
   async ledger(q: LedgerQuery) {
     const where: Prisma.LedgerEntryWhereInput = { ...(q.partyId ? { partyId: q.partyId } : {}), ...(q.tripId ? { tripId: q.tripId } : {}), ...(q.account ? { account: q.account } : {}) };
     const [items, total] = await Promise.all([
-      this.prisma.ledgerEntry.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.ledgerEntry.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.ledgerEntry.count({ where }),
     ]);
     return { items, total };

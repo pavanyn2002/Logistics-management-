@@ -74,7 +74,7 @@ export class MessagingService {
     if (q.phone && !phone) throw new DomainError('BAD_PHONE', 'Enter a 10-digit mobile number', 400);
     const where = { status: q.status, channel: q.channel, kind: q.kind, toPhone: phone, relatedType: q.relatedType, relatedId: q.relatedId };
     const [items, total] = await this.prisma.$transaction([
-      this.prisma.message.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.message.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.message.count({ where }),
     ]);
     return { items: items.map((m) => this.view(m)), total, page: q.page, pageSize: q.pageSize };

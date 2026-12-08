@@ -224,7 +224,7 @@ export class TripsService {
           supplier: { select: { name: true } },
           carrierBooking: { select: { courierName: true, courierVehicle: true, carrierAccount: { select: { name: true } } } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         ...paging(q),
       }),
       this.prisma.trip.count({ where }),

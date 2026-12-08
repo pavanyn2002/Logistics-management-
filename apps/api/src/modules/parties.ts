@@ -164,7 +164,7 @@ export class PartiesService {
       ...(q.q ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }, { gstin: { contains: q.q.toUpperCase() } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      this.prisma.party.findMany({ where, orderBy: { createdAt: 'desc' }, ...paging(q) }),
+      this.prisma.party.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }),
       this.prisma.party.count({ where }),
     ]);
     return { items: items.map(presentParty), total };
