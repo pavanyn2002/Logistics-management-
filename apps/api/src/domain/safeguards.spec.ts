@@ -1,9 +1,19 @@
 import { LANGUAGES } from './languages';
-import { arrivalProblem, newPickupCode, returnChargePaise, supplierReturnPaise } from './safeguards';
+import { arrivalProblem, newPickupCode, proofFileIds, returnChargePaise, supplierReturnPaise } from './safeguards';
 import { MESSAGE_SIDES, PRESETS, PRESET_TEXTS, SIDE_NAMES, canSend, driverAudience, messagingOpen } from './trip-messages';
 import { TripStatus } from '@prisma/client';
 import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, canTransition, detentionSummary, nextStatuses } from './trip-state';
 import { localParams, renderMessage } from '../messaging/templates';
+
+describe('proof of delivery files', () => {
+  it('counts the receiver signature as a file of the proof, alone or with photos, once', () => {
+    expect(proofFileIds({ fileIds: [], signatureFileId: 'sig' })).toEqual(['sig']);
+    expect(proofFileIds({ fileIds: ['a', 'b'], signatureFileId: 'sig' })).toEqual(['a', 'b', 'sig']);
+    expect(proofFileIds({ fileIds: ['a', 'sig'], signatureFileId: 'sig' })).toEqual(['a', 'sig']);
+    expect(proofFileIds({ fileIds: ['a'], signatureFileId: null })).toEqual(['a']);
+    expect(proofFileIds({ fileIds: [], signatureFileId: null })).toEqual([]);
+  });
+});
 
 describe('pickup code (task L21)', () => {
   it('is four digits and not always the same', () => {

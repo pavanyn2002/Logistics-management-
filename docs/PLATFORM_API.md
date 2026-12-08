@@ -205,7 +205,8 @@ cancelled and the order reassigned, the events of both trips appear, each with i
 
 `GET …/pod` returns `{tripNo, status, receiverName, otpVerified, shortageNote, submittedAt, verifiedAt, files}`, where
 `status` is `SUBMITTED`, `VERIFIED` (checked by the operator's staff) or `REJECTED` (the driver must resubmit), and
-each file has `{id, mime, size, path}`. Fetch a file with the same key at its `path`.
+each file has `{id, mime, size, path}`: the photos or scans, and the receiver's signature when one was drawn on the
+driver's phone (it may be the only file). Fetch a file with the same key at its `path`.
 
 ## Status webhooks (task L33, 6 Dec 2026)
 

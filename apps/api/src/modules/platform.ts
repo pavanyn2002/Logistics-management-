@@ -19,6 +19,7 @@ import { HUB_CODE, HUB_CODE_MESSAGE, HubsService } from './hubs';
 import { CURRENT_SLOT, MoveSlotDto, SlotsService, bookedSlotView } from './slots';
 import { NO_HUB, OrderFieldsDto, OrdersService, hubOrPickup } from './orders';
 import { SettingsService } from './settings';
+import { proofFileIds } from '../domain/safeguards';
 
 /** A client may hold a few live keys at once so it can rotate without downtime. */
 const MAX_ACTIVE_KEYS_PER_CLIENT = 5;
@@ -336,8 +337,11 @@ export class PlatformOrdersService {
   /** Proof of delivery for the order's latest trip that has one. Remarks and staff notes stay internal. */
   async pod(client: ApiClientPrincipal, externalRef: string) {
     const pod = await this.findPod(client, externalRef);
-    const files = pod.fileIds.length
-      ? await this.prisma.storedFile.findMany({ where: { id: { in: pod.fileIds } }, select: { id: true, mime: true, size: true } })
+    // The receiver's signature is proof too, and may be the only one: without it a signed delivery reached the
+    // platform as a proof with no code and no file.
+    const fileIds = proofFileIds(pod);
+    const files = fileIds.length
+      ? await this.prisma.storedFile.findMany({ where: { id: { in: fileIds } }, select: { id: true, mime: true, size: true } })
       : [];
     return {
       tripNo: pod.trip.tripNo,
@@ -351,7 +355,7 @@ export class PlatformOrdersService {
   /** A POD photo or scan, only if it belongs to this order's proof of delivery. */
   async podFile(client: ApiClientPrincipal, externalRef: string, fileId: string) {
     const pod = await this.findPod(client, externalRef);
-    if (!pod.fileIds.includes(fileId)) throw notFound('File');
+    if (!proofFileIds(pod).includes(fileId)) throw notFound('File');
     const file = await this.prisma.storedFile.findUnique({ where: { id: fileId } });
     if (!file) throw notFound('File');
     return { id: file.id, mime: file.mime, absolutePath: path.resolve(this.config.storageDir, file.path) };

@@ -81,3 +81,11 @@ export function failReasonProblem(reason: FailReasonCode, note: string | undefin
   if (failNeedsWait(reason) || (note?.trim().length ?? 0) >= 2) return null;
   return reason === 'OTHER' ? 'Say what happened at the drop' : 'Say what happened at the drop: who refused, what was wrong with the address, or what kept you out';
 }
+
+/**
+ * Every file that is part of a proof of delivery: the photos or scans, and the receiver's signature drawn on the
+ * driver's phone (kept apart on the record, PRD RTS-2). A proof may be the signature alone.
+ */
+export function proofFileIds(pod: { fileIds: readonly string[]; signatureFileId: string | null }): string[] {
+  return [...new Set([...pod.fileIds, ...(pod.signatureFileId ? [pod.signatureFileId] : [])])];
+}
