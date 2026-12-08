@@ -281,7 +281,14 @@ export class ReportsController {
   @Roles(Role.ADMIN, Role.COMPLIANCE)
   async audit(@Query() q: PageQuery) {
     const [items, total] = await Promise.all([this.prisma.auditLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...paging(q) }), this.prisma.auditLog.count()]);
-    return { items, total };
+    // Who it was by name (a login, or a platform's API client), so the log does not show an id for a person.
+    const actorIds = [...new Set(items.map((i) => i.actorId).filter((id): id is string => !!id))];
+    const [users, clients] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }),
+      this.prisma.apiClient.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }),
+    ]);
+    const names = new Map([...clients, ...users].map((a) => [a.id, a.name]));
+    return { items: items.map((i) => ({ ...i, actorName: (i.actorId && names.get(i.actorId)) || null })), total };
   }
 
   @Public()

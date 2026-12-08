@@ -349,8 +349,8 @@ export function AuditLogs() {
                   <tr key={a.id}>
                     <td>{fmtDateTime(a.createdAt)}</td>
                     <td>
-                      {a.actorRole ? label(a.actorRole) : 'Not signed in'}
-                      {a.actorId && <div className="muted small mono">{a.actorId.slice(0, 8)}</div>}
+                      {a.actorName ?? (a.actorRole ? label(a.actorRole) : 'Not signed in')}
+                      {a.actorName && a.actorRole && <div className="muted small">{label(a.actorRole)}</div>}
                     </td>
                     <td className="mono small">
                       {a.method} {a.path.replace(/^\/api\/v1/, '')}

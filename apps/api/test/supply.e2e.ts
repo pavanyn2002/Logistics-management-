@@ -110,6 +110,9 @@ describe('agencies, onboarding and privacy', () => {
     const entry = audit.body.items.find((e: { data: { name?: string } }) => e.data?.name === 'Bank Test');
     expect(entry.data.bankAccount).toBe('[redacted]');
     expect(entry.actorId).toBe(admin.id);
+    // The log names who it was, not only their id.
+    expect(typeof entry.actorName).toBe('string');
+    expect(entry.actorName.length).toBeGreaterThan(0);
     expect(JSON.stringify(audit.body)).not.toContain('123456789012');
   });
 
