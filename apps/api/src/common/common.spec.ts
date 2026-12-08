@@ -155,6 +155,13 @@ describe('configuration', () => {
     expect(() => loadConfig({ ...base, NATIVE_PUSH: 'firebase' })).toThrow(/NATIVE_PUSH/);
   });
 
+  it('takes the public address with its scheme only, and without a trailing slash', () => {
+    expect(loadConfig(base).publicBaseUrl).toBe('');
+    expect(loadConfig({ ...base, PUBLIC_BASE_URL: 'https://app.example.com/' }).publicBaseUrl).toBe('https://app.example.com');
+    expect(loadConfig({ ...base, PUBLIC_BASE_URL: 'http://localhost:5173' }).publicBaseUrl).toBe('http://localhost:5173');
+    expect(() => loadConfig({ ...base, PUBLIC_BASE_URL: 'app.example.com' })).toThrow(/PUBLIC_BASE_URL/);
+  });
+
   it('refuses to echo OTPs in production', () => {
     expect(() => loadConfig({ ...base, OTP_DEV_ECHO: 'true' })).toThrow(/OTP_DEV_ECHO/);
   });

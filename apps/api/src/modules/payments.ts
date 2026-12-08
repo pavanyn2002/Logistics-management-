@@ -131,6 +131,9 @@ export class PaymentsService {
       if (err instanceof PaymentError) throw new DomainError('BAD_GATEWAY_CONFIG', err.message, 400);
       throw err;
     }
+    if (dto.enabled && this.needsPublicUrl(adapter)) {
+      throw new DomainError('PUBLIC_URL_REQUIRED', 'Set PUBLIC_BASE_URL (the address customers open this site at) on the server first: the checkout sends the customer back to their booking there', 400);
+    }
     if (dto.enabled && !dto.webhookSecret && !current?.webhookSecretEnc) {
       throw new DomainError('WEBHOOK_SECRET_REQUIRED', 'Set the webhook secret: without it no payment can be confirmed', 400);
     }
@@ -144,11 +147,19 @@ export class PaymentsService {
     return this.view(saved);
   }
 
+  /**
+   * A real aggregator sends the customer back to an absolute address; without PUBLIC_BASE_URL there is none to give
+   * it. The test aggregator's checkout is a page of this site, so a path is enough for it.
+   */
+  private needsPublicUrl(adapter: { testOnly?: boolean }): boolean {
+    return !adapter.testOnly && !this.config.publicBaseUrl;
+  }
+
   /** The switched-on gateway, or null. */
   private async active() {
     const gw = await this.prisma.paymentGateway.findFirst({ where: { enabled: true } });
     const adapter = gw ? this.adapters.get(gw.code) : undefined;
-    if (!gw || !adapter || (adapter.testOnly && this.config.env === 'production')) return null;
+    if (!gw || !adapter || (adapter.testOnly && this.config.env === 'production') || this.needsPublicUrl(adapter)) return null;
     return { gw, adapter, config: this.configOf(gw) };
   }
 

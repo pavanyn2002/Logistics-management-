@@ -55,6 +55,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const routePlannerUrl = env.ROUTE_PLANNER_URL?.trim() || null;
   if (routePlannerUrl && !/^https?:\/\/[^\s]+$/.test(routePlannerUrl)) throw new Error('ROUTE_PLANNER_URL must be an http:// or https:// address');
+  const publicBaseUrl = (env.PUBLIC_BASE_URL ?? '').trim().replace(/\/+$/, '');
+  // Tracking links in messages and the page a payment checkout returns to are built on it: a value without its scheme
+  // (app.example.com) would make links nobody can open.
+  if (publicBaseUrl && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(publicBaseUrl)) throw new Error('PUBLIC_BASE_URL must be an http:// or https:// address, or unset');
   return {
     env: nodeEnv,
     port: Number(env.PORT ?? 3000),
@@ -70,7 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     otpDevEcho,
     demoMode: env.DEMO_MODE === 'true',
     trustProxyHops: Number(env.TRUST_PROXY_HOPS ?? 1),
-    publicBaseUrl: (env.PUBLIC_BASE_URL ?? '').replace(/\/+$/, ''),
+    publicBaseUrl,
     rateLimit: {
       globalPerMin: Number(env.RATE_LIMIT_GLOBAL_PER_MIN ?? 600),
       platformPerKeyPerMin: Number(env.RATE_LIMIT_PLATFORM_PER_MIN ?? 300),
