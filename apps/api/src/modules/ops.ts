@@ -6,6 +6,7 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public, Roles } from '../common/auth';
 import { PageQuery, paging } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { SkipRateLimit } from '../common/rate-limit';
 import { APP_COMMIT, APP_VERSION } from '../common/version';
@@ -16,6 +17,9 @@ import { ACTIVE_TRIP_STATUSES, ON_ROAD_STATUSES, ENDED_TRIP_STATUSES } from '../
 import { ApprovalsService, answer } from './approvals';
 import { Notifier } from './notify';
 import { SettingsService } from './settings';
+
+/** Trips dispatched on an override, listed at once. */
+const OVERRIDE_LIMIT = 200;
 
 // ---------- compliance rules ----------
 
@@ -63,13 +67,15 @@ export class ComplianceController {
 
   @Get('overrides')
   @Roles(Role.ADMIN, Role.COMPLIANCE)
-  overrides() {
-    return this.prisma.trip.findMany({
+  async overrides() {
+    // Newest first; an answer cut at the limit says so (X-List-Cut).
+    const rows = await this.prisma.trip.findMany({
       where: { complianceOverride: { not: Prisma.AnyNull } },
       select: { id: true, tripNo: true, status: true, complianceOverride: true, createdAt: true, vehicle: { select: { regNo: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: OVERRIDE_LIMIT + 1,
     });
+    return capList(rows, OVERRIDE_LIMIT);
   }
 }
 

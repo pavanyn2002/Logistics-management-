@@ -26,6 +26,9 @@ import { ReceiverService } from './receiver';
 import { SettingsService } from './settings';
 import { TripsService } from './trips';
 
+/** Messages of one trip's thread shown at once: the latest. */
+const THREAD_LIMIT = 200;
+
 /** What each failure reason means, for the trip's history when the driver adds no note. */
 const FAIL_TEXT: Record<FailReasonCode, string> = {
   RECEIVER_ABSENT: 'Receiver not available',
@@ -219,7 +222,8 @@ export class TripSafeguardsService {
   }
 
   private async thread(tripId: string, side: MessageSide, lang: Language, userId: string | null) {
-    const rows = await this.prisma.tripMessage.findMany({ where: { tripId }, orderBy: { createdAt: 'asc' }, take: 200 });
+    // The latest messages, oldest first: cutting from the start of a long thread would hide every new message.
+    const rows = (await this.prisma.tripMessage.findMany({ where: { tripId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: THREAD_LIMIT })).reverse();
     return {
       presets: PRESETS[side].map((code) => ({ code, text: PRESET_TEXTS[lang][code] })),
       items: rows.map((m) => ({

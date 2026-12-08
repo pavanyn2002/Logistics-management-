@@ -5,6 +5,7 @@ import { AnyUser, AuthUser, CurrentUser, Roles, isStaff } from '../common/auth';
 import { MAX_PAISE } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
 import { lockOrder } from '../common/order-lock';
+import { markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { financialYear, seriesNumber } from '../domain/eway';
 import { localMinuteOfDay } from '../domain/fares';
@@ -19,6 +20,9 @@ import { SourcingService, busyIn } from './sourcing';
 import { TripsService } from './trips';
 import { lockRoute } from './route-hire';
 import { SettingsService } from './settings';
+
+/** Routes listed at once. */
+const ROUTE_LIST_LIMIT = 200;
 
 type Tx = Prisma.TransactionClient;
 
@@ -227,15 +231,18 @@ export class RoutesService {
   }
 
   async list(q: RouteQuery, user: AuthUser) {
-    const routes = await this.prisma.route.findMany({
+    const found = await this.prisma.route.findMany({
       where: { ...this.scope(user), ...(q.hubId ? { hubId: q.hubId } : {}), ...(q.date ? { date: q.date } : {}), ...(q.status ? { status: q.status } : {}) },
       include: ROUTE_INCLUDE,
       orderBy: [{ startsAt: 'desc' }, { routeNo: 'desc' }],
-      take: 200,
+      take: ROUTE_LIST_LIMIT + 1,
     });
+    const routes = found.slice(0, ROUTE_LIST_LIMIT);
     const staff = isStaff(user);
     const checkOf = await this.checksOf(routes, staff);
-    return { items: routes.map((r) => routeView(r, staff, checkOf(r.hub.cityId))) };
+    const answer = { items: routes.map((r) => routeView(r, staff, checkOf(r.hub.cityId))) };
+    // More routes than the limit: the answer says it was cut (X-List-Cut).
+    return found.length > ROUTE_LIST_LIMIT ? markCut(answer, ROUTE_LIST_LIMIT) : answer;
   }
 
   async get(id: string, user: AuthUser) {

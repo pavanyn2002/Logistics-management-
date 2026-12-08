@@ -4,11 +4,15 @@ import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } 
 import { AuthUser, CurrentUser, Roles, STAFF_ROLES } from '../common/auth';
 import { hashPassword } from '../common/crypto';
 import { DomainError } from '../common/errors';
+import { capList } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { accessSummary, touchesApproverAccess } from '../domain/approvals';
 import { ApprovalsService, answer } from './approvals';
 import { SettingsService } from './settings';
 import { USER_SELECT, createUser, editableUser, updateUser } from './user-access';
+
+/** Logins listed at once. */
+const USER_LIST_LIMIT = 500;
 
 class CreateUserDto {
   @IsEmail() @MaxLength(200) email: string;
@@ -38,8 +42,9 @@ export class UsersController {
   ) {}
 
   @Get()
-  list() {
-    return this.prisma.user.findMany({ select: USER_SELECT, orderBy: { createdAt: 'asc' }, take: 500 });
+  async list() {
+    // Oldest first; an answer cut at the limit says so (X-List-Cut).
+    return capList(await this.prisma.user.findMany({ select: USER_SELECT, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: USER_LIST_LIMIT + 1 }), USER_LIST_LIMIT);
   }
 
   @Post()

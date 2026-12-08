@@ -6,7 +6,7 @@ import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLen
 import { ApiClientPrincipal, AuthUser, CurrentClient, CurrentUser, PlatformClient, Roles, isStaff } from '../common/auth';
 import { MAX_PAISE } from '../common/dto';
 import { DomainError, notFound } from '../common/errors';
-import { capList } from '../common/list-cut';
+import { capList, cutAt, markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { RateLimit } from '../common/rate-limit';
 import { AT_THE_DROP, DOOR_MODES, type DoorMode, allocate, cashUp, nettingOn, pickNetting, remittanceCsv } from '../domain/cod';
@@ -573,7 +573,10 @@ export class PlatformCodController {
 
   @Get()
   async list(@CurrentClient() client: ApiClientPrincipal) {
-    return { items: await this.cod.list({}, client.customerId) };
+    const items = await this.cod.list({}, client.customerId);
+    // The latest statements; more than the limit says so (X-List-Cut).
+    const limit = cutAt(items);
+    return limit === null ? { items } : markCut({ items }, limit);
   }
 
   @Get(':id')

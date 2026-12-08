@@ -7,12 +7,16 @@ import {
 import { ApiClientPrincipal, CurrentClient, PlatformClient, Roles } from '../common/auth';
 import { OmitOrSet, OptionalOnUpdate, PageQuery, normalisePhone, paging } from '../common/dto';
 import { DomainError, conflict, notFound } from '../common/errors';
+import { markCut } from '../common/list-cut';
 import { PrismaService } from '../common/prisma.service';
 import { HubArea, RankedHub, hubServes, normaliseHolidays, rankHubs, validateOpeningHours } from '../domain/hubs';
 import { PINCODE } from '../domain/service-area';
 import { Geometry, PlaceRef, ZoneRef, cityAt, normalisePincodes } from '../domain/zones';
 import { CitiesService, PlaceQuery, ServedCity } from './cities';
 import { SettingsService } from './settings';
+
+/** An owner's hubs listed at once for its storefront. */
+const OWNER_HUB_LIMIT = 500;
 
 /** The merchant's code for a hub, as orders and storefronts send it. */
 export const HUB_CODE = /^[A-Za-z0-9._-]{1,40}$/;
@@ -158,8 +162,9 @@ export class HubsService {
 
   /** A storefront's own hubs, for mapping its locations. */
   async listForOwner(ownerId: string) {
-    const rows = await this.prisma.hub.findMany({ where: { ownerId }, include: { city: { select: { code: true, name: true } } }, orderBy: { code: 'asc' }, take: 500 });
-    return { items: rows.map(publicHub) };
+    const rows = await this.prisma.hub.findMany({ where: { ownerId }, include: { city: { select: { code: true, name: true } } }, orderBy: { code: 'asc' }, take: OWNER_HUB_LIMIT + 1 });
+    const answer = { items: rows.slice(0, OWNER_HUB_LIMIT).map(publicHub) };
+    return rows.length > OWNER_HUB_LIMIT ? markCut(answer, OWNER_HUB_LIMIT) : answer;
   }
 
   /** The owner's open hubs that deliver to a place, in the order it should be served from (PRD HUB-3). */
