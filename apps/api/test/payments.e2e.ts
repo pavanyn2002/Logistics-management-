@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { rupeesText } from '../src/domain/money';
 import { DispatchService } from '../src/modules/dispatch';
 import { PaymentsService, indiaDay } from '../src/modules/payments';
 import { MockPayments } from '../src/payments/mock';
@@ -251,7 +252,7 @@ describe('online payments', () => {
       const invoice = (await A().post(`/trips/${t.tripId}/invoice`).expect(201)).body;
       expect(invoice.status).toBe('PAID');
       const alert = await ctx.prisma.alert.findFirstOrThrow({ where: { subjectId: t.order.id, type: 'ORDER_OVERPAID' } });
-      expect(alert.message).toContain(`Paid ${t.q.totalPayablePaise - invoice.totalPaise} paise more than invoice ${invoice.invoiceNo}`);
+      expect(alert.message).toContain(`Paid ${rupeesText(t.q.totalPayablePaise - invoice.totalPaise)} more than invoice ${invoice.invoiceNo}`);
     });
 
     it('leaves only what was refunded due on the invoice, and takes only that when it is paid', async () => {
