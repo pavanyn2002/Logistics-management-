@@ -161,9 +161,9 @@ describe('store connectors against fake Shopify, WooCommerce and platform server
     // The signature is checked before the delivery id: an unsigned request carrying a handled delivery's id is refused,
     // not answered as a repeat, and one carrying a new id does not use that id up.
     expect((await shopifyHook('orders/paid', paidOrder(5001), 'evt-1', 'wrong-secret')).status).toBe(401);
-    expect((await shopifyHook('orders/paid', paidOrder(5003), 'evt-3', 'wrong-secret')).status).toBe(401);
-    platform.answers.push({ status: 201, body: { orderNo: 'ORD/26/0003', externalRef: 'shopify-5003' } });
-    expect(await (await shopifyHook('orders/paid', paidOrder(5003), 'evt-3')).json()).toMatchObject({ sent: true, orderNo: 'ORD/26/0003' });
+    expect((await shopifyHook('orders/paid', paidOrder(5020), 'evt-s1', 'wrong-secret')).status).toBe(401);
+    platform.answers.push({ status: 201, body: { orderNo: 'ORD/26/0020', externalRef: 'shopify-5020' } });
+    expect(await (await shopifyHook('orders/paid', paidOrder(5020), 'evt-s1')).json()).toMatchObject({ sent: true, orderNo: 'ORD/26/0020' });
     expect(platform.take()).toHaveLength(1);
   });
 
